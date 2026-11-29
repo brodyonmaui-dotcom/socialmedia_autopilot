@@ -245,7 +245,8 @@ export function Uploader() {
           abortUpload(uploadId);
           return "refused";
         }
-        if (err instanceof ServerError) {
+        if (err instanceof ServerError && err.status < 500) {
+          // A refusal in plain words (closed upload, bad part): final. A 5xx (storage hiccup) pauses below instead.
           abortUpload(uploadId);
           patch(row.key, { status: "failed", error: err.message });
           return "failed";
