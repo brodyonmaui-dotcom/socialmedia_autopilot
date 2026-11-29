@@ -38,7 +38,7 @@ Optional worker env (`.env`): `FFMPEG_CONCURRENCY` (default 1; 2 on a 4-vCPU box
 1. **Upload:** Library → Upload → pick a type (Yap · Workout · Physique · Trading), Finished, pick a ~300 MB clip from Photos. A progress bar moves; keep the screen open. It should say Done within about 2 minutes of reaching 100 %.
 2. The clip shows in **Ready to post** and in the Library with its type.
 3. **Raw:** upload one take as Raw. It lands in the Library as a raw take and can't be scheduled (auto-edit arrives in S3).
-4. **Sort your library:** Library → Sort your library. File 20 clips (Posted already / Ready to post / Archive) in about a minute; pre-ticked ones are posts the app found on your accounts. Undo a mis-tap.
+4. **Sort your library:** Library → Sort your library. File 20 clips (Posted already / Ready to post / Archive) in about a minute; pre-ticked ones match a YouTube post of yours by length and date (Instagram doesn't report lengths, so Instagram-only posts are never pre-ticked). Undo a mis-tap.
 5. **Calendar:** nothing new appears by itself (automatic drafting stays paused). Add a clip you filed as Ready to post from Ready to post → Approve & schedule.
 6. **Gone pages:** Analytics, Touch-up and the reel maker are gone; Sounds now live under Studio.
 

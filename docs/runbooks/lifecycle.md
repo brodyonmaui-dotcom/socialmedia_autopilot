@@ -42,7 +42,7 @@ Additive: new columns with defaults, the `media_analysis` table (S2), functions 
    Expect only `final`, and mostly `posted` / `new`, some `scheduled`.
 
 ## After deploy
-- Open **Library → Sort your library** and file the `new` clips: **Posted already** (pre-ticked when the app found a post of yours with the same length within 3 days), **Ready to post**, or **Archive**. Undo is there for a mis-tap.
+- Open **Library → Sort your library** and file the `new` clips: **Posted already** (pre-ticked when the app found a post of yours with the same length, ±0.3 s, within 3 days; only YouTube reports a video's length, so a clip you posted by hand on Instagram only is never pre-ticked: file those yourself), **Ready to post**, or **Archive**. Undo is there for a mis-tap.
 - Only clips you file as **Ready to post** (and new uploads) appear in Ready to post.
 
 ## Known effect

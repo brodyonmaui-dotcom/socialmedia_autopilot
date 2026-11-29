@@ -3,7 +3,8 @@
  * lifecycle 'new', visible in the library) with big buttons Posted already · Ready to post · Archive. A clip that
  * looks like one of the account's posts the app didn't make (account_posts with no batch item: posted by hand) comes
  * pre-ticked as Posted already. Fingerprints aren't available for account posts (the platforms don't give the file),
- * so the match is by duration (±0.3 s) and date (the clip's capture/upload day within ±3 days of the post).
+ * so the match is by duration (±0.3 s) and date (the clip's capture/upload day within ±3 days of the post). Only
+ * YouTube reports a duration (Instagram's Graph API has no such field), so in practice the hints come from YouTube posts.
  * Read-only here; the taps go through applyCreatorLifecycle (packages/db/src/lifecycle.ts).
  */
 import { isVideoType, type Platform, type VideoType } from "@autopilot/core";
