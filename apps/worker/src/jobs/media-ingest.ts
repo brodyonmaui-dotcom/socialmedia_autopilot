@@ -1,31 +1,38 @@
-// Browser upload → Library (F23, worker side). One 'uploaded' row per tick (concurrency 1, skip locked): download
-// the raw file from the private incoming/<id>.<ext> key → remux with ALL metadata dropped (runFix's strip plan:
-// -map_metadata -1 -map_chapters -1) → re-check no location tag survived → QA → poster → sha256 → upload
-// library/<sha256>.mp4 → media row (basename only as source_path, the folder NAME as folder; on conflict
-// content_hash → 'duplicate') → delete the raw object → 'done'. Nothing here publishes anything.
-// The raw object is only ever deleted: after done/duplicate, on abort (cleanup), and 24 h after a failure.
-import { mkdtempSync, rmSync } from "node:fs";
+// Browser upload → Library (F23, worker side). Every 'uploaded' row, one after another (a drain: on a pg notify from
+// the web app, or the minute tick as the fallback; claimed with skip locked): download the raw file from the private
+// incoming/<id>.<ext> key → ONE remux with ALL metadata dropped (the strip plan: -map_metadata -1 -map_chapters -1)
+// → ONE ffprobe of the clean file = the facts + the single location/device-tag check → sha256 → upload
+// library/<sha256>.mp4 while ONE ffmpeg makes the poster + fingerprint → media row (basename only as source_path, the
+// folder NAME as folder; role / video type / topic copied from the upload; on conflict content_hash → 'duplicate')
+// → delete the raw object → 'done'. QA (360p, 2 fps) runs afterwards in the background and never fails an upload.
+// Nothing here publishes anything. The raw object is only ever deleted: after done/duplicate, on abort (cleanup),
+// and 24 h after a failure.
+import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { storeFingerprint } from "@autopilot/db";
 import {
+  checkRemuxDuration,
   FFMPEG_MISSING_MESSAGE,
   FixError,
   hasBinary,
   insertMediaRow,
-  makePoster,
-  planFix,
-  probe,
-  probeLocationTagKeys,
-  runFix,
+  pendingQaResult,
+  probeWithTags,
+  QA_FAST,
   runQa,
   sha256File,
+  stripRemux,
+  withFfmpeg,
   type MediaStorage,
   type MultipartStorage,
+  type ProbeResult,
   type QaResult,
 } from "@autopilot/media";
+import pg from "pg";
 import { QUEUES } from "../queue.js";
 import { autoQueueFix, raiseMediaConfigAlert, type Queryable } from "./media-fix.js";
-import { fingerprintNewMedia, type Fingerprinter } from "./media-fingerprint.js";
+import { posterAndFingerprintFile, type Fingerprinter } from "./media-fingerprint.js";
 import type { ReelBoss } from "./media-reel.js";
 
 export const INGEST_STORAGE_MISSING = "Storage (R2) is not set up in the worker, so uploads can't be processed";
@@ -35,6 +42,8 @@ export const LOCATION_SURVIVED = "Location details survived the clean-up, so the
 export const INGEST_FAILED = "Processing failed (storage error or a damaged file). Upload it again.";
 export const INGEST_INTERRUPTED = "Processing was interrupted. Upload the file again.";
 export const UPLOAD_NEVER_FINISHED = "The upload was never finished.";
+/** The pg channel the web app notifies (`select pg_notify('media_ingest', <upload id>)`) once an upload completes. */
+export const MEDIA_INGEST_CHANNEL = "media_ingest";
 const STALE_PROCESSING = "2 hours";
 /** A failed upload's raw object is kept this long (to look into it), then deleted. Also: an unfinished upload is closed after it. */
 const KEEP_FAILED = "24 hours";
@@ -44,32 +53,26 @@ export type IngestStorage = MediaStorage & Pick<MultipartStorage, "abortMultipar
 
 /** The ffmpeg side, injectable so the job's DB behaviour is testable without ffmpeg. */
 export interface IngestRunner {
-  /** Writes `out` with all metadata stripped (never over `input`). Returns the camera's capture time from the raw file, if any (a date, not a place). */
-  strip(input: string, out: string, opts: { timeoutMs?: number }): Promise<{ capturedAt: string | null }>;
-  /** Location-capable tag keys still in a file (keys only). */
-  locationKeys(path: string): Promise<string[]>;
-  qa(path: string): Promise<QaResult>;
-  poster(path: string, jpg: string, durationS: number): Promise<void>;
+  /** ONE pass: writes `out` with all metadata stripped (never over `input`). Returns the camera's capture time from the raw file, if any (a date, not a place), and its duration. */
+  strip(input: string, out: string, opts: { timeoutMs?: number }): Promise<{ capturedAt: string | null; durationS?: number }>;
+  /** ONE ffprobe of the clean file: the facts plus the location-capable and device tag keys still in it (keys only). */
+  probeClean(path: string): Promise<{ probe: ProbeResult; locationKeys: string[]; deviceKeys: string[] }>;
+  /** ONE ffmpeg process: the poster JPEG (written to `jpg`) and the fingerprint. Never throws. */
+  posterAndFingerprint(path: string, jpg: string, durationS: number): Promise<{ posterOk: boolean; fingerprint: string | null }>;
+  /** Background QA (360p / 2 fps). `probe` = the facts already stored, so no second ffprobe. */
+  qa(path: string, probe?: ProbeResult): Promise<QaResult>;
 }
 
-/** Strip = the touch-up engine's strip-only plan (stream copy); if the codecs can't be copied into mp4, re-encode once. */
-export async function stripUpload(input: string, out: string, opts: { timeoutMs?: number } = {}): Promise<{ capturedAt: string | null }> {
-  const p = await probe(input);
-  const plan = planFix({ probe: p, blackSegments: [], frozenSegments: [], warnings: [], issues: [] }, []);
-  try {
-    await runFix(input, out, plan, opts);
-  } catch (err) {
-    if (!(err instanceof FixError) || err.code !== "ffmpeg-failed") throw err;
-    await runFix(input, out, { ...plan, reencodeVideo: true }, opts);
-  }
-  return { capturedAt: p.capturedAt ?? null };
+/** Strip = the touch-up engine's strip-only plan (stream copy) in ONE ffmpeg pass; if the codecs can't be copied into mp4, re-encode once. */
+export async function stripUpload(input: string, out: string, opts: { timeoutMs?: number } = {}): Promise<{ capturedAt: string | null; durationS: number }> {
+  return stripRemux(input, out, opts);
 }
 
 export const ffmpegIngestRunner: IngestRunner = {
   strip: stripUpload,
-  locationKeys: (path) => probeLocationTagKeys(path),
-  qa: (path) => runQa(path),
-  poster: (path, jpg, durationS) => makePoster(path, jpg, { durationS }),
+  probeClean: (path) => probeWithTags(path),
+  posterAndFingerprint: (path, jpg, durationS) => posterAndFingerprintFile(path, jpg, durationS),
+  qa: (path, probe) => runQa(path, "reels", { fast: QA_FAST, probe }),
 };
 
 export interface MediaIngestDeps {
@@ -82,8 +85,10 @@ export interface MediaIngestDeps {
   tmpDir?: () => string;
   /** Tests only: touch only these upload ids (claim, stale and cleanup). */
   onlyUploadIds?: string[];
+  /** Tests only: the background QA step looks at these media ids only. */
+  onlyMediaIds?: string[];
   now?: () => Date;
-  /** F26 A: fingerprint of the clean file (default ffmpeg; tests inject). */
+  /** F26 A: fingerprint of the clean file (default: made together with the poster in one ffmpeg process; tests inject). */
   fingerprint?: Fingerprinter;
 }
 
@@ -132,6 +137,13 @@ export async function cleanupIncoming(d: Pick<MediaIngestDeps, "db" | "storage" 
   return { closed: closed.rows.length, cleaned };
 }
 
+/** "14s", "0.4s", "1.2s": whole seconds from 10 s up. */
+const fmtS = (ms: number) => {
+  const s = ms / 1000;
+  return s >= 10 ? `${Math.round(s)}s` : `${Math.round(s * 10) / 10}s`;
+};
+const fmtMb = (bytes: number) => `${Math.max(1, Math.round(bytes / 1_000_000))} MB`;
+
 export async function runMediaIngestOnce(d: MediaIngestDeps): Promise<MediaIngestOutcome> {
   const log = d.log ?? ((l: string) => console.log(l));
   const runner = d.runner ?? ffmpegIngestRunner;
@@ -159,78 +171,115 @@ export async function runMediaIngestOnce(d: MediaIngestDeps): Promise<MediaInges
     `update uploads set status = 'processing', updated_at = now()
       where id = (select id from uploads where status = 'uploaded' and ($1::uuid[] is null or id = any($1))
                    order by updated_at for update skip locked limit 1)
-      returning id, original_name, folder, r2_key`,
+      returning id, original_name, folder, r2_key, role, video_type, topic`,
     [only],
   );
-  const job = claimed.rows[0] as { id: string; original_name: string; folder: string | null; r2_key: string } | undefined;
+  const job = claimed.rows[0] as
+    | { id: string; original_name: string; folder: string | null; r2_key: string; role: "raw" | "final" | null; video_type: "yap" | "workout" | "physique" | "trading" | null; topic: string | null }
+    | undefined;
   if (!job) return { kind: "idle" };
   const tag = job.id.slice(0, 8);
+
+  const t0 = Date.now();
+  const times: Array<[string, number]> = [];
+  let step = "download";
+  let sizeBytes = 0;
+  const timed = async <T>(name: string, fn: () => Promise<T>): Promise<T> => {
+    step = name;
+    const t = Date.now();
+    try {
+      return await fn();
+    } finally {
+      times.push([name, Date.now() - t]);
+    }
+  };
+  const summary = (head: string) => `[media-ingest] ${head} ${tag}${sizeBytes ? ` · ${fmtMb(sizeBytes)}` : ""}${times.map(([n, ms]) => ` · ${n} ${fmtS(ms)}`).join("")} · total ${fmtS(Date.now() - t0)}`;
 
   const tmp = (d.tmpDir ?? (() => mkdtempSync(join(tmpdir(), "autopilot-ingest-"))))();
   try {
     const input = join(tmp, "raw");
     const out = join(tmp, "clean.mp4");
     await d.storage.download(job.r2_key, input);
-    const { capturedAt } = await runner.strip(input, out, { timeoutMs: d.timeoutMs });
+    const { capturedAt, durationS: rawDurationS } = await timed("remux", () => withFfmpeg("ingest", () => runner.strip(input, out, { timeoutMs: d.timeoutMs })));
     rmSync(input, { force: true }); // the raw copy (may carry location) leaves disk as soon as the clean one exists
-    if ((await runner.locationKeys(out)).length) {
+    // The single post-strip check: one ffprobe gives the facts AND the location/device tag keys.
+    const clean = await timed("probe", () => runner.probeClean(out));
+    if (clean.locationKeys.length || clean.deviceKeys.length) {
       await fail(d.db, job.id, LOCATION_SURVIVED);
+      log(summary("failed") + " · step probe · location check");
       return { kind: "failed", uploadId: job.id, reason: LOCATION_SURVIVED };
     }
-    const qa = await runner.qa(out);
-    const hash = await sha256File(out);
+    if (rawDurationS != null) checkRemuxDuration(rawDurationS, clean.probe.durationS);
+    sizeBytes = statSync(out).size;
+    const hash = await timed("hash", () => sha256File(out));
 
     const existing = (await d.db.query("select id from media where content_hash = $1", [hash])).rows[0] as { id: string } | undefined;
     let mediaId: string;
     let inserted = false;
     if (existing) {
-      mediaId = String(existing.id);
+      mediaId = String(existing.id); // a duplicate keeps the existing row exactly as it is (role / type / topic too)
     } else {
       const key = `library/${hash}.mp4`;
-      await d.storage.upload(key, out, "video/mp4");
+      const jpg = join(tmp, "poster.jpg");
+      const dur = clean.probe.durationS;
+      // The video upload (network) and the poster + fingerprint ffmpeg (CPU) run side by side.
+      const [up, pf] = await timed("poster+fp", () =>
+        Promise.allSettled([
+          d.storage!.upload(key, out, "video/mp4"),
+          withFfmpeg("ingest", () => runner.posterAndFingerprint(out, jpg, dur)).catch(() => ({ posterOk: false, fingerprint: null as string | null })),
+        ]),
+      );
+      if (up.status === "rejected") throw up.reason;
+      const made = pf.status === "fulfilled" ? pf.value : { posterOk: false, fingerprint: null };
       let posterKey: string | null = `posters/${hash}.jpg`;
       try {
-        const jpg = join(tmp, "poster.jpg");
-        await runner.poster(out, jpg, qa.probe.durationS);
+        if (!made.posterOk) throw new Error("poster: ffmpeg wrote no frame");
         await d.storage.upload(posterKey, jpg, "image/jpeg");
       } catch (err) {
         log(`[media-ingest] poster skipped for ${tag}: ${String((err as Error)?.message ?? err).split("\n")[0]!.slice(0, 80)}`);
         posterKey = null;
       }
+      step = "save";
       const row = await insertMediaRow(d.db, {
         contentHash: hash,
         sourcePath: basename(job.original_name.replace(/\\/g, "/")),
         r2Key: key,
-        durationS: qa.probe.durationS,
-        width: qa.probe.width,
-        height: qa.probe.height,
+        durationS: dur,
+        width: clean.probe.width,
+        height: clean.probe.height,
         pillar: null,
-        qa,
+        qa: pendingQaResult(clean.probe) as QaResult, // placeholder; the background QA step replaces it
+        qaPending: true,
         capturedAt,
         posterKey,
         derivedFrom: null,
         folder: job.folder,
+        role: job.role ?? "final",
+        videoType: job.video_type ?? null,
+        topic: job.topic ?? null,
       });
       mediaId = row.id;
       inserted = row.inserted;
-      if (inserted) await fingerprintNewMedia(d.db, mediaId, out, qa.probe.durationS, { fingerprint: d.fingerprint, log, tag: "media-ingest" });
+      if (inserted) {
+        // Best effort: a missing fingerprint leaves fingerprint_at null, so the backfill tick tries again from R2.
+        try {
+          const fp = d.fingerprint ? await d.fingerprint(out, dur) : made.fingerprint;
+          if (fp) await storeFingerprint(d.db, mediaId, fp);
+        } catch (err) {
+          log(`[media-ingest] fingerprint skipped for ${tag}: ${(err as Error)?.name ?? "error"} (the backfill tick retries)`);
+        }
+      }
     }
     const status = inserted ? "done" : "duplicate";
+    step = "finish";
     await d.db.query(`update uploads set status = $2, media_id = $3, error = null, updated_at = now(), finished_at = now() where id = $1 and status = 'processing'`, [
       job.id,
       status,
       mediaId,
     ]);
-    if (inserted) {
-      try {
-        await autoQueueFix(d.db, mediaId, qa);
-      } catch (err) {
-        log(`[media-ingest] auto-fix not queued for ${tag}: ${(err as Error)?.name ?? "error"}`);
-      }
-    }
     // The raw object is no longer needed; if storage refuses now, the next tick's cleanup retries.
     await cleanupIncoming({ db: d.db, storage: d.storage, log, onlyUploadIds: [job.id] });
-    log(`[media-ingest] ${status} ${tag}`);
+    log(summary(status));
     return inserted ? { kind: "done", uploadId: job.id, mediaId } : { kind: "duplicate", uploadId: job.id, mediaId };
   } catch (err) {
     // Plain words only; never echo paths, keys or upstream bodies. The raw object stays 24 h, then cleanup deletes it.
@@ -238,19 +287,261 @@ export async function runMediaIngestOnce(d: MediaIngestDeps): Promise<MediaInges
     if (err instanceof FixError && err.code === "ffmpeg-missing") await raiseMediaConfigAlert(d.db, INGEST_FFMPEG_ALERT, d.now?.());
     if (!(err instanceof FixError)) log(`[media-ingest] failed ${tag}: ${(err as Error)?.name ?? "error"}`);
     await fail(d.db, job.id, reason);
+    log(summary("failed") + ` · step ${step} · ${reason}`);
     return { kind: "failed", uploadId: job.id, reason };
   } finally {
     rmSync(tmp, { recursive: true, force: true }); // the job's own temp dir only
   }
 }
 
-/** Every minute, one upload per tick, one worker at a time (batchSize 1 + skip locked). */
-export async function registerMediaIngestJob(boss: ReelBoss, deps: MediaIngestDeps): Promise<void> {
+// ---- Background QA ------------------------------------------------------------------------------------------------
+
+export type MediaQaOutcome = { kind: "idle" } | { kind: "paused" } | { kind: "checked"; mediaId: string; queuedFix: boolean } | { kind: "failed"; mediaId: string };
+
+/**
+ * One clip whose QA is still the upload's placeholder (qa_checked_at null + qa.pending): download it, run QA at
+ * 360p / 2 fps at background priority, store media.qa / qa_checked_at, queue an auto-fix when it asks for one. A failure
+ * never touches the upload: the placeholder is dropped to a legacy-shaped row (no version), so the slow full-size
+ * re-check job picks it up later, and it is not retried here.
+ */
+export async function runMediaQaOnce(d: Pick<MediaIngestDeps, "db" | "storage" | "runner" | "hasFfmpeg" | "log" | "tmpDir" | "onlyMediaIds">): Promise<MediaQaOutcome> {
+  const log = d.log ?? ((l: string) => console.log(l));
+  const runner = d.runner ?? ffmpegIngestRunner;
+  if (!d.storage) return { kind: "paused" };
+  const { rows } = await d.db.query(
+    `select id, r2_key, qa from media
+      where qa_checked_at is null and qa->>'pending' = 'true' and r2_key like 'library/%'
+        and ($1::uuid[] is null or id = any($1))
+      order by created_at limit 1`,
+    [d.onlyMediaIds ?? null],
+  );
+  const row = rows[0] as { id: string; r2_key: string; qa: QaResult } | undefined;
+  if (!row) return { kind: "idle" };
+  if (!(await (d.hasFfmpeg ?? (() => hasBinary("ffmpeg")))())) return { kind: "paused" };
+  const tag = String(row.id).slice(0, 8);
+  const t0 = Date.now();
+  const tmp = (d.tmpDir ?? (() => mkdtempSync(join(tmpdir(), "autopilot-qa-"))))();
+  try {
+    const file = join(tmp, "clip.mp4");
+    await d.storage.download(row.r2_key, file);
+    const qa = await withFfmpeg("background", () => runner.qa(file, row.qa?.probe));
+    await d.db.query("update media set qa = $2::jsonb, qa_checked_at = now(), updated_at = now() where id = $1", [row.id, JSON.stringify(qa)]);
+    let queuedFix = false;
+    try {
+      queuedFix = await autoQueueFix(d.db, row.id, qa);
+    } catch (err) {
+      log(`[media-ingest] auto-fix not queued for ${tag}: ${(err as Error)?.name ?? "error"}`);
+    }
+    log(`[media-ingest] qa ${tag} · ${fmtS(Date.now() - t0)}`);
+    return { kind: "checked", mediaId: String(row.id), queuedFix };
+  } catch (err) {
+    log(`[media-ingest] qa skipped for ${tag}: ${(err as Error)?.name ?? "error"} (the full re-check picks it up)`);
+    try {
+      await d.db.query("update media set qa = qa - 'pending' - 'version', qa_checked_at = now(), updated_at = now() where id = $1", [row.id]);
+    } catch {
+      // The row stays pending; the next pass tries again.
+    }
+    return { kind: "failed", mediaId: String(row.id) };
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+// ---- Drain, notify, tick ------------------------------------------------------------------------------------------
+
+export interface DrainSummary {
+  processed: number;
+  done: number;
+  duplicate: number;
+  failed: number;
+  qaChecked: number;
+  paused: string | null;
+}
+
+/**
+ * Claim and process every 'uploaded' row, one after another, until none are left; then the background QA for
+ * clips still waiting for it (checking for new uploads again between each QA, so ingest always goes first).
+ */
+export async function drainMediaIngest(d: MediaIngestDeps): Promise<DrainSummary> {
+  const s: DrainSummary = { processed: 0, done: 0, duplicate: 0, failed: 0, qaChecked: 0, paused: null };
+  for (;;) {
+    const r = await runMediaIngestOnce(d);
+    if (r.kind === "paused") {
+      s.paused = r.reason;
+      return s;
+    }
+    if (r.kind !== "idle") {
+      s.processed++;
+      if (r.kind === "done") s.done++;
+      else if (r.kind === "duplicate") s.duplicate++;
+      else s.failed++;
+      continue;
+    }
+    const q = await runMediaQaOnce(d);
+    if (q.kind === "checked") s.qaChecked++;
+    if (q.kind === "checked" || q.kind === "failed") continue;
+    return s;
+  }
+}
+
+export interface MediaIngestDrainer {
+  /** Start a drain, or (when one is running) ask it to run again once it finishes. Resolves when the drain it joined is over. */
+  trigger(): Promise<void>;
+  busy(): boolean;
+}
+
+/** One drain loop at a time per process; a trigger during a drain sets a "run again" flag instead of starting a second loop. */
+export function createMediaIngestDrainer(drain: () => Promise<unknown>, onError?: (err: unknown) => void): MediaIngestDrainer {
+  let running: Promise<void> | null = null;
+  let again = false;
+  const loop = async () => {
+    for (;;) {
+      again = false;
+      try {
+        await drain();
+      } catch (err) {
+        onError?.(err);
+      }
+      if (!again) {
+        running = null; // same tick as the check, so no trigger can slip in between
+        return;
+      }
+    }
+  };
+  return {
+    trigger() {
+      if (running) {
+        again = true;
+        return running;
+      }
+      running = loop();
+      return running;
+    },
+    busy: () => running !== null,
+  };
+}
+
+/** The slice of pg.Client the listener uses (injectable for tests). */
+export interface ListenClient {
+  connect(): Promise<unknown>;
+  query(sql: string): Promise<unknown>;
+  on(event: "notification" | "error" | "end", cb: (...a: any[]) => void): unknown;
+  removeAllListeners(): unknown;
+  end(): Promise<unknown>;
+}
+
+/**
+ * LISTEN on `media_ingest` with its own client (never a pooled one). Any notification (and every successful
+ * (re)connect, to catch what was missed) calls `onNotify`. If the connection drops it reconnects with bounded
+ * backoff (1 s doubling to 30 s); the minute tick stays as the fallback either way.
+ */
+export function startMediaIngestListener(o: {
+  connectionString?: string;
+  makeClient?: () => ListenClient;
+  onNotify: () => void;
+  log?: (line: string) => void;
+  minBackoffMs?: number;
+  maxBackoffMs?: number;
+}): { stop(): Promise<void> } {
+  const log = o.log ?? ((l: string) => console.log(l));
+  const min = o.minBackoffMs ?? 1000;
+  const max = o.maxBackoffMs ?? 30_000;
+  const make = o.makeClient ?? (() => new pg.Client({ connectionString: o.connectionString }) as unknown as ListenClient);
+  let stopped = false;
+  let client: ListenClient | null = null;
+  let backoff = min;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  const scheduleReconnect = () => {
+    if (stopped || timer) return;
+    const wait = backoff;
+    backoff = Math.min(max, backoff * 2);
+    timer = setTimeout(() => {
+      timer = null;
+      void connect();
+    }, wait);
+  };
+
+  const connect = async () => {
+    if (stopped) return;
+    const c = make();
+    client = c;
+    let lost = false;
+    const drop = () => {
+      if (lost) return;
+      lost = true;
+      if (client === c) client = null;
+      try {
+        c.removeAllListeners();
+        c.on("error", () => {}); // a late error from a dead client must not crash the worker
+      } catch {
+        // ignore
+      }
+      void Promise.resolve(c.end()).catch(() => {});
+      scheduleReconnect();
+    };
+    c.on("error", (err: unknown) => {
+      log(`[media-ingest] listener error: ${(err as Error)?.name ?? "error"}`);
+      drop();
+    });
+    c.on("end", drop);
+    c.on("notification", (msg: { channel?: string }) => {
+      if (!msg?.channel || msg.channel === MEDIA_INGEST_CHANNEL) o.onNotify();
+    });
+    try {
+      await c.connect();
+      await c.query(`listen ${MEDIA_INGEST_CHANNEL}`);
+      backoff = min;
+      o.onNotify(); // catch up on anything uploaded while we were not listening
+    } catch (err) {
+      log(`[media-ingest] listener connect failed: ${(err as Error)?.name ?? "error"} (retrying)`);
+      drop();
+    }
+  };
+
+  void connect();
+  return {
+    async stop() {
+      stopped = true;
+      if (timer) clearTimeout(timer);
+      const c = client;
+      client = null;
+      if (c) {
+        try {
+          c.removeAllListeners();
+          c.on("error", () => {});
+          await c.end();
+        } catch {
+          // ignore
+        }
+      }
+    },
+  };
+}
+
+export interface MediaIngestRegisterDeps extends MediaIngestDeps {
+  /** Postgres URL for the dedicated LISTEN connection; absent = no listener (the minute tick still works). */
+  connectionString?: string;
+}
+
+/** Every minute (the fallback) and on every notify: one drain at a time per process (skip locked keeps two workers apart). */
+export async function registerMediaIngestJob(boss: ReelBoss, deps: MediaIngestRegisterDeps): Promise<void> {
+  const { connectionString, ...ingest } = deps;
+  const log = ingest.log ?? ((l: string) => console.log(l));
+  const drainer = createMediaIngestDrainer(
+    () => drainMediaIngest(ingest),
+    (err) => log(`[media-ingest] drain error: ${(err as Error)?.name ?? "error"}`),
+  );
+  if (connectionString) startMediaIngestListener({ connectionString, onNotify: () => void drainer.trigger(), log });
   await boss.createQueue(QUEUES.mediaIngest);
   await boss.work(QUEUES.mediaIngest, { batchSize: 1 }, async () => {
-    const r = await runMediaIngestOnce(deps);
-    if (r.kind === "failed") console.log(`[media-ingest] failed ${r.uploadId.slice(0, 8)}: ${r.reason}`);
+    // A drain already running (started by a notify) picks up whatever this tick would: ask it to loop once more and return.
+    if (drainer.busy()) {
+      void drainer.trigger();
+      return;
+    }
+    await drainer.trigger();
   });
-  // A 2 GB remux + QA can take minutes: the job must not expire (and be retried) while ffmpeg is still running.
+  // A 2 GB remux can take minutes: the job must not expire (and be retried) while ffmpeg is still running.
   await boss.schedule(QUEUES.mediaIngest, "* * * * *", undefined, { singletonKey: "media-ingest-tick", expireInSeconds: 60 * 60, retryLimit: 0 });
 }

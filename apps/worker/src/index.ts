@@ -106,7 +106,7 @@ await registerMediaReelJob(boss, { db: pool, transaction: poolTransaction(pool),
 
 // Browser upload (F23): an 'uploaded' file → metadata stripped, location re-checked → a Library clip; the raw
 // incoming/ object is deleted afterwards. Own tables only, nothing is published, so it runs in dry-run too.
-await registerMediaIngestJob(boss, { db: pool, storage: mediaStorage });
+await registerMediaIngestJob(boss, { db: pool, storage: mediaStorage, connectionString: databaseUrl });
 
 // Engagement (F3): same run mode as the outbox.
 const commentCreds = commentCredentialsFromEnv(process.env);

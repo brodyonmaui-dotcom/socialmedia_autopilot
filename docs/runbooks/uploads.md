@@ -12,9 +12,26 @@ Code: `apps/web/lib/uploads/` (rules `validate.ts`, data layer `data.ts`, route 
 2. Each new file (mp4/mov/m4v, up to **2 GB**, up to **200 per batch**) goes **through our server** in 8 MB
    parts into a private R2 multipart upload at `incoming/<uploadId>.<ext>`. No R2 CORS, no keys in the
    browser. A failed part is simply sent again.
-3. **Complete** → status `uploaded`. Once a minute the worker takes one: download → remux with **all metadata
-   and chapters dropped** (GPS / QuickTime location included) → re-probe, and **refuse** if any location tag
-   survived → QA → poster → `library/<sha256>.mp4` + `posters/<sha256>.jpg` → a Library clip.
+3. **Complete** → status `uploaded`, and the web app sends `select pg_notify('media_ingest', <upload id>)`.
+   The worker listens on that channel (its own connection, reconnecting with backoff) and **drains**: it takes
+   every `uploaded` row one after another until none are left. The once-a-minute tick is the fallback (a missed
+   notify, a restart). One drain loop at a time per process; a notify during a drain makes it run once more.
+   Per file: download → **one remux** with **all metadata and chapters dropped** (GPS / QuickTime location
+   included) → **one ffprobe** of the clean file = duration/size **and** the location/device-tag check (any
+   survivor → **refuse**) → sha256 → upload `library/<sha256>.mp4` while **one ffmpeg** makes the poster + the
+   fingerprint → a Library clip (status **done**; role / video type / topic from the upload are copied onto it).
+   - **QA runs afterwards, in the background** (360p / 2 fps copy of the video inside ffmpeg's filter graph; the
+     file is untouched). Until it lands the clip's QA is a placeholder (`qa.pending`, `qa_checked_at` null); a
+     failed QA never fails the upload (the clip is left for the slower full-size re-check job). The touch-up
+     auto-fix is queued when the QA result asks for it.
+   - Timings: the worker logs one line per file, e.g.
+     `[media-ingest] done ab12cd34 · 312 MB · remux 14s · probe 1s · hash 2s · poster+fp 3s · total 20s`
+     (failures: `failed ab12cd34 · ... · step <name> · <plain reason>`). Before: about 7 ffmpeg/ffprobe passes
+     and 5-9 min for 300 MB; now 2 ffmpeg + 2 ffprobe before done.
+   - **`FFMPEG_CONCURRENCY`** (worker env, default **1**, clamped 1..4): how many heavy ffmpeg jobs the worker runs
+     at once (ingest remux, poster+fingerprint, background QA, fingerprint backfill; the Studio render can use
+     the same gate). Waiting ingest work always starts before waiting background work. Raise it only if the VPS
+     has spare cores; it never interrupts a running job.
    - Only the **file name** is kept (never the laptop path). A folder pick labels the clip with the file's
      **parent folder name** (e.g. "Upper body"); names folder rules refuse (over 60 chars, control
      characters) leave it unlabelled.
