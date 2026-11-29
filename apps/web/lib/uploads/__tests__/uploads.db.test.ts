@@ -44,7 +44,7 @@ describe.skipIf(!url)("uploads data layer + routes (db, fake storage)", () => {
 
   it("start: keeps only the basename + parent folder name; private incoming key; multipart opened", async () => {
     const r = await startUpload(db, storage, { name: `clip-${run}.MOV`, size: 20, type: "video/quicktime", relPath: `Training/Upper body/clip-${run}.MOV` }, quiet);
-    expect(r).toEqual({ ok: true, uploadId: expect.any(String), partSize: PART_SIZE });
+    expect(r).toEqual({ ok: true, uploadId: expect.any(String), partSize: PART_SIZE, direct: false });
     const u = await row((r as { uploadId: string }).uploadId);
     expect(u).toMatchObject({ original_name: `clip-${run}.MOV`, size_bytes: "20", content_type: "video/quicktime", folder: "Upper body", status: "uploading", parts: [], media_id: null });
     expect(u.r2_key).toBe(`incoming/${u.id}.mov`);
