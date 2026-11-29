@@ -106,6 +106,11 @@ Status: plan, 2026-11-29. Deadline: **Jan 8, 2027** (≈ 6 weeks, planned as 6 w
   - Sort-your-library files away 20 clips in a minute.
   - Nothing random shows up on the calendar.
 
+- **Status (2026-11-29, branch `claude/trusting-tesla-7v1824`):** built; deploy with [runbooks/s1-deploy.md](runbooks/s1-deploy.md) (migrate 0019 → R2 CORS rule → deploy).
+  - Changes from the plan, with reasons in [decisions.md](decisions.md) (S1 addendum): an "Already posted" reject counts as gone out (a clip still scheduled on other platforms keeps cross-posting); the backfill uses the same rule; the lifecycle is enforced by database triggers; ingest is woken by `pg_notify`.
+  - Not as planned: Sort pre-ticks only come from YouTube (Instagram reports no video length); measured ingest on a synthetic 60 s 1080p clip 24 s → 7 s, the 300 MB phone timing is the creator's check.
+  - Left for later: the cross-post backfill can't add drafts for a `posted` clip (needs an explicit "Cross-post to …" action if wanted); `infra/diagnose-week.sh` still counts eligibility without the lifecycle.
+
 ### S2: Understand the video, write real captions
 - **2.1 Transcription** (Opus):
   - Build whisper.cpp in a multi-stage worker image with the `base.en` model (≈ 390 MB RAM; ≈ 10–20 s per 60 s clip on 2–4 vCPU, an estimate). Switch to `small.en` if the VPS has the RAM.
