@@ -123,8 +123,9 @@ describe.skipIf(!url)("diagnose-week.sh SQL (scratch DB, read-only / rolled back
             [batch, m, platform, caption, title, status, origin],
           )
         ).rows[0].id as string;
-      const posted = await item(clean, "youtube", "published", "now() - interval '2 days'", "c", "t");
+      // 0019: a clip with a published post takes no new pending post, so the draft goes in first; the clip stays scheduled.
       const stuckPosted = await item(clean, "youtube", "draft", "now() + interval '1 day'", "", "");
+      const posted = await item(clean, "youtube", "published", "now() - interval '2 days'", "c", "t");
       const dupA = await item(usedClip, "instagram", "draft", "now() + interval '1 day'", longCaption);
       const dupB = await item(usedClip, "instagram", "draft", "now() + interval '3 days'", "short caption");
       await item(trading, "instagram", "rejected", "now() + interval '2 days'", "rejected one");
@@ -152,7 +153,9 @@ describe.skipIf(!url)("diagnose-week.sh SQL (scratch DB, read-only / rolled back
       const lib = await lines("SQL_LIBRARY");
       const kv = (k: string) => Number(lib.find((l) => l.startsWith(`${k} `))?.split(" ")[1]);
       const rows = await loadLibraryClips({ query: (s, p) => client.query(s, p as unknown[]) });
-      const eligible = rows.filter(isEligibleClip);
+      // The script has to run on a database WITHOUT migration 0019, so it counts eligibility by the file/status/fix rules only;
+      // the real picker additionally needs lifecycle 'ready'. Compare on the same footing: every clip treated as a ready, finished one.
+      const eligible = rows.filter((r) => isEligibleClip({ ...r, role: "final", lifecycle: "ready" }));
       const recent = new Set(
         (await client.query(`select distinct media_id from batch_items where status <> 'rejected' and scheduled_for is not null and scheduled_for >= now() - interval '${RECENT_USE_DAYS} days'`)).rows.map((r) => String(r.media_id)),
       );

@@ -4,12 +4,16 @@ import { localDate, type CadenceSettings, type Platform } from "@autopilot/core"
 import { loadCadence } from "@autopilot/db";
 import { nextAvailableSlot } from "../next-slot.js";
 
-/** nextAvailableSlot against the scratch DB. Fixtures sit in 2098-03 on media WITHOUT a clean file; rejected at the end. */
+/**
+ * nextAvailableSlot against the scratch DB. Fixtures sit in 2098-03 on a dedicated clip WITHOUT a clean file; rejected at
+ * the end. Migration 0019: rejected items can't be revived, so every run inserts fresh items (keys carry a run id).
+ */
 const url = process.env.DATABASE_URL;
 const WEEK = "2098-03-02";
 const KEY = "test-next-slot:";
 const TZ = "UTC";
 const AFTER = new Date("2098-03-02T00:00:00.000Z");
+const RUN = `${Date.now()}`;
 
 describe.skipIf(!url)("nextAvailableSlot (db)", () => {
   let pool: pg.Pool;
@@ -22,22 +26,23 @@ describe.skipIf(!url)("nextAvailableSlot (db)", () => {
       await pool.query(
         `insert into batch_items (batch_id, media_id, platform, caption, scheduled_for, status, ingest_key)
          values ($1, $2, $3, 'Next slot filler', $4, $5, $6)
-         on conflict (ingest_key) where ingest_key is not null do update set platform = excluded.platform, scheduled_for = excluded.scheduled_for, status = excluded.status, batch_id = excluded.batch_id
          returning id`,
-        [batchId, mediaId, platform, at, status, `${KEY}${key}`],
+        [batchId, mediaId, platform, at, status, `${KEY}${RUN}:${key}`],
       )
     ).rows[0].id as string;
   const reject = () => pool.query("update batch_items set status = 'rejected', approved_at = null where ingest_key like $1", [`${KEY}%`]);
 
   beforeAll(async () => {
     pool = new pg.Pool({ connectionString: url, max: 3 });
-    const media = (await pool.query("select id from media where r2_key is null order by created_at, id limit 1")).rows[0];
-    if (!media) throw new Error("seed the dev DB first (pnpm dev:seed): need media without r2_key");
-    mediaId = media.id;
+    await pool.query(
+      "insert into media (content_hash, source_path, status, role) values ('test-next-slot-clip', '/clips/test-next-slot-clip.mp4', 'ready', 'final') on conflict (content_hash) do nothing",
+    );
+    mediaId = (await pool.query("select id from media where content_hash = 'test-next-slot-clip'")).rows[0].id;
     cadence = await loadCadence(pool);
     const found = (await pool.query("select id from batches where week_start = $1 order by created_at, id limit 1", [WEEK])).rows[0];
     batchId = found?.id ?? (await pool.query("insert into batches (week_start, status) values ($1, 'draft') returning id", [WEEK])).rows[0].id;
     await reject();
+    await pool.query("update media set lifecycle = 'new' where id = $1 and lifecycle <> 'new'", [mediaId]); // heal a crashed earlier run
   });
   afterAll(async () => {
     if (!pool) return;

@@ -7,10 +7,11 @@ import { previewRescheduleMissed, rescheduleMissed } from "../reschedule.js";
 
 /**
  * F19 S1 against the scratch DB (DATABASE_URL). Fixtures sit in 2097-08 (one approved batch, week
- * 2097-08-03) and `now` is set there. Every fixture uses a media row WITHOUT a clean file (r2_key null),
- * so the outbox's listDue never sees them while other DB tests tick in 2099. Items are upserted by
- * ingest_key and rejected at the end (never deleted); leftovers from an earlier run are rejected first,
- * so they never count as existing posts.
+ * 2097-08-03) and `now` is set there. Every fixture uses dedicated media rows WITHOUT a clean file (r2_key null),
+ * so the outbox's listDue never sees them while other DB tests tick in 2099. Items are inserted fresh each run
+ * (ingest_key carries a run id) and rejected at the end (never deleted); leftovers from an earlier run are rejected
+ * first, so they never count as existing posts. The already-published item sits on its own clip (a posted clip
+ * can't take pending posts).
  */
 const url = process.env.DATABASE_URL;
 const WEEK = "2097-08-03";
@@ -18,6 +19,7 @@ const KEY = "test-f19-resched:";
 const TZ = "UTC";
 const NOW = new Date("2097-08-12T12:00:00.000Z");
 const TEST_SESSION_HASH = "test-f19-reschedule-db";
+const RUN = `${Date.now()}`; // migration 0019: a rejected item can't be revived, so every run inserts fresh items
 
 describe.skipIf(!url)("rescheduleMissed (db)", () => {
   let pool: pg.Pool;
@@ -33,8 +35,12 @@ describe.skipIf(!url)("rescheduleMissed (db)", () => {
 
   beforeAll(async () => {
     pool = new pg.Pool({ connectionString: url, max: 4 });
-    const media = (await pool.query("select id from media where r2_key is null order by created_at, id limit 1")).rows[0];
-    if (!media) throw new Error("seed the dev DB first (pnpm dev:seed): need media without r2_key");
+    const clip = async (hash: string): Promise<string> => {
+      await pool.query("insert into media (content_hash, source_path, status, role) values ($1, $2, 'ready', 'final') on conflict (content_hash) do nothing", [hash, `/clips/${hash}.mp4`]);
+      return (await pool.query("select id from media where content_hash = $1", [hash])).rows[0].id;
+    };
+    const media = { id: await clip("test-f19-resched-clip") };
+    const postedMedia = { id: await clip("test-f19-resched-posted") };
     cadence = await loadCadence(pool);
     sessionId = (
       await pool.query(
@@ -48,16 +54,15 @@ describe.skipIf(!url)("rescheduleMissed (db)", () => {
     batchId = found?.id ?? (await pool.query("insert into batches (week_start, status) values ($1, 'approved') returning id", [WEEK])).rows[0].id;
     await pool.query("update batches set status = 'approved', approved_at = $2 where id = $1", [batchId, NOW]);
     await pool.query("update batch_items set status = 'rejected', approved_at = null where ingest_key like $1", [`${KEY}%`]);
+    await pool.query("update media set lifecycle = 'new' where id = $1 and lifecycle <> 'new'", [media.id]); // heal a crashed earlier run
+    await pool.query("update media set lifecycle = 'new' where id = $1 and lifecycle <> 'new'", [postedMedia.id]);
 
     const fixture = async (key: string, platform: Platform, status: string, at: string, caption: string): Promise<string> => {
       const r = await pool.query(
         `insert into batch_items (batch_id, media_id, platform, caption, scheduled_for, status, ingest_key, approved_at)
          values ($1, $2, $3, $4, $5, $6, $7, case when $6 in ('approved', 'published') then $8::timestamptz end)
-         on conflict (ingest_key) where ingest_key is not null do update
-           set batch_id = excluded.batch_id, platform = excluded.platform, caption = excluded.caption, title = null,
-               scheduled_for = excluded.scheduled_for, status = excluded.status, approved_at = excluded.approved_at
          returning id`,
-        [batchId, media.id, platform, caption, at, status, `${KEY}${key}`, new Date("2097-08-01T00:00:00Z")],
+        [batchId, status === "published" ? postedMedia.id : media.id, platform, caption, at, status, `${KEY}${RUN}:${key}`, new Date("2097-08-01T00:00:00Z")],
       );
       const itemId = r.rows[0].id as string;
       if (status === "approved" || status === "draft" || status === "unknown") {

@@ -10,9 +10,12 @@ import { batchReadyMessage, loadLibraryClips, runWeeklyDraftOnce, type ConnectPo
  * F14 weekly-draft against the dev DB (DATABASE_URL). Dev-DB safety:
  *  - Scenarios 1–4 run inside ONE transaction on one client that is rolled back at the end (the job's
  *    begin/commit become a savepoint), so their media fixtures, items, batches and alerts leave nothing.
- *  - The concurrency scenario needs two real connections, so it commits: it uses the dev seed's own
- *    clips (no new media rows), a random far-future week, and at the end its items are rejected, its
- *    batch archived and its alert acknowledged (nothing deleted).
+ *  - The concurrency scenario needs two real connections, so it commits: it uses seven dedicated fixture
+ *    clips (found-or-created by hash, marked 'ready' for the run and put back to 'new' at the end), a random
+ *    far-future week, and at the end its items are rejected, its batch archived and its alert acknowledged
+ *    (nothing deleted).
+ * Migration 0019: the automatic pickers only take clips whose lifecycle is 'ready'; a clip that went out is
+ * posted and is never picked again on any platform.
  * Weeks are 10 weeks apart so one scenario's items are never "recently used" (28 days) in the next.
  * America/New_York is an arbitrary fixture zone.
  */
@@ -57,13 +60,13 @@ describe.skipIf(!url)("weekly-draft (db)", () => {
   const alerts = async (q: Queryable, w: string) =>
     (await q.query(`select id, message, platform, batch_item_id, acknowledged_at from alerts where kind = 'batch-ready' and message like $1`, [`%(from ${w})%`])).rows;
 
-  async function media(i: number, over: { status?: string; r2?: string | null; pillar?: string; captured?: string } = {}): Promise<string> {
+  async function media(i: number, over: { status?: string; r2?: string | null; pillar?: string; captured?: string; lifecycle?: string } = {}): Promise<string> {
     const hash = `${TAG}-${i}`;
     const r = await client.query(
-      `insert into media (content_hash, source_path, r2_key, duration_s, width, height, pillar, status, captured_at)
-       values ($1, $2, $3, 12, 1080, 1920, $4, $5, $6) returning id`,
+      `insert into media (content_hash, source_path, r2_key, duration_s, width, height, pillar, status, captured_at, lifecycle)
+       values ($1, $2, $3, 12, 1080, 1920, $4, $5, $6, $7) returning id`,
       [hash, PATHLIKE.replace("IMG_4821", `IMG_${4821 + i}`), // distinct names: the same basename + duration is the same video (F26 A)
-       over.r2 === undefined ? `library/${hash}.mp4` : over.r2, over.pillar ?? ["gym", "meal", "trading"][i % 3], over.status ?? "ready", over.captured ?? `2109-0${1 + (i % 9)}-15T12:00:00Z`],
+       over.r2 === undefined ? `library/${hash}.mp4` : over.r2, over.pillar ?? ["gym", "meal", "trading"][i % 3], over.status ?? "ready", over.captured ?? `2109-0${1 + (i % 9)}-15T12:00:00Z`, over.lifecycle ?? "ready"],
     );
     return r.rows[0].id as string;
   }
@@ -172,9 +175,11 @@ describe.skipIf(!url)("weekly-draft (db)", () => {
     expect((await client.query(`select count(*)::int as n from batches where week_start = $1::date`, [w])).rows[0].n).toBe(1);
   });
 
-  it("duplicate-clip guard: a clip already published on Instagram in the last 14 days gets YouTube + TikTok only", async () => {
+  it("a clip already published on Instagram in the last 14 days is posted: it gets NOTHING (was: YouTube + TikTok only); a ready clip still gets all three", async () => {
+    // 0019 intended rule: "a posted clip can never be redrafted on any platform", so the old per-platform duplicate guard has nothing left to drop.
     const w = week(6);
     const clip = await media(200, { captured: "2109-12-30T12:00:00Z" });
+    const fresh = await media(201, { captured: "2109-12-29T12:00:00Z" });
     const now = sundayBefore(w);
     const other = (await client.query(`insert into batches (week_start, status) values ($1::date, 'approved') returning id`, [addCalendarDays(w, -14)])).rows[0].id as string;
     // Recorded as published without a time (so the 28-day "recently used" filter, which looks at times, misses it).
@@ -182,9 +187,31 @@ describe.skipIf(!url)("weekly-draft (db)", () => {
       `insert into batch_items (batch_id, media_id, platform, caption, scheduled_for, status, platform_post_id, updated_at) values ($1, $2, 'instagram', 'posted', null, 'published', $3, $4)`,
       [other, clip, `${TAG}-pub`, new Date(now.getTime() - 3 * 86_400_000)],
     );
-    const r = await runWeeklyDraftOnce(db, { timeZone: TZ, now, log: quiet, loadLibrary: library(() => [clip]) });
-    expect(r).toMatchObject({ clipsAdded: 1, postsInserted: 2, duplicates: 1, skipped: null });
-    expect((await items(client, w)).map((x) => x.platform).sort()).toEqual(["tiktok", "youtube"]);
+    expect((await client.query(`select lifecycle from media where id = $1`, [clip])).rows[0].lifecycle).toBe("posted");
+    const r = await runWeeklyDraftOnce(db, { timeZone: TZ, now, log: quiet, loadLibrary: library(() => [clip, fresh]) });
+    expect(r).toMatchObject({ clipsAdded: 1, postsInserted: 3, duplicates: 0, skipped: null });
+    const rows = await items(client, w);
+    expect([...new Set(rows.map((x) => x.media_id))]).toEqual([fresh]);
+    expect(rows.map((x) => x.platform).sort()).toEqual(["instagram", "tiktok", "youtube"]);
+  });
+
+  it("only 'ready' clips are picked: a new clip, a posted clip and a clip whose posts were all rejected (back to new) are never picked while a ready one is", async () => {
+    const w = week(7);
+    const ready = await media(210, { captured: "2109-01-01T00:00:00Z" });
+    const isNew = await media(211, { captured: "2109-12-31T12:00:00Z", lifecycle: "new" });
+    const posted = await media(212, { captured: "2109-12-30T12:00:00Z", lifecycle: "posted" });
+    // Drafted and then rejected: the clip returns to 'new' (the creator decides again), so it is no longer auto-picked.
+    const rejected = await media(213, { captured: "2109-12-29T12:00:00Z" });
+    const batchId = (await client.query(`insert into batches (week_start, status) values ($1::date, 'draft') returning id`, [addCalendarDays(w, -70)])).rows[0].id as string;
+    const old = (await client.query(`insert into batch_items (batch_id, media_id, platform, caption, scheduled_for, status) values ($1, $2, 'instagram', 'x', null, 'draft') returning id`, [batchId, rejected])).rows[0].id as string;
+    await client.query(`update batch_items set status = 'rejected' where id = $1`, [old]);
+    const life = async (id: string) => (await client.query(`select lifecycle from media where id = $1`, [id])).rows[0].lifecycle;
+    expect(await life(rejected)).toBe("new");
+    expect(await life(isNew)).toBe("new");
+    expect(await life(posted)).toBe("posted");
+    const r = await runWeeklyDraftOnce(db, { timeZone: TZ, now: sundayBefore(w), log: quiet, loadLibrary: library(() => [ready, isNew, posted, rejected]) });
+    expect(r).toMatchObject({ clipsAdded: 1, postsInserted: 3 });
+    expect([...new Set((await items(client, w)).map((x) => x.media_id))]).toEqual([ready]);
   });
 
   it("empty library → nothing created (no batch either), nothing raised", async () => {
@@ -214,11 +241,17 @@ describe.skipIf(!url)("weekly-draft concurrency (db, committed)", () => {
 
   beforeAll(async () => {
     pool = new pg.Pool({ connectionString: url, max: 6 });
-    const all = await loadLibraryClips(pool);
-    const demo = (await pool.query(`select id from media where content_hash like 'demo-%'`)).rows.map((r) => String(r.id));
-    const demoSet = new Set(demo);
-    for (const r of all) if (demoSet.has(r.id) && r.status !== "archived" && r.r2Key && !r.supersededByKeptFix && !r.undecidedFixCopy) seedIds.push(r.id);
-    if (seedIds.length === 0) throw new Error("seed the dev DB first (pnpm dev:seed): need demo clips with an r2_key");
+    // Seven dedicated clips (distinct file names: the same name + duration is the same video, F26 A). Earlier runs rejected
+    // their items, which puts them back to new; they must be 'ready' for the picker.
+    for (let i = 0; i < 7; i++) {
+      const hash = `test-wd-conc-${i}`;
+      await pool.query(
+        `insert into media (content_hash, source_path, r2_key, duration_s, width, height, pillar, status, captured_at, role)
+         values ($1, $2, $3, 12, 1080, 1920, 'gym', 'ready', $4, 'final') on conflict (content_hash) do nothing`,
+        [hash, `/x/test-wd-conc-${i}.MOV`, `library/${hash}.mp4`, `2109-0${1 + i}-15T12:00:00Z`],
+      );
+      seedIds.push((await pool.query(`update media set lifecycle = 'ready' where content_hash = $1 returning id`, [hash])).rows[0].id);
+    }
   });
 
   afterAll(async () => {
@@ -226,13 +259,14 @@ describe.skipIf(!url)("weekly-draft concurrency (db, committed)", () => {
     await pool.query(`update alerts set acknowledged_at = now() where acknowledged_at is null and kind = 'batch-ready' and message like $1`, [`%(from ${w})%`]);
     await pool.query(`update batch_items set status = 'rejected', updated_at = now() where ingest_key like $1`, [`weekly:${w}:%`]);
     await pool.query(`update batches set status = 'archived', updated_at = now() where week_start = $1::date and status <> 'archived'`, [w]);
+    await pool.query(`update media set lifecycle = 'new' where id = any($1::uuid[]) and lifecycle = 'ready'`, [seedIds]); // not left pickable for other tests
     await pool.end();
   });
 
   it("two concurrent runs give the same result as one: one set of items, one batch, one alert", async () => {
     const opts = { timeZone: TZ, now: sundayBefore(w), log: () => {}, loadLibrary: async (q: Queryable) => (await loadLibraryClips(q)).filter((r) => seedIds.includes(r.id)) };
     const [a, b] = await Promise.all([runWeeklyDraftOnce(pool, opts), runWeeklyDraftOnce(pool, opts)]);
-    const expected = Math.min(7, seedIds.length);
+    const expected = 7;
     const first = a.postsInserted > 0 ? a : b;
     const second = first === a ? b : a;
     expect(first.clipsAdded).toBe(expected);
