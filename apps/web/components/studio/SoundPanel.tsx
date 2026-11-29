@@ -28,7 +28,7 @@ export function SoundPanel({ sounds, sound, originalVolume, dispatch }: { sounds
         </>
       ) : null}
       <p className="text-[13px] text-ds-muted">
-        Need another sound? <Link href="/library/sounds" className="font-semibold text-ds-accent-fg underline underline-offset-2">Upload one</Link>. The preview plays at most 100%; the export applies the full level.
+        Need another sound? <Link href="/studio/sounds" className="font-semibold text-ds-accent-fg underline underline-offset-2">Upload one</Link>. The preview plays at most 100%; the export applies the full level.
       </p>
     </div>
   );

@@ -14,7 +14,7 @@ import { AppShell, type NotificationItem } from "./ui/index.js";
 import { getTheme } from "./ui/theme-server.js";
 
 export type { FrameCounts } from "./app-nav.js";
-/** What a page passes as `active`: a v3 nav id ("home", "calendar", "analytics/youtube", "library/touch-up", "platforms/snapchat", "settings", "notifications"…) or a v2 id (mapped). */
+/** What a page passes as `active`: a v3 nav id ("home", "calendar", "library/upload", "platforms/snapchat", "settings", "notifications"…) or a v2 id (mapped). */
 export type Section = string;
 
 /**

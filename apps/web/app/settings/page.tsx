@@ -1,6 +1,5 @@
 import { PLATFORMS } from "@autopilot/core";
 import { AppFrame } from "../../components/AppFrame.js";
-import { EditorApprovalSwitch } from "../../components/settings/EditorApproval.js";
 import { DmDraftsSwitch, ModeRow, PauseSwitch } from "../../components/settings/ReplyControls.js";
 import {
   Button,
@@ -34,10 +33,7 @@ import { loadResearchStatus } from "../../lib/research/ideas.js";
 import { loadCaps } from "../../lib/settings/caps.js";
 import { IgTrialReelsSwitch } from "../../components/settings/IgTrialReels.js";
 import { getIgTrialReels } from "../../lib/settings/ig-trial.js";
-import { TouchupAutofixSwitch } from "../../components/settings/TouchupAutofix.js";
-import { getTouchupAutofix } from "../../lib/settings/touchup-autofix.js";
 import { DAILY_MIN_LIMITS, getInstagramDailyMin } from "../../lib/settings/daily-min.js";
-import { getEditorApprovalCounts } from "../../lib/settings/editor-approval.js";
 import { aiNotesLine, lastRunLine, PING_LABEL, PINGS, REPLY_PLATFORMS, shortDate, zoneNotice } from "../../lib/settings/replies.js";
 import { capHelper } from "../../lib/settings/view.js";
 import { EnablePush } from "../../components/notifications/EnablePush.js";
@@ -54,7 +50,7 @@ const handle = (h: string | null) => (h ? `@${h.replace(/^@+/, "")}` : "Unknown 
 
 /**
  * Settings (v3): daily posts per platform, replies (pause all, per-platform mode, DM drafts, pings),
- * the always-ignore list, research, notifications, editor approval counts, appearance and security. Anything that changes what
+ * the always-ignore list, research, notifications, appearance and security. Anything that changes what
  * goes public or costs money says "needs your OK in chat" instead of offering a live control.
  */
 export default async function SettingsPage({ searchParams }: { searchParams: SearchParams }) {
@@ -62,15 +58,13 @@ export default async function SettingsPage({ searchParams }: { searchParams: Sea
   const sp = await searchParams;
   const pool = getPool();
   const zone = creatorZone();
-  const [caps, theme, engagement, promo, research, devices, editorApproval, touchupAutofix, igDailyMin, igTrial] = await Promise.all([
+  const [caps, theme, engagement, promo, research, devices, igDailyMin, igTrial] = await Promise.all([
     loadCaps(pool),
     getTheme(),
     loadEngagement(pool),
     loadPromoAccounts(pool),
     loadResearchStatus(pool),
     countActiveSubscriptions(pool),
-    getEditorApprovalCounts(pool),
-    getTouchupAutofix(pool),
     getInstagramDailyMin(pool),
     getIgTrialReels(pool),
   ]);
@@ -268,12 +262,6 @@ export default async function SettingsPage({ searchParams }: { searchParams: Sea
         </div>
 
         <div className="flex flex-col gap-3 lg:col-span-4 lg:gap-4 [&>section]:h-auto [&>section]:shrink-0">
-          <Card title="Editor approval counts" titleId="editor" subtitle="Skip the second tap for renders you already approved while editing." className="scroll-mt-20">
-            <EditorApprovalSwitch on={editorApproval} />
-          </Card>
-          <Card title="Touch-up" titleId="touchup" subtitle="Clips with something to fix." className="scroll-mt-20">
-            <TouchupAutofixSwitch on={touchupAutofix} />
-          </Card>
           <Card title="Instagram trial reels" titleId="trial-reels" subtitle="Show new reels to non-followers first." className="scroll-mt-20">
             <IgTrialReelsSwitch {...igTrial} />
           </Card>

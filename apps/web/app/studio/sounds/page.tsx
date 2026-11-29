@@ -4,9 +4,9 @@ import { Badge, Button, ButtonLink, Card, DataList, DataRow, EmptyState, InlineN
 import { requireSession } from "../../../lib/auth/require.js";
 import { getPool } from "../../../lib/db.js";
 import { creatorZone } from "../../../lib/calendar/load.js";
-import { listSounds, SOUND_RIGHTS_NOTE } from "../../../lib/reels/data.js";
+import { listSounds, SOUND_RIGHTS_NOTE } from "../../../lib/studio/sounds.js";
 import { localClock12 } from "@autopilot/core";
-import { archiveSoundForm, uploadSoundForm } from "../reel-actions.js";
+import { archiveSoundForm, uploadSoundForm } from "./actions.js";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Sounds · My Socials" };
@@ -17,10 +17,10 @@ const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 const DONE: Record<string, string> = {
   added: "Sound added.",
   already: "That sound was already in your library.",
-  archived: "Sound archived. Reels already made keep it.",
+  archived: "Sound archived. Videos already made keep it.",
 };
 
-/** F20 E: the sounds the reel maker can use (upload mp3/m4a/wav ≤ 15 MB to private storage; archive hides one). */
+/** The sounds Studio can use (upload mp3/m4a/wav ≤ 15 MB to private storage; archive hides one). */
 export default async function SoundsPage({ searchParams }: { searchParams: SearchParams }) {
   await requireSession();
   const sp = await searchParams;
@@ -35,13 +35,13 @@ export default async function SoundsPage({ searchParams }: { searchParams: Searc
   };
 
   return (
-    <AppFrame active="library" counts={counts}>
+    <AppFrame active="studio" counts={counts}>
       <PageHeader
         title="Sounds"
-        subtitle="Audio for your reels."
+        subtitle="Audio for your Studio videos."
         action={
-          <ButtonLink href="/library/reels" variant="outline">
-            Reels
+          <ButtonLink href="/studio" variant="outline">
+            Studio
           </ButtonLink>
         }
       />
@@ -69,7 +69,7 @@ export default async function SoundsPage({ searchParams }: { searchParams: Searc
 
       {sounds.length === 0 ? (
         <div className="rounded-ds-lg border border-ds-line bg-ds-card">
-          <EmptyState icon="play" title="No sounds yet" body="Upload a track you own or that's royalty-free, then use it in Make a reel." />
+          <EmptyState icon="play" title="No sounds yet" body="Upload a track you own or that's royalty-free, then use it in Studio." />
         </div>
       ) : (
         <div className="rounded-ds-lg border border-ds-line bg-ds-card px-3">

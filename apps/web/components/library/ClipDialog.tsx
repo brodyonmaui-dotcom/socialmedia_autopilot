@@ -1,25 +1,22 @@
 import Link from "next/link";
-import type { LibraryClip, TouchUpClip } from "../../lib/library/data.js";
-import { cardStage, durationText, scheduledLong, type ClipUseLine } from "../../lib/library/screen.js";
+import type { LibraryClip } from "../../lib/library/data.js";
+import { durationText, scheduledLong, type ClipUseLine } from "../../lib/library/screen.js";
 import { moveFolderForm } from "../../app/library/form-actions.js";
 import { Button, ButtonLink, Chip, Input, Select, cx, Dialog, FOCUS, Icon } from "../ui/index.js";
 import { ClipVideo } from "./ClipVideo.js";
-import { FixState, IssueList } from "./TouchUp.js";
 
 /**
- * `?clip=<id>`: the clip at a larger size with its facts, where it's scheduled, its tags and any open
- * Touch-up issue with "Fix it" (or the fix's current state). Closing returns to the grid URL.
+ * `?clip=<id>`: the clip at a larger size with its facts, where it's scheduled and its tags.
+ * Closing returns to the grid URL.
  */
 export function ClipDialog({
   clip,
-  touch,
   uses = [],
   folders = [],
   closeHref,
   back,
 }: {
   clip: LibraryClip;
-  touch: TouchUpClip | null;
   /** The next few calendar items using it (clipUseLines), listed under the count. */
   uses?: readonly ClipUseLine[];
   /** Folder labels already in use (loadFolders), for "Move to folder…". */
@@ -33,8 +30,7 @@ export function ClipDialog({
     { label: "Length", value: durationText(clip.durationS) ?? "–" },
     { label: "Topic", value: clip.pillar ? clip.pillar.charAt(0).toUpperCase() + clip.pillar.slice(1) : "None" },
   ];
-  if (clip.derivedFrom) facts.push({ label: "Made by", value: "Touch-up (the original is kept)" });
-  const stage = touch ? cardStage(touch) : null;
+  if (clip.derivedFrom) facts.push({ label: "Made by", value: "An edit (the original is kept)" });
   return (
     <Dialog
       open
@@ -42,17 +38,9 @@ export function ClipDialog({
       title={clip.label}
       size="lg"
       footer={
-        <>
-          {stage === "fix" ? null : touch ? (
-            <ButtonLink href="/library/touch-up" variant="outline">
-              Open Touch-up
-            </ButtonLink>
-          ) : null}
-          {/* F20 E: one clip + a sound → a vertical reel → a draft Instagram post. */}
-          <ButtonLink href={`/library/reels?clip=${clip.mediaId}`} variant="outline">
-            Make a reel
-          </ButtonLink>
-        </>
+        <ButtonLink href="/studio" variant="outline">
+          Open Studio
+        </ButtonLink>
       }
     >
       <div className="flex flex-col gap-5">
@@ -135,20 +123,6 @@ export function ClipDialog({
             </Button>
           </form>
         </details>
-        ) : null}
-        {touch ? (
-          <section aria-labelledby="clip-touchup" className="flex flex-col gap-3 rounded-ds-md border border-ds-line p-3">
-            <h3 id="clip-touchup" className="text-[15px] font-semibold text-ds-text">
-              Needs a touch-up
-            </h3>
-            <IssueList clip={touch} back={back} dismiss={false} />
-            <FixState clip={touch} back={back} refreshHref={back} solidFix />
-          </section>
-        ) : clip.flagged === 0 ? (
-          <p className="flex items-center gap-2 text-[14px] text-ds-muted">
-            <Icon name="check" size={16} className="shrink-0 text-ds-accent-fg" />
-            Nothing to fix on this clip.
-          </p>
         ) : null}
       </div>
     </Dialog>

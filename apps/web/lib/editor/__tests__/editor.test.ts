@@ -1,72 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_CADENCE, localDate, localToUtc, type Platform } from "@autopilot/core";
-import { computeWarnings } from "../../batches/warnings.js";
-import type { BatchItemView, BatchView, EditorMeta } from "../../batches/types.js";
+import type { BatchItemView, EditorMeta } from "../../batches/types.js";
 import { makeBatch, makeItem } from "../../batches/__tests__/fixtures.js";
 import { planEdits } from "../move.js";
 import { planTomorrow, tomorrowWindow, type SlotItem } from "../slotting.js";
-import { approveLabel, approveNote, firstLines, groupRenders, renderChips, slotLabel } from "../view.js";
 
 const NOW = new Date("2026-11-13T12:00:00.000Z"); // a Friday
 const TZ = "UTC";
 const meta = (flags: EditorMeta["flags"] = []): EditorMeta => ({ source: "CapCut", pillar: "gym", when: "today", earliest: null, approvedInEditor: true, flags });
 const ed = (platform: Platform, over: Partial<BatchItemView> = {}) =>
   makeItem({ platform, mediaId: "media-r1", origin: "editor", editor: meta(), scheduledFor: "2026-11-13T18:30:00.000Z", title: platform === "youtube" ? "Morning setup" : null, createdAt: "2026-11-13T10:00:00.000Z", ...over });
-
-function withWarnings(batch: BatchView): BatchView {
-  const ws = computeWarnings(batch.items, { now: NOW, cadence: DEFAULT_CADENCE, timeZone: TZ, existing: [], blocklist: [] });
-  for (const i of batch.items) i.warnings = ws.get(i.id) ?? [];
-  return batch;
-}
-
-describe("view", () => {
-  it("slotLabel says Today / Tomorrow / a date in the creator zone", () => {
-    expect(slotLabel("2026-11-13T18:30:00.000Z", NOW, TZ)).toBe("Today 6:30 PM");
-    expect(slotLabel("2026-11-14T09:30:00.000Z", NOW, TZ)).toBe("Tomorrow 9:30 AM");
-    expect(slotLabel("2026-11-16T09:30:00.000Z", NOW, TZ)).toBe("Mon 16 Nov 9:30 AM");
-    expect(slotLabel(null, NOW, TZ)).toBe("No slot");
-    // Late evening UTC is already "tomorrow" further east.
-    expect(slotLabel("2026-11-13T23:30:00.000Z", NOW, "Etc/GMT-2")).toBe("Tomorrow 1:30 AM");
-  });
-
-  it("firstLines keeps two non-empty lines", () => {
-    expect(firstLines("one\n\n two \nthree")).toEqual(["one", "two"]);
-    expect(firstLines("")).toEqual([]);
-  });
-
-  it("groups one render's platforms, IG first, and only editor drafts", () => {
-    const b = withWarnings(makeBatch([ed("tiktok"), ed("instagram"), ed("youtube"), makeItem({ mediaId: "media-r1", platform: "snapchat" }), ed("instagram", { mediaId: "m2", status: "rejected" })]));
-    const rs = groupRenders(b.items, NOW, TZ);
-    expect(rs).toHaveLength(1);
-    expect(rs[0]!.lines.map((l) => l.platform)).toEqual(["instagram", "youtube", "tiktok"]);
-    expect(rs[0]!.source).toBe("CapCut");
-    expect(rs[0]!.lines[0]!.slot).toBe("Today 6:30 PM");
-    expect(approveLabel(rs[0]!)).toBe("Approve & schedule");
-  });
-
-  it("chips: block first, merged across platforms, editor wording", () => {
-    const b = withWarnings(
-      makeBatch([
-        ed("instagram", { caption: "", editor: meta(["needs-caption", "add-sound-in-app"]) }),
-        ed("tiktok", { caption: "", tiktokDraft: true, editor: meta(["needs-caption", "add-sound-in-app"]) }),
-        ed("youtube", { scheduledFor: null, editor: meta(["no-slot"]) }),
-      ]),
-    );
-    const chips = renderChips(b.items);
-    expect(chips.map((c) => [c.tone, c.label, c.platforms.join(",")])).toEqual([
-      ["danger", "Needs caption", "instagram,tiktok"],
-      ["danger", "No free slot today", "youtube"],
-      ["warn", "Add sound in app or post as-is", "instagram,tiktok"],
-    ]);
-    const r = groupRenders(b.items, NOW, TZ)[0]!;
-    expect(r.approvableIds).toEqual([]);
-    expect(approveLabel(r)).toBeNull();
-  });
-
-  it("approveNote names what stayed", () => {
-    expect(approveNote(["instagram", "youtube"], [{ platform: "tiktok", reason: "Needs caption" }])).toBe("approved IG, YT · stayed: TT (Needs caption)");
-  });
-});
 
 describe("Move to tomorrow", () => {
   const items = (ps: Platform[]): SlotItem[] => ps.map((p, i) => ({ id: `it-${i}`, platform: p, status: "draft", origin: "editor", earliest: null }));

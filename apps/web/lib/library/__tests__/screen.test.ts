@@ -1,16 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type { LibraryClip, TouchUpClip } from "../data.js";
+import type { LibraryClip } from "../data.js";
 import {
-  cardStage,
   cardTags,
   clipAriaLabel,
   clipUseLines,
   durationText,
-  fixAllPlan,
-  fixingText,
-  keepFixNote,
   libraryUrl,
-  loudnessText,
   noteParams,
   groupClips,
   parseLibraryParams,
@@ -19,12 +14,7 @@ import {
   safeBack,
   scheduledLong,
   scheduledShort,
-  sizeText,
-  statsFacts,
   tagOptions,
-  touchUpHeadline,
-  touchUpOrder,
-  touchUpRedirect,
   withNote,
 } from "../screen.js";
 
@@ -47,20 +37,6 @@ const clip = (o: Partial<LibraryClip> = {}): LibraryClip => ({
   at: "2026-11-25T12:00:00.000Z",
   focused: false,
   href: "/library",
-  ...o,
-});
-
-const tu = (o: Partial<TouchUpClip> = {}): TouchUpClip => ({
-  mediaId: ID,
-  label: "demo-0001",
-  pillar: "gym",
-  durationS: 33,
-  hasPoster: true,
-  issues: [{ code: "frozen-tail", text: "The last 3 seconds are frozen.", fixable: true }],
-  fixOps: ["trim"],
-  optionalOps: [],
-  fix: { state: "none" },
-  libraryHref: "/library?q=demo-0001",
   ...o,
 });
 
@@ -118,15 +94,10 @@ describe("library URL state", () => {
 });
 
 describe("clip facts", () => {
-  it("formats durations, sizes and loudness", () => {
+  it("formats durations", () => {
     expect(durationText(42.4)).toBe("0:42");
     expect(durationText(61)).toBe("1:01");
     expect(durationText(null)).toBeNull();
-    expect(sizeText(18_400_000)).toBe("18.4 MB");
-    expect(sizeText(900)).toBe("1 KB");
-    expect(sizeText(null)).toBeNull();
-    expect(loudnessText(-14)).toBe("−14.0 LUFS");
-    expect(loudnessText(null)).toBe("No level");
   });
 
   it("schedule lines", () => {
@@ -136,7 +107,7 @@ describe("clip facts", () => {
     expect(scheduledLong(0)).toBe("Not scheduled yet");
   });
 
-  it("card tags: touch-up first, at most two", () => {
+  it("card tags: flagged first, at most two", () => {
     const tags = [
       { code: "no-sound", label: "No sound yet" },
       { code: "landscape", label: "Landscape" },
@@ -145,85 +116,19 @@ describe("clip facts", () => {
     expect(cardTags(clip({ tags, flagged: 1 })).map((t) => t.label)).toEqual(["Needs a touch-up", "No sound yet"]);
     expect(clipAriaLabel(clip({ tags, usedIn: 2 }))).toBe("demo-0001, 0:42, Scheduled 2 times, No sound yet, Landscape");
   });
-
-  it("before/after facts use dashes for unknowns", () => {
-    expect(statsFacts(null).map((f) => f.value)).toEqual(["–", "–", "–"]);
-    expect(statsFacts({ durationS: 30, loudnessLufs: -14.2, videoCodec: "h264", width: 1080, height: 1920, sizeBytes: 15_600_000 }).map((f) => f.value)).toEqual([
-      "0:30",
-      "−14.2 LUFS",
-      "15.6 MB",
-    ]);
-  });
-});
-
-describe("touch-up", () => {
-  it("headline", () => {
-    expect(touchUpHeadline(1)).toBe("1 clip needs a touch-up");
-    expect(touchUpHeadline(5)).toBe("5 clips need a touch-up");
-  });
-
-  it("card stage per fix state", () => {
-    expect(cardStage(tu())).toBe("fix");
-    expect(cardStage(tu({ fixOps: [] }))).toBe("unfixable");
-    expect(cardStage(tu({ fix: { state: "queued", fixId: ID, ops: ["trim"], requestedAt: "" } }))).toBe("fixing");
-    expect(cardStage(tu({ fix: { state: "running", fixId: ID, ops: ["trim"], startedAt: null } }))).toBe("fixing");
-    expect(cardStage(tu({ fix: { state: "done", fixId: ID, ops: ["trim"], fixedMediaId: ID2, before: null, after: null } }))).toBe("review");
-    expect(cardStage(tu({ fix: { state: "failed", fixId: ID, ops: ["trim"], reason: "x" } }))).toBe("failed");
-  });
-
-  it("orders decisions first, re-exports last, stable inside a stage", () => {
-    const order = touchUpOrder([
-      tu({ mediaId: "fix1" }),
-      tu({ mediaId: "still", fixOps: [] }),
-      tu({ mediaId: "busy", fix: { state: "running", fixId: ID, ops: ["trim"], startedAt: null } }),
-      tu({ mediaId: "failed", fix: { state: "failed", fixId: ID, ops: ["trim"], reason: "x" } }),
-      tu({ mediaId: "fix2" }),
-      tu({ mediaId: "done", fix: { state: "done", fixId: ID, ops: ["trim"], fixedMediaId: ID2, before: null, after: null } }),
-    ]).map((c) => c.mediaId);
-    expect(order).toEqual(["done", "failed", "fix1", "fix2", "busy", "still"]);
-  });
-
-  it("fixing text names the steps (not the always-on strip)", () => {
-    expect(fixingText({ state: "queued", fixId: ID, ops: ["trim", "strip"], requestedAt: "" })).toBe("Waiting its turn: trim the frozen or black ends.");
-    expect(fixingText({ state: "running", fixId: ID, ops: ["strip"], startedAt: null })).toBe("Working on it.");
-    expect(fixingText({ state: "none" })).toBe("");
-  });
-
-  it("Fix all: only clips with something fixable and no open fix; per-issue counts", () => {
-    const plan = fixAllPlan([
-      tu({ mediaId: "a" }),
-      tu({ mediaId: "b", issues: [{ code: "frozen-tail", text: "", fixable: true }, { code: "loudness", text: "", fixable: true }], fixOps: ["trim", "loudness"] }),
-      tu({ mediaId: "c", issues: [{ code: "frozen-middle", text: "", fixable: false }], fixOps: [] }),
-      tu({ mediaId: "d", fix: { state: "queued", fixId: ID, ops: ["trim"], requestedAt: "" } }),
-      tu({ mediaId: "e", fix: { state: "failed", fixId: ID, ops: ["trim"], reason: "x" } }),
-    ]);
-    expect(plan.ids).toEqual(["a", "b", "e"]);
-    expect(plan.issues).toEqual([
-      { code: "frozen-tail", name: "Frozen end", n: 3 },
-      { code: "loudness", name: "Sound level", n: 1 },
-    ]);
-    expect(plan.steps).toEqual(["Trim the frozen or black ends", "Even out the sound level"]);
-  });
 });
 
 describe("result notes", () => {
-  it("keep-fix note wording", () => {
-    expect(keepFixNote(2, 1)).toBe("Kept the fix. 2 draft posts now use it; 1 approved post stays on the original.");
-    expect(keepFixNote(1, 0)).toBe("Kept the fix. 1 draft post now uses it.");
-    expect(keepFixNote(0, 3)).toBe("Kept the fix. No draft posts used this clip; 3 approved posts stay on the original.");
-  });
-
   it("round-trips through the URL and replaces an older note", () => {
-    const url = withNote("/library/touch-up?done=original", noteParams({ kind: "kept", repointed: 2, stayed: 1 }));
-    expect(url).toBe("/library/touch-up?done=kept&moved=2&stayed=1");
+    const url = withNote("/library?done=error&reason=x", noteParams({ kind: "moved" }));
+    expect(url).toBe("/library?done=moved");
     const sp = Object.fromEntries(new URL(url, "http://x").searchParams);
-    expect(resultNote(sp)).toEqual({ tone: "info", text: "Kept the fix. 2 draft posts now use it; 1 approved post stays on the original." });
-    expect(withNote(`/library?clip=${ID}`, noteParams({ kind: "queued", queued: 1, already: 0, skipped: 0 }))).toBe(`/library?clip=${ID}&done=queued&n=1&already=0&skipped=0`);
+    expect(resultNote(sp)).toEqual({ tone: "info", text: "Moved. The clip's folder is updated." });
+    expect(withNote(`/library?clip=${ID}`, noteParams({ kind: "moved" }))).toBe(`/library?clip=${ID}&done=moved`);
   });
 
-  it("queued, error and unknown notes", () => {
-    expect(resultNote({ done: "queued", n: "3", already: "1", skipped: "0" })!.text).toBe("Fixing 3 clips. Originals are kept. 1 was already being fixed.");
-    expect(resultNote({ done: "error", reason: "unknown fix" })).toEqual({ tone: "danger", text: "That didn't work: unknown fix. Nothing was changed." });
+  it("error and unknown notes", () => {
+    expect(resultNote({ done: "error", reason: "no clips selected" })).toEqual({ tone: "danger", text: "That didn't work: no clips selected. Nothing was changed." });
     expect(resultNote({ done: "error", reason: "<script>" })!.text).toBe("That didn't work: something went wrong. Nothing was changed.");
     expect(resultNote({ done: "nope" })).toBeNull();
     expect(resultNote({})).toBeNull();
@@ -231,16 +136,10 @@ describe("result notes", () => {
 
   it("safeBack only allows library paths", () => {
     expect(safeBack("/library?q=a")).toBe("/library?q=a");
-    expect(safeBack("/library/touch-up")).toBe("/library/touch-up");
-    expect(safeBack("/libraryx")).toBe("/library/touch-up");
-    expect(safeBack("//evil.example/library")).toBe("/library/touch-up");
-    expect(safeBack("https://evil.example")).toBe("/library/touch-up");
-    expect(safeBack(undefined, "/library")).toBe("/library");
-  });
-
-  it("old /touch-up keeps its query", () => {
-    expect(touchUpRedirect({})).toBe("/library/touch-up");
-    expect(touchUpRedirect({ done: "kept", moved: "2", x: ["a", "b"] })).toBe("/library/touch-up?done=kept&moved=2&x=a&x=b");
+    expect(safeBack("/libraryx")).toBe("/library");
+    expect(safeBack("//evil.example/library")).toBe("/library");
+    expect(safeBack("https://evil.example")).toBe("/library");
+    expect(safeBack(undefined, "/library/upload")).toBe("/library/upload");
   });
 });
 
@@ -276,14 +175,6 @@ describe("clip dialog: where it's used", () => {
     expect(east.text).toBe("Instagram · Tue 24 Nov, 1:30 AM");
     expect(east.href).toBe("/calendar?view=week&d=2099-11-23");
     expect(clipUseLines([], "UTC")).toEqual([]);
-  });
-});
-
-describe("keepAllNote (F20 C)", () => {
-  it("says what is still in flight", async () => {
-    const { keepAllNote } = await import("../screen.js");
-    expect(keepAllNote(12, 0, 0, 8, 3)).toBe("Kept 12 · 8 still fixing · 3 can't be fixed automatically");
-    expect(keepAllNote(1, 0, 0)).toBe("Kept 1");
   });
 });
 
