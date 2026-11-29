@@ -3,7 +3,7 @@
  * pages pass the loaders' rows in (lib/library/data.ts) and render what comes out. Tested in
  * __tests__/screen.test.ts.
  */
-import { localClock12, localDate, weekFolderLabel, type Platform } from "@autopilot/core";
+import { isSchedulable, localClock12, localDate, VIDEO_TYPE_LABELS, weekFolderLabel, type Lifecycle, type MediaRole, type Platform, type VideoType } from "@autopilot/core";
 import { dayLabel } from "../batches/view-model.js";
 import { batchRedirect, mondayOf } from "../calendar/model.js";
 import { PLATFORM_NAME } from "../platforms/view.js";
@@ -27,7 +27,7 @@ export interface LibraryParams {
   /** Media id whose Dialog is open. */
   clip: string | null;
   group: LibraryGroup;
-  /** Status chip; "ready" (Ready to schedule) by default. */
+  /** Lifecycle chip; "ready" by default. */
   status: LibraryStatus;
   sort: LibrarySort;
   /** Select mode: checkboxes on the cards and the bottom bar. */
@@ -123,10 +123,10 @@ export function groupOptions(p: LibraryParams, folders = true): FilterOption[] {
 
 // ---------- Status chips, sort, per-platform marks ----------
 
-export const STATUS_LABEL: Record<LibraryStatus, string> = { ready: "Ready to schedule", scheduled: "Scheduled", posted: "Posted", all: "All" };
+export const STATUS_LABEL: Record<LibraryStatus, string> = { unsorted: "Unsorted", ready: "Ready", scheduled: "Scheduled", posted: "Posted", archived: "Archived", raw: "Raw takes", all: "All" };
 export const SORT_LABEL: Record<LibrarySort, string> = { newest: "Newest", oldest: "Oldest", longest: "Longest", shortest: "Shortest" };
 
-/** The four status chips with counts; changing one drops the page cursor and any open dialog (select mode stays). */
+/** The lifecycle chips with counts; changing one drops the page cursor and any open dialog (select mode stays). */
 export function statusChips(p: LibraryParams, counts: Record<LibraryStatus, number>): Array<{ status: LibraryStatus; label: string; count: number; href: string; current: boolean }> {
   const base = { ...p, cursor: null, clip: null, focus: null };
   return LIBRARY_STATUSES.map((status) => ({ status, label: STATUS_LABEL[status], count: counts[status], href: libraryUrl({ ...base, status }), current: p.status === status }));
@@ -148,11 +148,53 @@ export function markText(m: PlatformMark, timeZone: string): string {
 
 /** Empty-state words per status chip. */
 export const EMPTY_BY_STATUS: Record<LibraryStatus, { title: string; body: string }> = {
-  ready: { title: "Nothing ready to schedule", body: "Every clip is already in the calendar. Pick All to see them." },
+  unsorted: { title: "Everything is sorted", body: "New uploads show up here until you file them." },
+  ready: { title: "Nothing marked ready", body: "File clips as Ready to post in Sort your library, or approve an edit." },
   scheduled: { title: "Nothing scheduled", body: "Clips with an upcoming post show up here." },
-  posted: { title: "Nothing posted yet", body: "Clips that went out show up here." },
+  posted: { title: "Nothing posted yet", body: "Clips that went out, or that you filed as Posted already, show up here." },
+  archived: { title: "Nothing archived", body: "Clips you archive are kept here, out of the way." },
+  raw: { title: "No raw takes", body: "Raw takes waiting to be edited show up here." },
   all: { title: "No clips yet", body: "Drop renders into the editor folder. They show up here after the next ingest." },
 };
+
+// ---------- Lifecycle badges and the calendar lock ----------
+
+/** The word on a card for where the clip is. A raw take says so before anything else. */
+export function lifecycleLabel(c: Pick<LibraryClip, "lifecycle" | "role">): string {
+  if (c.role === "raw") return c.lifecycle === "used" ? "Raw, edited" : "Raw take";
+  const L: Record<Lifecycle, string> = { new: "Unsorted", review: "In review", ready: "Ready", scheduled: "Scheduled", posted: "Posted", archived: "Archived", used: "Used" };
+  return L[c.lifecycle];
+}
+
+export interface ClipBadge {
+  code: string;
+  label: string;
+  tone: "neutral" | "accent";
+}
+
+/** Lifecycle (Ready in the accent) then the video type, for a card's first row. */
+export function clipBadges(c: Pick<LibraryClip, "lifecycle" | "role" | "videoType">): ClipBadge[] {
+  const out: ClipBadge[] = [{ code: "lifecycle", label: lifecycleLabel(c), tone: c.role === "final" && c.lifecycle === "ready" ? "accent" : "neutral" }];
+  if (c.videoType) out.push({ code: "type", label: VIDEO_TYPE_LABELS[c.videoType as VideoType], tone: "neutral" });
+  return out;
+}
+
+/** Why "Add to calendar" is off for this clip (posted, archived, used or a raw take), else null. The database refuses these anyway. */
+export function calendarLockReason(c: Pick<LibraryClip, "lifecycle" | "role">): string | null {
+  if (isSchedulable(c.role as MediaRole, c.lifecycle)) return null;
+  if (c.role === "raw") return "A raw take: edit it first";
+  if (c.lifecycle === "posted") return "Already posted";
+  if (c.lifecycle === "archived") return "Archived";
+  if (c.lifecycle === "review") return "Waiting for your review";
+  return "Not available to schedule";
+}
+
+/** The note under the select bar about the picked clips that can't go on the calendar, or null. */
+export function calendarLockNote(picked: number, locked: number): string | null {
+  if (locked === 0) return null;
+  if (locked === picked) return picked === 1 ? "This clip is posted, archived or a raw take, so it can't go on the calendar." : "These clips are posted, archived or raw takes, so they can't go on the calendar.";
+  return `${locked} of ${picked} are posted, archived or raw takes and will be skipped.`;
+}
 
 export interface ClipSection<T> {
   key: string;
@@ -235,7 +277,7 @@ export function cardTags(c: Pick<LibraryClip, "flagged" | "tags">, max = 2): Arr
 
 /** Accessible name for a library card: label, length, schedule, tags. */
 export function clipAriaLabel(c: LibraryClip): string {
-  const parts = [c.label, durationText(c.durationS), scheduledShort(c.usedIn)?.replace("×", " times"), ...cardTags(c, 9).map((t) => t.label)];
+  const parts = [c.label, lifecycleLabel(c), durationText(c.durationS), scheduledShort(c.usedIn)?.replace("×", " times"), ...cardTags(c, 9).map((t) => t.label)];
   return parts.filter(Boolean).join(", ");
 }
 

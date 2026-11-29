@@ -40,6 +40,8 @@ export async function seedCalendarDemo(db: Q, now: Date = new Date()): Promise<s
   if (!batch) batch = (await db.query("insert into batches (week_start, status, approved_at) values ($1, 'approved', now()) returning id", [week])).rows[0].id as string;
   const media = (await db.query("select id from media where content_hash like 'demo-%' order by content_hash offset 20 limit 16")).rows as Array<{ id: string }>;
   if (media.length < 14) return "calendar demo: skipped (need 34 demo clips)";
+  // 0019: the demo clips went out (lifecycle posted) and a posted clip takes no new post; reopen the ones used here.
+  await db.query("update media set lifecycle = 'new', lifecycle_at = now() where id = any($1::uuid[]) and lifecycle in ('posted','archived')", [media.map((m) => m.id)]);
   let added = 0;
   for (const [n, r] of ROWS.entries()) {
     const at = new Date(mon.getTime() + r.day * 86_400_000);

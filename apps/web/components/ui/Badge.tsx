@@ -73,6 +73,25 @@ export function Chip({ tone = "neutral", icon, wrap = false, size = "md", classN
   );
 }
 
+const CHIP_BTN = (on: boolean) =>
+  cx(
+    "inline-flex h-11 min-w-0 items-center justify-center rounded-ds-sm border px-3 text-[14px] font-semibold transition-colors duration-[var(--ds-dur)] ease-ds lg:h-9",
+    on ? "border-ds-text bg-ds-raised text-ds-text" : "border-ds-line bg-ds-card text-ds-muted hover:bg-ds-raised hover:text-ds-text",
+    FOCUS,
+  );
+
+/**
+ * Choice chip as a toggle button (`aria-pressed`): the same look as ChipLink for in-page choices that save at once
+ * (the video type on a Sort card). 44 px on phones, 36 px from lg. Tapping the selected one is up to the caller (clear).
+ */
+export function ChipButton({ pressed, onClick, disabled, className, children }: { pressed: boolean; onClick: () => void; disabled?: boolean; className?: string; children: ReactNode }) {
+  return (
+    <button type="button" aria-pressed={pressed} disabled={disabled} onClick={onClick} className={cx(CHIP_BTN(pressed), disabled && "opacity-50", className)}>
+      {children}
+    </button>
+  );
+}
+
 /**
  * Filter chip as a link (URL filters such as "From creators"). 44 px tall on phones, 36 px from lg; the
  * current one is a raised well with an ink hairline and aria-current. Optional tabular count.

@@ -24,6 +24,8 @@ export interface FrameCounts {
   /** DM threads waiting inside their 24 h window. */
   dmsOpen?: number;
   openAlerts?: number;
+  /** Clips waiting in "Sort your library" (finished, lifecycle new). */
+  unsorted?: number;
 }
 
 const PLATFORM_LINKS = (base: string, idBase: string): NavLink[] => [
@@ -47,6 +49,7 @@ export function sidebarNav(counts: FrameCounts = {}): NavEntry[] {
       icon: "library",
       children: [
         { id: "library", label: "All clips", href: "/library" },
+        { id: "library/sort", label: "Sort your library", href: "/library/sort", badge: badgeOf(counts.unsorted) },
         { id: "library/upload", label: "Upload", href: "/library/upload" },
       ],
     },

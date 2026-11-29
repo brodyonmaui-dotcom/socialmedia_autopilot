@@ -3,7 +3,8 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { loadCadence } from "@autopilot/db";
 import { localDate } from "@autopilot/core";
-import { hasFolderColumn, loadFolders, loadLibrary, loadLibraryCounts, loadPlatformMarks, moveManyToFolder, resetFolderColumnCache } from "../data.js";
+import { loadSortQueue } from "../sort.js";
+import { UNSORTED_COUNT_SQL, hasFolderColumn, loadFolders, loadLibrary, loadLibraryCounts, loadPlatformMarks, moveManyToFolder, resetFolderColumnCache, type LibraryStatus } from "../data.js";
 import { addToCalendar, planAddToCalendar } from "../add-to-calendar.js";
 
 /**
@@ -92,6 +93,11 @@ describe.skipIf(!url)("library filters, marks and add-to-calendar (db)", () => {
     const fixed = (await db.query(`insert into media (content_hash, source_path, r2_key, status, duration_s, created_at) values ($1, $2, 'library/x.mp4', 'ready', 100, '2099-01-10T00:00:00Z') returning id`, [`dbt-sched-${run}-gfix`, `/clips/zz${run}-gfix.mp4`])).rows[0].id;
     await db.query(`insert into media_fixes (media_id, ops, status, fixed_media_id) values ($1, '{loudness}', 'kept', $2)`, [id.g, fixed]);
     id.gfix = fixed;
+    // Lifecycle (0019): the Library's chips read it. Calendar items already moved d, h (scheduled) and f (posted).
+    await media("r", { dur: 15, created: "2099-01-11T00:00:00Z" }); // a raw take
+    await db.query(`update media set role = 'raw' where id = $1`, [id.r]);
+    await db.query(`update media set lifecycle = 'ready' where id = any($1::uuid[])`, [[id.a, id.z]]);
+    await db.query(`update media set lifecycle = 'archived' where id = $1`, [id.b]);
   });
   afterAll(async () => {
     vi.useRealTimers();
@@ -102,17 +108,26 @@ describe.skipIf(!url)("library filters, marks and add-to-calendar (db)", () => {
     await pool?.end();
   });
 
-  it("status chips: counts and queries agree (ready / scheduled / posted / all)", async () => {
+  it("lifecycle chips: counts and queries agree (unsorted / ready / scheduled / posted / archived / raw / all)", async () => {
     // The tag is in the file name only for the clips with the standard path; "z" has it in a folder AND its name.
     const counts = await loadLibraryCounts(db, { q: run });
-    // a, e, z, gfix ready; d, h scheduled; f, h posted; all = a-f, h, z, gfix (g hidden)
-    expect(counts).toEqual({ ready: 4, scheduled: 2, posted: 2, all: 9 });
-    const names = async (status: "ready" | "scheduled" | "posted" | "all") =>
+    // unsorted: e (only a rejected item), gfix (c has no clean file); ready: a, z; scheduled: d, h; posted: f; archived: b; raw: r; g is hidden
+    expect(counts).toEqual({ unsorted: 2, ready: 2, scheduled: 2, posted: 1, archived: 1, raw: 1, all: 10 });
+    const names = async (status: LibraryStatus) =>
       mine((await loadLibrary(db, { q: run, status, limit: 50 })).clips).map((c) => Object.keys(id).find((k) => id[k] === c.mediaId)).sort();
-    expect(await names("ready")).toEqual(["a", "e", "gfix", "z"]);
+    expect(await names("unsorted")).toEqual(["e", "gfix"]);
+    expect(await names("ready")).toEqual(["a", "z"]);
     expect(await names("scheduled")).toEqual(["d", "h"]);
-    expect(await names("posted")).toEqual(["f", "h"]);
-    expect(await names("all")).toEqual(["a", "b", "c", "d", "e", "f", "gfix", "h", "z"]);
+    expect(await names("posted")).toEqual(["f"]);
+    expect(await names("archived")).toEqual(["b"]);
+    expect(await names("raw")).toEqual(["r"]);
+    expect(await names("all")).toEqual(["a", "b", "c", "d", "e", "f", "gfix", "h", "r", "z"]);
+    // The clips carry what the badges need.
+    const f = mine((await loadLibrary(db, { q: run, status: "posted" })).clips)[0]!;
+    expect([f.lifecycle, f.role, f.videoType]).toEqual(["posted", "final", null]);
+    // The sidebar badge counts the same clips as the Sort queue.
+    const badge = Number((await db.query(UNSORTED_COUNT_SQL)).rows[0].n);
+    expect(badge).toBe((await loadSortQueue(db)).total);
   });
 
   it("search is on the file name, not its folders; sorts order by length and date; offset paging", async () => {
@@ -121,10 +136,10 @@ describe.skipIf(!url)("library filters, marks and add-to-calendar (db)", () => {
     expect(mine((await loadLibrary(db, { q: `zebra${run}`, status: "all" })).clips).map((c) => c.mediaId)).toEqual([id.z]);
     const order = async (sort: "newest" | "oldest" | "longest" | "shortest") =>
       mine((await loadLibrary(db, { q: run, status: "ready", sort, limit: 50 })).clips).map((c) => c.durationS);
-    expect(await order("longest")).toEqual([100, 50, 10, 5]);
-    expect(await order("shortest")).toEqual([5, 10, 50, 100]);
-    expect(await order("oldest")).toEqual([10, 50, 5, 100]);
-    expect(await order("newest")).toEqual([100, 5, 50, 10]);
+    expect(await order("longest")).toEqual([10, 5]);
+    expect(await order("shortest")).toEqual([5, 10]);
+    expect(await order("oldest")).toEqual([10, 5]);
+    expect(await order("newest")).toEqual([5, 10]);
     // Offset paging for a non-default sort: two pages, no overlap.
     const p1 = await loadLibrary(db, { q: run, status: "all", sort: "oldest", limit: 4 });
     const p2 = await loadLibrary(db, { q: run, status: "all", sort: "oldest", limit: 4, cursor: p1.nextCursor });
@@ -156,7 +171,7 @@ describe.skipIf(!url)("library filters, marks and add-to-calendar (db)", () => {
       expect(mine(page.clips).length).toBeGreaterThan(0);
       expect(mine(page.clips).every((c) => c.folder === null)).toBe(true);
       expect(await loadFolders(db)).toEqual([]);
-      expect(await loadLibraryCounts(db, { q: run })).toMatchObject({ all: 9 });
+      expect(await loadLibraryCounts(db, { q: run })).toMatchObject({ all: 10 });
       expect(await moveManyToFolder(db, [id.a!], "Upper")).toEqual({ ok: false, reason: "folders need a database update" });
     } finally {
       await db.query("rollback to savepoint nofolder");
@@ -183,7 +198,7 @@ describe.skipIf(!url)("library filters, marks and add-to-calendar (db)", () => {
       // Unavailable clips (archived, no file, hidden) are skipped, not planned.
       const bad = await planAddToCalendar(txPool as never, { mediaIds: [id.b!, id.c!, id.g!], platforms: ["instagram"], now: NOW, timeZone: TZ });
       expect(bad.lines).toEqual([]);
-      expect(bad.skipped.map((s) => s.reason)).toEqual(["unavailable", "unavailable", "unavailable"]);
+      expect(bad.skipped.map((s) => s.reason)).toEqual(["locked", "unavailable", "unavailable"]); // b is archived in the lifecycle (locked)
       // A posted clip (f) is locked on every platform (0019), not merely unavailable.
       const locked = await planAddToCalendar(txPool as never, { mediaIds: [id.f!], platforms: ["instagram", "youtube"], now: NOW, timeZone: TZ });
       expect(locked.lines).toEqual([]);
