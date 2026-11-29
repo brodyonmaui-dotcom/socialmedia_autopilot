@@ -31,9 +31,9 @@ import {
 } from "@autopilot/media";
 import pg from "pg";
 import { QUEUES } from "../queue.js";
-import { autoQueueFix, raiseMediaConfigAlert, type Queryable } from "./media-fix.js";
+import { raiseMediaConfigAlert, type Queryable } from "./media-common.js";
 import { posterAndFingerprintFile, type Fingerprinter } from "./media-fingerprint.js";
-import type { ReelBoss } from "./media-reel.js";
+import type { ReelBoss } from "./studio-render.js";
 
 export const INGEST_STORAGE_MISSING = "Storage (R2) is not set up in the worker, so uploads can't be processed";
 export const INGEST_STORAGE_ALERT = `Uploads are waiting: ${INGEST_STORAGE_MISSING}. Set the R2_* env names (docs/runbooks/uploads.md).`;
@@ -296,13 +296,13 @@ export async function runMediaIngestOnce(d: MediaIngestDeps): Promise<MediaInges
 
 // ---- Background QA ------------------------------------------------------------------------------------------------
 
-export type MediaQaOutcome = { kind: "idle" } | { kind: "paused" } | { kind: "checked"; mediaId: string; queuedFix: boolean } | { kind: "failed"; mediaId: string };
+export type MediaQaOutcome = { kind: "idle" } | { kind: "paused" } | { kind: "checked"; mediaId: string } | { kind: "failed"; mediaId: string };
 
 /**
  * One clip whose QA is still the upload's placeholder (qa_checked_at null + qa.pending): download it, run QA at
- * 360p / 2 fps at background priority, store media.qa / qa_checked_at, queue an auto-fix when it asks for one. A failure
- * never touches the upload: the placeholder is dropped to a legacy-shaped row (no version), so the slow full-size
- * re-check job picks it up later, and it is not retried here.
+ * 360p / 2 fps at background priority, store media.qa / qa_checked_at. A failure never touches the upload: the
+ * placeholder is dropped to a legacy-shaped row (no version) and not retried (QA is advisory; Touch-up and its
+ * re-check job were removed in S1.5).
  */
 export async function runMediaQaOnce(d: Pick<MediaIngestDeps, "db" | "storage" | "runner" | "hasFfmpeg" | "log" | "tmpDir" | "onlyMediaIds">): Promise<MediaQaOutcome> {
   const log = d.log ?? ((l: string) => console.log(l));
@@ -326,16 +326,10 @@ export async function runMediaQaOnce(d: Pick<MediaIngestDeps, "db" | "storage" |
     await d.storage.download(row.r2_key, file);
     const qa = await withFfmpeg("background", () => runner.qa(file, row.qa?.probe));
     await d.db.query("update media set qa = $2::jsonb, qa_checked_at = now(), updated_at = now() where id = $1", [row.id, JSON.stringify(qa)]);
-    let queuedFix = false;
-    try {
-      queuedFix = await autoQueueFix(d.db, row.id, qa);
-    } catch (err) {
-      log(`[media-ingest] auto-fix not queued for ${tag}: ${(err as Error)?.name ?? "error"}`);
-    }
     log(`[media-ingest] qa ${tag} · ${fmtS(Date.now() - t0)}`);
-    return { kind: "checked", mediaId: String(row.id), queuedFix };
+    return { kind: "checked", mediaId: String(row.id) };
   } catch (err) {
-    log(`[media-ingest] qa skipped for ${tag}: ${(err as Error)?.name ?? "error"} (the full re-check picks it up)`);
+    log(`[media-ingest] qa skipped for ${tag}: ${(err as Error)?.name ?? "error"}`);
     try {
       await d.db.query("update media set qa = qa - 'pending' - 'version', qa_checked_at = now(), updated_at = now() where id = $1", [row.id]);
     } catch {

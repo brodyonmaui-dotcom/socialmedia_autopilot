@@ -132,13 +132,13 @@ describe.skipIf(!url)("media-ingest job (db, fake storage + runner)", () => {
     expect(m.qa_checked_at).toBeNull();
     expect(m.qa).toMatchObject({ version: 2, pending: true, issues: [] });
     expect((await db.query("select 1 from media_fixes where media_id = $1", [m.id])).rows).toEqual([]);
-    // Background QA: real result stored, auto-fix queued as before.
-    expect(await runMediaQaOnce({ db, storage, runner, hasFfmpeg: async () => true, log: quiet, onlyMediaIds: [m.id] })).toEqual({ kind: "checked", mediaId: m.id, queuedFix: true });
+    // Background QA: real result stored; no fix is queued (Touch-up was removed in S1.5).
+    expect(await runMediaQaOnce({ db, storage, runner, hasFfmpeg: async () => true, log: quiet, onlyMediaIds: [m.id] })).toEqual({ kind: "checked", mediaId: m.id });
     expect(runner.calls.slice(-1)).toEqual(["qa"]);
     const after = (await db.query("select qa, qa_checked_at from media where id = $1", [m.id])).rows[0];
     expect(after.qa_checked_at).not.toBeNull();
     expect(after.qa.pending).toBeUndefined();
-    expect((await db.query("select status, ops from media_fixes where media_id = $1", [m.id])).rows).toEqual([{ status: "queued", ops: ["trim"] }]);
+    expect((await db.query("select 1 from media_fixes where media_id = $1", [m.id])).rows).toEqual([]);
     expect(await runMediaQaOnce({ db, storage, runner, hasFfmpeg: async () => true, log: quiet, onlyMediaIds: [m.id] })).toEqual({ kind: "idle" });
   });
 

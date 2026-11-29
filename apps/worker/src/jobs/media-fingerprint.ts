@@ -10,7 +10,7 @@ import { fingerprintFromFrames } from "@autopilot/core";
 import { storeFingerprint } from "@autopilot/db";
 import { grabPosterAndFingerprintFrames, hasBinary, withFfmpeg } from "@autopilot/media";
 import type PgBoss from "pg-boss";
-import type { MediaStorage, Queryable } from "./media-fix.js";
+import type { MediaStorage, Queryable } from "./media-common.js";
 
 export const MEDIA_FINGERPRINT_QUEUE = "media-fingerprint";
 export const FINGERPRINT_PER_TICK = 20;

@@ -23,9 +23,10 @@ import {
   type FixStats,
   type MediaStorage,
   type QaResult,
+  withFfmpeg,
 } from "@autopilot/media";
 import { QUEUES } from "../queue.js";
-import { raiseMediaConfigAlert, type Queryable } from "./media-fix.js";
+import { raiseMediaConfigAlert, type Queryable } from "./media-common.js";
 import { fingerprintNewMedia, type Fingerprinter } from "./media-fingerprint.js";
 
 export const STUDIO_STORAGE_MISSING = "Storage (R2) is not set up in the worker, so Studio exports can't be made";
@@ -157,13 +158,16 @@ async function runStudioJob(
     if (soundKey && sound) await storage.download(soundKey, sound);
     const fonts = studioFonts(d.env ?? process.env);
     const out = join(tmp, "studio.mp4");
-    const r = await runner.render(
-      edl,
-      { clipPaths: edl.clips.map((c) => local.get(c.mediaId)!), soundPath: sound, fontPath: fonts.bold, plainFontPath: fonts.plain, outPath: out },
-      { timeoutMs: d.timeoutMs },
+    // Shared ffmpeg gate (S1.4): a render waits for any upload being ingested, and never runs next to another heavy job.
+    const r = await withFfmpeg("background", () =>
+      runner.render(
+        edl,
+        { clipPaths: edl.clips.map((c) => local.get(c.mediaId)!), soundPath: sound, fontPath: fonts.bold, plainFontPath: fonts.plain, outPath: out },
+        { timeoutMs: d.timeoutMs },
+      ),
     );
 
-    const qa = await runner.qa(out);
+    const qa = await withFfmpeg("background", () => runner.qa(out));
     const hash = await sha256File(out);
     const key = `library/${hash}.mp4`;
     await storage.upload(key, out, "video/mp4");
@@ -171,7 +175,7 @@ async function runStudioJob(
     let posterKey: string | null = `posters/${hash}.jpg`;
     try {
       const jpg = join(tmp, "poster.jpg");
-      await runner.poster(out, jpg, { durationS, coverS: edl.coverS });
+      await withFfmpeg("background", () => runner.poster(out, jpg, { durationS, coverS: edl.coverS }));
       await storage.upload(posterKey, jpg, "image/jpeg");
     } catch (err) {
       log(`[studio-render] studio poster skipped for edit ${job.id.slice(0, 8)}: ${String((err as Error).message).split("\n")[0]}`);

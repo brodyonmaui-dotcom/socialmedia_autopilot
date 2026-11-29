@@ -1,0 +1,246 @@
+/**
+ * Direct-to-R2 upload engine (ROADMAP-auto-edit S1.3, browser side, no DOM): sends one file's parts straight to R2
+ * with presigned URLs, PARTS_IN_FLIGHT at a time, signs ahead in small batches and re-signs before a URL expires,
+ * resumes from what R2 already holds (ListParts via the server) after the screen locked, and completes. Network,
+ * signing and timers are injected, so the rules are unit-tested (__tests__/direct-upload.test.ts).
+ *
+ * Falling back: when R2 refuses the browser before ANY direct part of this page session went through (no CORS rule
+ * yet), it throws DirectRefused and the caller restarts that file through the server route (8 MiB parts). After one
+ * direct part has worked, a network error is treated as a dropped connection or an expired URL (R2 answers an expired
+ * URL with a 403 that carries no CORS headers, which the browser reports as a network error): re-sign and retry.
+ */
+import { backoffMs, PART_RETRIES, splitParts, type Part } from "./upload-queue.js";
+
+export const PARTS_IN_FLIGHT = 4;
+/** URLs signed per request (the server allows up to 32). */
+export const SIGN_AHEAD = 8;
+/** A URL with less than this left is signed again before use. */
+export const RESIGN_MARGIN_MS = 2 * 60_000;
+
+/** Why a PUT failed: no HTTP answer the page can read (network / CORS / expired), or an HTTP status. */
+export class PutError extends Error {
+  constructor(
+    readonly kind: "network" | "http",
+    readonly status = 0,
+  ) {
+    super(kind === "network" ? "network" : `part ${status}`);
+    this.name = "PutError";
+  }
+}
+
+/** R2 refused the browser before any direct part went through: restart this file through the server. */
+export class DirectRefused extends Error {
+  constructor() {
+    super("direct upload refused");
+    this.name = "DirectRefused";
+  }
+}
+
+/** Pause / cancel / leaving the page. */
+export class UploadStopped extends Error {
+  constructor() {
+    super("stopped");
+    this.name = "UploadStopped";
+  }
+}
+
+/** The server answered a non-2xx with this message (e.g. "Parts missing: 2."). */
+export class ServerError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = "ServerError";
+  }
+}
+
+export interface DirectDeps<B> {
+  /** POST /app/media/upload/<id>/sign. Throws ServerError on a refusal. */
+  sign(uploadId: string, parts: number[]): Promise<{ urls: Array<{ n: number; url: string }>; ttlS: number }>;
+  /** GET /app/media/upload/<id>/parts. */
+  listParts(uploadId: string): Promise<{ partSize: number; parts: Array<{ n: number; size: number }> }>;
+  /** PUT the bytes to the presigned URL (no extra headers). Throws PutError. */
+  put(url: string, body: B, onProgress: (loaded: number) => void): Promise<void>;
+  /** POST /app/media/upload/<id>/complete → the upload's status. Throws ServerError on a refusal. */
+  complete(uploadId: string): Promise<string>;
+  slice(start: number, end: number): B;
+  now(): number;
+  sleep(ms: number): Promise<void>;
+  /** True once the creator paused or cancelled, or the page is going away. */
+  shouldStop(): boolean;
+}
+
+export interface DirectSession {
+  /** Has any direct part worked in this page session? (Shared across files.) */
+  succeeded: boolean;
+}
+
+export interface SendOptions {
+  uploadId: string;
+  size: number;
+  partSize: number;
+  /** Ask R2 what it already holds first (resume after the screen locked or a pause). */
+  resume?: boolean;
+  session: DirectSession;
+  /** 0..1, finished bytes plus in-flight progress. */
+  onProgress?: (fraction: number) => void;
+}
+
+/** Sends every missing part, then completes. Resolves with the server status ("uploaded", or later). */
+export async function sendDirect<B>(d: DirectDeps<B>, o: SendOptions): Promise<string> {
+  const parts = splitParts(o.size, o.partSize);
+  const done = new Set<number>();
+  const loaded = new Map<number, number>();
+  const report = () => {
+    if (!o.onProgress || o.size <= 0) return;
+    let bytes = 0;
+    for (const p of parts) bytes += done.has(p.n) ? p.end - p.start : (loaded.get(p.n) ?? 0);
+    o.onProgress(Math.max(0, Math.min(1, bytes / o.size)));
+  };
+  const expected = (p: Part) => p.end - p.start;
+  const markHeld = async () => {
+    const held = await d.listParts(o.uploadId);
+    done.clear();
+    for (const h of held.parts) {
+      const p = parts[h.n - 1];
+      if (p && h.size === expected(p)) done.add(p.n); // a short or oversized part is sent again
+    }
+  };
+  if (o.resume) await markHeld();
+  report();
+
+  // `useUntil` = when to stop using a URL: its expiry minus the margin (at most half its life, for short-lived URLs).
+  const urls = new Map<number, { url: string; useUntil: number }>();
+  let signing: Promise<void> | null = null;
+  const fresh = (n: number) => {
+    const u = urls.get(n);
+    return u && u.useUntil > d.now() ? u.url : null;
+  };
+  const urlFor = async (n: number, todo: readonly Part[]): Promise<string> => {
+    for (;;) {
+      const have = fresh(n);
+      if (have) return have;
+      if (signing) {
+        await signing;
+        continue;
+      }
+      const want = [n, ...todo.map((p) => p.n).filter((m) => m !== n && !done.has(m) && !fresh(m))].slice(0, SIGN_AHEAD);
+      signing = (async () => {
+        const r = await d.sign(o.uploadId, want);
+        const lifeMs = Math.max(0, r.ttlS * 1000);
+        const useUntil = d.now() + lifeMs - Math.min(RESIGN_MARGIN_MS, lifeMs / 2);
+        for (const u of r.urls) urls.set(u.n, { url: u.url, useUntil });
+        if (!r.urls.some((u) => u.n === n)) throw new ServerError(502, "The server didn't sign that part.");
+      })().finally(() => {
+        signing = null;
+      });
+      await signing;
+      // Just signed: use it even if the clock says it's already inside the margin (a very short TTL).
+      const got = urls.get(n);
+      if (got) return got.url;
+    }
+  };
+
+  const sendParts = async (todo: Part[]) => {
+    let next = 0;
+    let failure: unknown = null;
+    const lane = async () => {
+      while (failure == null) {
+        const p = todo[next++];
+        if (!p) return;
+        for (let attempt = 0; ; attempt++) {
+          if (d.shouldStop()) throw new UploadStopped();
+          try {
+            const url = await urlFor(p.n, todo);
+            await d.put(url, d.slice(p.start, p.end), (b) => {
+              loaded.set(p.n, b);
+              report();
+            });
+            done.add(p.n);
+            loaded.delete(p.n);
+            o.session.succeeded = true;
+            report();
+            break;
+          } catch (err) {
+            loaded.delete(p.n);
+            if (err instanceof UploadStopped || d.shouldStop()) throw new UploadStopped();
+            if (!(err instanceof PutError)) throw err; // a signing refusal: the server's words reach the page
+            urls.delete(p.n); // possibly expired: sign again
+            if (err.kind === "network" && !o.session.succeeded && attempt >= 1) throw new DirectRefused();
+            if (attempt >= PART_RETRIES) throw err;
+            await d.sleep(backoffMs(attempt + 1));
+          }
+        }
+      }
+    };
+    await Promise.all(
+      Array.from({ length: Math.max(1, Math.min(PARTS_IN_FLIGHT, todo.length)) }, () =>
+        lane().catch((err) => {
+          failure ??= err;
+        }),
+      ),
+    );
+    if (failure != null) throw failure;
+  };
+
+  await sendParts(parts.filter((p) => !done.has(p.n)));
+  try {
+    return await d.complete(o.uploadId);
+  } catch (err) {
+    // R2 is the truth: if it says a part is missing or wrong, send those again once and complete again.
+    if (!(err instanceof ServerError) || err.status !== 400) throw err;
+    await markHeld();
+    const missing = parts.filter((p) => !done.has(p.n));
+    if (missing.length === 0) throw err;
+    await sendParts(missing);
+    return d.complete(o.uploadId);
+  }
+}
+
+/** The browser's PUT with upload progress (XMLHttpRequest; fetch has none). No headers, so only the CORS preflight. */
+export function xhrPut(url: string, body: Blob, onProgress: (loaded: number) => void, track?: Set<XMLHttpRequest>): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    track?.add(x);
+    x.open("PUT", url);
+    x.upload.onprogress = (e) => onProgress(e.loaded);
+    x.onload = () => {
+      track?.delete(x);
+      if (x.status >= 200 && x.status < 300) resolve();
+      else reject(new PutError("http", x.status));
+    };
+    x.onerror = () => {
+      track?.delete(x);
+      reject(new PutError("network"));
+    };
+    x.onabort = () => {
+      track?.delete(x);
+      reject(new UploadStopped());
+    };
+    x.send(body);
+  });
+}
+
+/** fetch → JSON, or ServerError with the server's plain-words error. */
+async function jsonOrThrow<T>(res: Response): Promise<T> {
+  const body = (await res.json().catch(() => ({}))) as { error?: string };
+  if (!res.ok) throw new ServerError(res.status, body.error ?? `HTTP ${res.status}`);
+  return body as T;
+}
+
+/** The real deps for one file in the browser. */
+export function browserDirectDeps(file: Blob, o: { shouldStop: () => boolean; track?: Set<XMLHttpRequest> }): DirectDeps<Blob> {
+  const base = "/app/media/upload";
+  return {
+    sign: async (id, parts) =>
+      jsonOrThrow(await fetch(`${base}/${id}/sign`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ parts }), cache: "no-store" })),
+    listParts: async (id) => jsonOrThrow(await fetch(`${base}/${id}/parts`, { cache: "no-store" })),
+    put: (url, body, onProgress) => xhrPut(url, body, onProgress, o.track),
+    complete: async (id) => (await jsonOrThrow<{ status: string }>(await fetch(`${base}/${id}/complete`, { method: "POST", cache: "no-store" }))).status,
+    slice: (start, end) => file.slice(start, end),
+    now: () => Date.now(),
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+    shouldStop: o.shouldStop,
+  };
+}
