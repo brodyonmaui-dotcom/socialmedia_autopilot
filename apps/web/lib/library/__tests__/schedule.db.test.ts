@@ -86,13 +86,15 @@ describe.skipIf(!url)("library filters, marks and add-to-calendar (db)", () => {
     await item("d", "instagram", "draft", "2099-03-03T10:00:00Z");
     await item("e", "tiktok", "rejected", "2099-03-03T11:00:00Z");
     await item("f", "youtube", "published", "2098-12-01T10:00:00Z");
-    await item("h", "tiktok", "published", "2098-12-02T10:00:00Z");
+    // 0019: a posted clip takes no new pending posts, so h's pending IG draft goes in BEFORE its published TikTok (h stays scheduled).
     await item("h", "instagram", "draft", "2099-03-04T09:30:00Z");
+    await item("h", "tiktok", "published", "2098-12-02T10:00:00Z");
     const fixed = (await db.query(`insert into media (content_hash, source_path, r2_key, status, duration_s, created_at) values ($1, $2, 'library/x.mp4', 'ready', 100, '2099-01-10T00:00:00Z') returning id`, [`dbt-sched-${run}-gfix`, `/clips/zz${run}-gfix.mp4`])).rows[0].id;
     await db.query(`insert into media_fixes (media_id, ops, status, fixed_media_id) values ($1, '{loudness}', 'kept', $2)`, [id.g, fixed]);
     id.gfix = fixed;
   });
   afterAll(async () => {
+    vi.useRealTimers();
     if (db) {
       await db.query("rollback");
       db.release();
@@ -132,12 +134,12 @@ describe.skipIf(!url)("library filters, marks and add-to-calendar (db)", () => {
   });
 
   it("marks: posted wins, scheduled shows its time, rejected shows nothing; one batched query for the page", async () => {
-    await item("f", "instagram", "draft", "2099-03-05T12:00:00Z");
+    // f is posted (0019): it can't take a pending IG draft any more, so only the rejected TikTok row is added; h covers "scheduled".
     await item("f", "tiktok", "rejected", "2099-03-05T13:00:00Z");
     queries.length = 0;
     const page = await loadLibrary(txPool as never, { q: run, status: "all", limit: 50, now: NOW });
     const byId = new Map(page.clips.map((c) => [c.mediaId, c.marks]));
-    expect(byId.get(id.f!)).toEqual({ youtube: { kind: "posted" }, instagram: { kind: "scheduled", at: "2099-03-05T12:00:00.000Z" } });
+    expect(byId.get(id.f!)).toEqual({ youtube: { kind: "posted" } });
     expect(byId.get(id.h!)).toEqual({ tiktok: { kind: "posted" }, instagram: { kind: "scheduled", at: "2099-03-04T09:30:00.000Z" } });
     expect(byId.get(id.e!)).toEqual({});
     expect(queries.filter((q) => q.includes("from batch_items bi") && q.includes("any($1::uuid[])")).length).toBe(1);
@@ -182,12 +184,19 @@ describe.skipIf(!url)("library filters, marks and add-to-calendar (db)", () => {
       const bad = await planAddToCalendar(txPool as never, { mediaIds: [id.b!, id.c!, id.g!], platforms: ["instagram"], now: NOW, timeZone: TZ });
       expect(bad.lines).toEqual([]);
       expect(bad.skipped.map((s) => s.reason)).toEqual(["unavailable", "unavailable", "unavailable"]);
+      // A posted clip (f) is locked on every platform (0019), not merely unavailable.
+      const locked = await planAddToCalendar(txPool as never, { mediaIds: [id.f!], platforms: ["instagram", "youtube"], now: NOW, timeZone: TZ });
+      expect(locked.lines).toEqual([]);
+      expect(locked.skipped.map((s) => s.reason)).toEqual(["locked"]);
     });
 
     it("writes drafts only (origin library, IG template caption, others empty), in the week's batch, with 'add' events; a second submit adds nothing", async () => {
       const { addToCalendarAction } = await import("../../../app/library/actions.js");
       dbm.getPool.mockReturnValue(txPool);
       vi.stubEnv("TZ_CREATOR", TZ);
+      // The action plans from the wall clock; pin it to NOW so the rows land in the 2099 fixture week, not in the real
+      // (approved) batch of the dev database.
+      vi.useFakeTimers({ toFake: ["Date"], now: NOW });
       // Fresh clips so the earlier duplicate fixture doesn't matter.
       await media("n1", { dur: 11 });
       await media("n2", { dur: 12 });
@@ -218,6 +227,7 @@ describe.skipIf(!url)("library filters, marks and add-to-calendar (db)", () => {
       expect(again.added).toBe(0);
       expect(again.skipped.every((s) => s.reason === "duplicate")).toBe(true);
       expect((await db.query(`select count(*)::int n from batch_items where media_id = any($1::uuid[])`, [[id.n1, id.n2]])).rows[0].n).toBe(6);
+      vi.useRealTimers();
     });
 
     it("respects the daily caps across a big selection", async () => {
