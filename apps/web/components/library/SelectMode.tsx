@@ -8,7 +8,7 @@ import { PLATFORM_NAME } from "../../lib/platforms/view.js";
 import { Button, Checkbox, cx, Dialog, Input, InlineNotice, Select } from "../ui/index.js";
 
 const PLATFORMS = ["instagram", "youtube", "tiktok"] as const;
-const SKIP_TEXT = { duplicate: "already planned or posted there within a week", "no-slot": "no open slot in the next 7 days", unavailable: "not available (no clean file, or hidden)" } as const;
+const SKIP_TEXT = { duplicate: "already planned or posted there within a week", "no-slot": "no open slot in the next 7 days", unavailable: "not available (no clean file, or hidden)", locked: "already posted, archived or a raw take" } as const;
 
 const pickBoxes = (root: ParentNode) => Array.from(root.querySelectorAll<HTMLInputElement>('input[type="checkbox"][name="pick"]'));
 

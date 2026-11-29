@@ -15,7 +15,7 @@ const PLATFORMS = [
   { id: "tiktok", label: "TikTok" },
 ] as const;
 
-const SKIP_WHY: Record<PlanSkip["reason"], string> = { duplicate: "already scheduled", "no-slot": "no open time", unavailable: "clip not available" };
+const SKIP_WHY: Record<PlanSkip["reason"], string> = { duplicate: "already scheduled", "no-slot": "no open time", unavailable: "clip not available", locked: "already posted or archived" };
 
 function fmtDuration(s: number | null): string | null {
   if (s == null) return null;

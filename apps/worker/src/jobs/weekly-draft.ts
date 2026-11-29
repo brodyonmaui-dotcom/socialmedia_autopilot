@@ -1,11 +1,18 @@
 import {
   addCalendarDays,
   assignSlots,
+  isAutoPickable,
+  isLifecycle,
+  isMediaRole,
+  isVideoType,
   localDate,
   localToUtc,
   weekdayIndex,
+  type Lifecycle,
+  type MediaRole,
   type Platform,
   type ScheduleItem,
+  type VideoType,
 } from "@autopilot/core";
 import { blockedVideoIds, getSetting, loadCadence, loadVideoIndex, recentVideoUse } from "@autopilot/db";
 import { QUEUES } from "../queue.js";
@@ -63,11 +70,19 @@ export interface LibraryClipRow {
   supersededByKeptFix: boolean;
   /** A fixed copy still waiting for a decision, or one that was discarded / failed: hidden in the library. */
   undecidedFixCopy: boolean;
+  /** Migration 0019: raw take or finished video, and where the clip is in its life. */
+  role: MediaRole;
+  lifecycle: Lifecycle;
+  /** Chosen at upload (0019); null for older clips. */
+  videoType: VideoType | null;
 }
 
-/** Library visibility + a clean file: not archived, a non-empty r2_key, not hidden by a fix (0014). */
+/**
+ * A clip an automatic picker may take: the creator marked it ready (0019 lifecycle; never a raw take, never one
+ * that is new, scheduled, posted, used or archived), plus library visibility and a clean file.
+ */
 export function isEligibleClip(r: LibraryClipRow): boolean {
-  return r.status !== "archived" && !!r.r2Key && !r.supersededByKeptFix && !r.undecidedFixCopy;
+  return isAutoPickable(r.role, r.lifecycle) && r.status !== "archived" && !!r.r2Key && !r.supersededByKeptFix && !r.undecidedFixCopy;
 }
 
 const ms = (iso: string | null): number => {
@@ -121,7 +136,7 @@ export function batchReadyMessage(weekStart: string, clips: number, needCaptions
 /** Every media row with the library-visibility flags (same predicates as the library's HIDDEN). */
 export async function loadLibraryClips(db: Queryable): Promise<LibraryClipRow[]> {
   const { rows } = await db.query(
-    `select m.id, m.pillar, m.status, m.r2_key, m.captured_at, m.created_at,
+    `select m.id, m.pillar, m.status, m.r2_key, m.captured_at, m.created_at, m.role, m.lifecycle, m.video_type,
             exists (select 1 from media_fixes hk where hk.media_id = m.id and hk.status = 'kept') as superseded,
             exists (select 1 from media_fixes hf where hf.fixed_media_id = m.id and hf.status in ('queued','running','done','discarded','failed')) as undecided
        from media m`,
@@ -135,6 +150,9 @@ export async function loadLibraryClips(db: Queryable): Promise<LibraryClipRow[]>
     createdAt: new Date(r.created_at).toISOString(),
     supersededByKeptFix: r.superseded === true,
     undecidedFixCopy: r.undecided === true,
+    role: isMediaRole(r.role) ? r.role : "final",
+    lifecycle: isLifecycle(r.lifecycle) ? r.lifecycle : "new",
+    videoType: isVideoType(r.video_type) ? r.video_type : null,
   }));
 }
 

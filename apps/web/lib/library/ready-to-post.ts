@@ -1,10 +1,14 @@
 /**
- * "Ready to post" (F23 U2, server only): clips from uploads finished in the last 7 days, plus Studio renders (F24,
- * done `media_edits` of kind 'studio', last 14 days), that have no non-rejected calendar item yet, each with the template caption it would get (same pick as the worker's daily-instagram).
- * Read-only.
+ * "Ready to post" (F23 U2, server only): every finished clip the creator filed as ready (0019 lifecycle 'ready', any
+ * age), plus clips from uploads finished in the last 7 days and Studio renders (F24, done `media_edits` of kind
+ * 'studio', last 14 days) that are still new, each with the template caption it would get (same pick as the worker's
+ * daily-instagram). Never a scheduled, posted, used, archived or raw clip. Read-only.
  */
 import { captionGroupFor, composeTemplateCaption, hashtagSetsOf } from "@autopilot/core";
 import { hasFolderColumn, type Db } from "./data.js";
+
+/** New (recent upload / render) or filed ready, and finished: no calendar item pending, nothing went out (0019). */
+const LISTABLE_SQL = `m.role = 'final' and m.lifecycle in ('new','ready')`;
 import { mediaLabel } from "../batches/pg-store.js";
 
 export const READY_DAYS = 7;
@@ -33,7 +37,7 @@ export async function loadReadyToPost(db: Db, now: Date): Promise<ReadyClip[]> {
        join media m on m.id = u.media_id
       where u.status = 'done' and coalesce(u.finished_at, u.updated_at) >= $1::timestamptz
         and m.status <> 'archived' and coalesce(m.r2_key, '') <> ''
-        and not exists (select 1 from batch_items bi where bi.media_id = m.id and bi.status <> 'rejected')
+        and ${LISTABLE_SQL}
       order by m.id, done_at desc`,
     [since],
   ) : { rows: [] }) as { rows: Array<{ upload_id: string; id: string; source_path: string | null; duration_s: string | number | null; pillar: string | null; poster_key: string | null; folder: string | null; done_at: Date }> };
@@ -45,12 +49,22 @@ export async function loadReadyToPost(db: Db, now: Date): Promise<ReadyClip[]> {
        join media m on m.id = e.result_media_id
       where e.kind = 'studio' and e.status = 'done' and coalesce(e.finished_at, e.requested_at) >= $1::timestamptz
         and m.status <> 'archived' and coalesce(m.r2_key, '') <> ''
-        and not exists (select 1 from batch_items bi where bi.media_id = m.id and bi.status <> 'rejected')
+        and ${LISTABLE_SQL}
       order by m.id, done_at desc`,
     [studioSince],
   )) as { rows: Array<{ edit_id: string; id: string; source_path: string | null; duration_s: string | number | null; pillar: string | null; poster_key: string | null; folder: string | null; done_at: Date }> };
+  // Filed as ready in Library → Sort your library (any age). `upload_id` is "" (no upload row).
+  const filed = (await db.query(
+    `select m.id, m.source_path, m.duration_s, m.pillar, m.poster_key, ${folders ? "m.folder" : "null::text as folder"}, coalesce(m.lifecycle_at, m.created_at) as done_at
+       from media m
+      where m.lifecycle = 'ready' and m.role = 'final' and m.status <> 'archived' and coalesce(m.r2_key, '') <> ''`,
+  )) as { rows: Array<{ id: string; source_path: string | null; duration_s: string | number | null; pillar: string | null; poster_key: string | null; folder: string | null; done_at: Date }> };
   const seen = new Set(rows.map((r) => r.id));
-  for (const r of studio.rows) if (!seen.has(r.id)) rows.push({ upload_id: String(r.edit_id), id: r.id, source_path: r.source_path, duration_s: r.duration_s, pillar: r.pillar, poster_key: r.poster_key, folder: r.folder, done_at: new Date(r.done_at) });
+  for (const r of studio.rows) if (!seen.has(r.id)) {
+    seen.add(r.id);
+    rows.push({ upload_id: String(r.edit_id), id: r.id, source_path: r.source_path, duration_s: r.duration_s, pillar: r.pillar, poster_key: r.poster_key, folder: r.folder, done_at: new Date(r.done_at) });
+  }
+  for (const r of filed.rows) if (!seen.has(r.id)) rows.push({ upload_id: "", id: r.id, source_path: r.source_path, duration_s: r.duration_s, pillar: r.pillar, poster_key: r.poster_key, folder: r.folder, done_at: new Date(r.done_at) });
   rows.sort((a, b) => b.done_at.getTime() - a.done_at.getTime() || a.id.localeCompare(b.id));
   const used = new Set<string>(
     ((await db.query(`select distinct caption from batch_items where platform = 'instagram' and caption <> '' and created_at >= $1::timestamptz`, [new Date(now.getTime() - CAPTION_REPEAT_DAYS * 86_400_000).toISOString()])).rows as Array<{ caption: string }>).map((r) => String(r.caption)),

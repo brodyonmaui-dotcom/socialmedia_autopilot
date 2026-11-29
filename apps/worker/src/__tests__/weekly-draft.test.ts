@@ -25,6 +25,9 @@ const TZ = "America/New_York";
 const clip = (id: string, over: Partial<LibraryClipRow> = {}): LibraryClipRow => ({
   id,
   pillar: "gym",
+  role: "final",
+  lifecycle: "ready",
+  videoType: null,
   status: "ready",
   r2Key: `library/${id}.mp4`,
   capturedAt: "2026-10-01T12:00:00.000Z",
