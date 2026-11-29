@@ -80,7 +80,19 @@ export async function probeLocationTagKeys(filePath: string): Promise<string[]> 
 }
 
 export async function probe(filePath: string): Promise<ProbeResult> {
+  return probeFromJson(await ffprobeJson(filePath), filePath);
+}
+
+/**
+ * ONE ffprobe of a (clean) file that gives everything the ingest needs: the facts, plus the location-capable and
+ * device-identifying tag KEYS still present (keys only, never values). The single post-strip check.
+ */
+export async function probeWithTags(filePath: string): Promise<{ probe: ProbeResult; locationKeys: string[]; deviceKeys: string[] }> {
   const data = await ffprobeJson(filePath);
+  return { probe: probeFromJson(data, filePath), locationKeys: findLocationTagKeys(data), deviceKeys: findDeviceTagKeys(data) };
+}
+
+function probeFromJson(data: any, filePath: string): ProbeResult {
   const video = (data.streams as Array<Record<string, unknown>>).find((s) => s.codec_type === "video");
   const audio = (data.streams as Array<Record<string, unknown>>).find((s) => s.codec_type === "audio");
   if (!video) throw new Error(`no video stream in ${filePath}`);

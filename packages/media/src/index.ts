@@ -13,3 +13,5 @@ export * from "./touchup.js";
 export * from "./edl.js";
 export * from "./edl-run.js";
 export * from "./fingerprint.js";
+export * from "./ffmpeg-gate.js";
+export * from "./remux.js";

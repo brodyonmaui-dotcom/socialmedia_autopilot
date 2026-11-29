@@ -317,3 +317,28 @@ export async function runFix(inputPath: string, outPath: string, plan: FixPlan, 
     throw err instanceof FixError ? err : new FixError(`The fix failed: ${String((err as Error)?.message ?? err).split("\n")[0]!.slice(0, 120)}`);
   }
 }
+
+/**
+ * Ingest remux (strip-only plan): ONE ffmpeg encode into `outPath` and nothing else (no stats passes, no loudness
+ * decode; the caller does the single ffprobe of the result). Same args as `runFix` (encodeArgs: all metadata and
+ * chapters dropped). Throws FixError; a failed run removes its own half-written output. Never writes to `inputPath`.
+ */
+export async function runEncodeOnly(inputPath: string, outPath: string, plan: FixPlan, opts: { timeoutMs?: number } = {}): Promise<void> {
+  if (resolve(inputPath) === resolve(outPath)) throw new FixError("The fix must write a new file, never over the original.", "unsafe");
+  if (plan.refusal) throw new FixError(plan.refusal, "refused");
+  if (plan.loudness) throw new FixError("A loudness plan needs the measuring pass; use runFix.", "unsafe");
+  if (existsSync(outPath)) throw new FixError("The output file already exists; nothing was overwritten.", "unsafe");
+  try {
+    const r = await ffmpeg(encodeArgs(inputPath, outPath, plan), opts.timeoutMs ?? FIX_LIMITS.timeoutMs);
+    if (r.code !== 0 || !existsSync(outPath) || statSync(outPath).size === 0) throw new FixError("ffmpeg couldn't process this clip. Nothing was changed.");
+  } catch (err) {
+    rmSync(outPath, { force: true }); // only the file this run wrote
+    throw err instanceof FixError ? err : new FixError(`The fix failed: ${String((err as Error)?.message ?? err).split("\n")[0]!.slice(0, 120)}`);
+  }
+}
+
+/** After a remux: the clip must be at least 1 s and not more than 30% shorter than the source (the bounds runFix enforces). */
+export function checkRemuxDuration(beforeS: number, afterS: number): void {
+  if (afterS < FIX_LIMITS.minDurationS) throw new FixError("The fixed clip came out shorter than 1 second, so it was not kept.", "refused");
+  if (beforeS > 0 && beforeS - afterS > FIX_LIMITS.maxCutShare * beforeS + 0.1) throw new FixError("The fixed clip came out more than 30% shorter, so it was not kept.", "refused");
+}

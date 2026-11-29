@@ -34,6 +34,8 @@ export interface QaResult {
   issues?: QaIssue[];
   silenceSegments?: Segment[];
   checkedAt?: string;
+  /** True on the placeholder a fast upload stores before its background QA ran (never on a real result). */
+  pending?: boolean;
 }
 
 export interface QaResultV2 extends QaResult {
@@ -278,16 +280,33 @@ export function qaAfterTouchUp<T extends QaResult>(qa: T): T {
   return { ...qa, issues, warnings: fixIssues(issues).map((i) => i.detail) };
 }
 
+/** Background QA runs on a 360p / 2 fps copy of the video inside the filter graph (the file itself is untouched). */
+export interface QaFastOptions {
+  height: number;
+  fps: number;
+}
+export const QA_FAST: QaFastOptions = { height: 360, fps: 2 };
+
+/**
+ * The stored stand-in for a clip whose QA hasn't run yet: version 2 (so the legacy re-check leaves it alone), no
+ * issues, `pending: true` (so the background QA step finds it). Replaced wholesale when the real result lands.
+ */
+export function pendingQaResult(p: ProbeResult): QaResultV2 {
+  return { version: QA_VERSION, pending: true, checkedAt: "", probe: p, blackSegments: [], frozenSegments: [], silenceSegments: [], issues: [], warnings: [] };
+}
+
 /** The single ffmpeg analysis pass (pure): black + freeze + block-change check on video; silence + loudness on audio. */
-export function qaAnalysisArgs(filePath: string, hasAudio: boolean): string[] {
+export function qaAnalysisArgs(filePath: string, hasAudio: boolean, fast?: QaFastOptions): string[] {
   const T = QA_THRESHOLDS;
+  // Fast: fps first, then scale, so the detectors see a few small frames instead of every full-size one.
+  const pre = fast ? `fps=${fast.fps},scale=-2:${fast.height},` : "";
   return [
     "-hide_banner",
     "-nostats",
     "-i",
     filePath,
     "-filter_complex",
-    `[0:v:0]split[qa_a][qa_b];[qa_a]blackdetect=d=${T.blackMinS}:pix_th=${T.blackPixTh.toFixed(2)},freezedetect=n=${T.freezeNoiseDb}dB:d=${T.freezeMinS}[qa_o];[qa_b]mpdecimate,showinfo,nullsink`,
+    `[0:v:0]${pre}split[qa_a][qa_b];[qa_a]blackdetect=d=${T.blackMinS}:pix_th=${T.blackPixTh.toFixed(2)},freezedetect=n=${T.freezeNoiseDb}dB:d=${T.freezeMinS}[qa_o];[qa_b]mpdecimate,showinfo,nullsink`,
     "-map",
     "[qa_o]",
     ...(hasAudio ? ["-map", "0:a:0", "-af", `silencedetect=n=${T.silenceDb}dB:d=${T.silenceGapMinS},loudnorm=I=${T.targetLufs}:TP=-1.5:print_format=json`] : []),
@@ -312,8 +331,8 @@ export function parseQaAnalysis(stderr: string, p: ProbeResult): QaMeasurements 
   return { probe: p, blackSegments: parseBlackSegments(stderr), frozenSegments, silenceSegments, loudness };
 }
 
-export async function runQa(filePath: string, platform: QaPlatform = "reels"): Promise<QaResultV2> {
-  const probeResult = await probe(filePath);
-  const { stderr } = await run("ffmpeg", qaAnalysisArgs(filePath, probeResult.hasAudio));
+export async function runQa(filePath: string, platform: QaPlatform = "reels", opts: { fast?: QaFastOptions; probe?: ProbeResult } = {}): Promise<QaResultV2> {
+  const probeResult = opts.probe ?? (await probe(filePath));
+  const { stderr } = await run("ffmpeg", qaAnalysisArgs(filePath, probeResult.hasAudio, opts.fast));
   return buildQaResult(parseQaAnalysis(stderr, probeResult), { platform });
 }
