@@ -1,6 +1,7 @@
-# State (read this instead of history; updated 2026-11-20)
+# State (read this instead of history; updated 2026-11-29)
 
 **2026-11-29: the plan to the deadline is `docs/ROADMAP-auto-edit.md` (record → auto-edit → review → post). Automatic drafting from random library clips is paused (`settings.auto_drafts`, stop-gap).**
+**S1 built (branch `claude/trusting-tesla-7v1824`, migration 0019 pending on the VPS):** clip lifecycle + role + video type enforced by DB triggers (`docs/runbooks/lifecycle.md`), direct-to-R2 typed uploads with resume, leaner ingest (2 ffmpeg + 2 ffprobe before done, shared ffmpeg gate, notify-driven), Sort your library, prune batch A. Deploy: `docs/runbooks/s1-deploy.md`. Next: S2 (transcript + Haiku understanding + captions from content).
 
 ## What it is
 Single-creator tool: phone-first dashboard + always-on worker that posts approved weekly batches to Instagram, YouTube Shorts, TikTok and Snapchat, handles routine engagement, and reports what works. Not a SaaS. Deadline Jan 8, 2027.
@@ -9,7 +10,7 @@ Single-creator tool: phone-first dashboard + always-on worker that posts approve
 - Web dashboard (`apps/web`, basePath `/app`): Home, Calendar (replaced Batches), Inbox (+DMs), Library, Research, Platforms (incl. Snapchat handoff), Alerts, Notifications, Settings, passkey login.
 - Worker jobs (`apps/worker/src/jobs`): health, outbox-tick, token-health, account-ingest, research-refresh, alert-push, weekly-draft (Sun 18:00 local: tops up next week, 1 library clip/uncovered day to IG+YT+TikTok, empty captions, `batch-ready` push), studio-render, engagement poll/triage/send, dm-poll.
 - S1.5 prune batch A removed: reel maker, Touch-up, Analytics pages + hourly analytics-ingest, laptop ingest (`tools/ingest-agent`, `/post-ready`), weekly report, `schedule-batch` / `schedule-catchup` / `find-duplicates` / night report scripts, redirect stubs (`/batches`, `/more`, `/handoff`). Sounds moved to `/studio/sounds`.
-- Packages (`packages/*`): core (scheduler, outbox), adapters, db (migrations 0001-0014, next 0015), media, analytics, research, engagement.
+- Packages (`packages/*`): core (scheduler, outbox, lifecycle), adapters, db (migrations 0001-0019, next 0020), media, analytics, research, engagement.
 
 ## What's deployed
 VPS runs `main` (PR #29, migrations 0001-0014 applied; 0015 pending). **Worker is LIVE since 2026-11-19** (`DRY_RUN=false`, `WORKER_LIVE=1`); YouTube/TikTok confirmed posting through the outbox. Check anytime with `./infra/diagnose-posting.sh`.
