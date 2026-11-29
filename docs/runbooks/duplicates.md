@@ -48,8 +48,7 @@ warning adds "not as a trial reel": trial reels need new content.
 
 ## Fingerprints
 - Made on every insert path that has the clean file: browser upload (`media-ingest`), touch-up fix (`media-fix`), reel and Studio
-  (`media-reel`), and the laptop's bulk `pnpm ingest` (best effort after its insert). The laptop's editor renders
-  (`pnpm ingest:ready`) and all rows from before 0018 are filled by the worker's `media-fingerprint` tick: 20 clips every
+  (`media-reel`), and the laptop's bulk `pnpm ingest` (best effort after its insert). Rows from before 0018 are filled by the worker's `media-fingerprint` tick: 20 clips every
   5 minutes, one ffmpeg at a time, downloading the clean file from R2. `fingerprint_at` is stamped on failure too, so a bad
   file is tried once. Check progress: `select count(*) filter (where fingerprint is not null), count(*) filter (where fingerprint_at is null) from media;`
 - Until a clip has a fingerprint, lineage and name still protect it.

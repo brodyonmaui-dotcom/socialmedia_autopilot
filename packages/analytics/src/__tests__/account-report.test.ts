@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { buildFindings, classifyPillar, pillarOf, selectFindings, viewGainsByDay, FINDING_MIN_N } from "../account-report.js";
-import { buildWeeklyReport } from "../report.js";
 import type { AccountPostRecord } from "../account-types.js";
 
 let n = 0;
@@ -147,20 +146,5 @@ describe("viewGainsByDay", () => {
   it("days are in the given zone", () => {
     const g = viewGainsByDay([p], [{ accountPostId: "x", capturedAt: "2026-11-02T00:00:00Z", views: 10 }], "Etc/GMT-5"); // UTC+5: 20:00Z → next day
     expect([...g.get("x")!.keys()]).toEqual(["2026-11-02"]);
-  });
-});
-
-describe("weekly report with account posts", () => {
-  it("'What worked' runs over all account posts and says 'not enough posts yet' otherwise", () => {
-    const posts = [...many(6, { durationS: 10, views: 900 }), ...many(6, { durationS: 40, views: 100 })];
-    const r = buildWeeklyReport([], { weekStart: "2026-11-02", timeZone: TZ, accountPosts: posts });
-    expect(r.findings!.some((f) => f.status === "ok")).toBe(true);
-    expect(r.markdown).toContain("## What worked (all posts on the account, last 60 days)");
-    expect(r.markdown).toContain("- Instagram: clips under 15 s got 9.0× the median views (n = 6 vs 6).");
-    const empty = buildWeeklyReport([], { weekStart: "2026-11-02", timeZone: TZ, accountPosts: many(2, {}) });
-    expect(empty.markdown).toContain("- Not enough posts yet.");
-    const old = buildWeeklyReport([], { weekStart: "2026-11-02", timeZone: TZ });
-    expect(old.findings).toBeUndefined();
-    expect(old.markdown).toContain("Nothing stands out yet.");
   });
 });

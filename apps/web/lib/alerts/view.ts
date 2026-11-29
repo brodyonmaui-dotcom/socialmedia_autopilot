@@ -20,15 +20,11 @@ export function alertCalendarHref(a: Pick<AlertView, "batchId" | "weekStart">): 
   return a.batchId ? batchRedirect(a.weekStart) : null;
 }
 
-/** F14 report-ready: the Monday alert opens the last 7 days of analytics. */
-export const REPORT_READY_HREF = "/analytics?days=7";
-
 /**
- * The row's one link. report-ready → the 7-day analytics view; everything batch-linked (batch-ready points
- * at the first item it added, so it opens that week) → the calendar week; otherwise null.
+ * The row's one link: everything batch-linked (batch-ready points at the first item it added, so it opens
+ * that week) → the calendar week; otherwise null. (Old report-ready rows have no page to open any more.)
  */
 export function alertLink(a: Pick<AlertView, "kind" | "batchId" | "weekStart">): { href: string; label: string } | null {
-  if (a.kind === "report-ready") return { href: REPORT_READY_HREF, label: "Open report" };
   const href = alertCalendarHref(a);
   return href ? { href, label: "Open in calendar" } : null;
 }
@@ -229,7 +225,7 @@ export function describeAlert(a: AlertView, _now: Date, timeZone: string, extra:
     case "engagement-unknown":
       return { title: `A reply${where ? ` on ${where}` : ""} may or may not have gone out`, body: msg, actions: [{ kind: "link", label: "Open Inbox", href: "/inbox" }] };
     case "metrics-health":
-      return { title: "Some numbers could not be fetched", body: msg, actions: [{ kind: "link", label: "Open Analytics", href: "/analytics" }] };
+      return { title: "Some numbers could not be fetched", body: msg, actions: [{ kind: "link", label: "Open Platforms", href: "/platforms/instagram" }] };
     case "trial-reels-ready":
       return { title: "Trial reels can be turned on", body: msg, actions: [{ kind: "link", label: "Open Settings", href: "/settings#trial-reels" }] };
     case "config":
@@ -241,7 +237,7 @@ export function describeAlert(a: AlertView, _now: Date, timeZone: string, extra:
     case "batch-ready":
       return { title: "Next week's drafts are ready for captions", body: msg, actions: calendar };
     case "report-ready":
-      return { title: "Last week's report is ready", actions: [{ kind: "link", label: "Open report", href: REPORT_READY_HREF }] };
+      return { title: "Last week's report is ready", actions: [] }; // old rows only: the report page was removed in S1.5
   }
 }
 

@@ -3,7 +3,6 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { QaResult } from "@autopilot/media";
 import { autoQueueFix } from "../jobs/media-fix.js";
-import { RECHECK_PER_TICK, runMediaRecheckOnce } from "../jobs/media-recheck.js";
 
 /** Dev DB (DATABASE_URL), one rolled-back transaction. No ffmpeg: autoQueueFix only reads a QA result. */
 const url = process.env.DATABASE_URL;
@@ -67,16 +66,5 @@ describe.skipIf(!url)("touch-up auto-queue (db)", () => {
     const b = await media();
     await db.query("insert into touchup_dismissals (media_id, code) values ($1, 'frozen-tail')", [b]);
     expect(await autoQueueFix(db, b, qa([FROZEN]))).toBe(false);
-  });
-
-  it("recheck takes 20 legacy rows per tick", async () => {
-    expect(RECHECK_PER_TICK).toBe(20);
-    const ids: string[] = [];
-    for (let i = 0; i < 25; i++) ids.push(await media());
-    const seen: string[][] = [];
-    const spy = { query: (sql: string, p?: unknown[]) => db.query(sql, p).then((r) => (/from media\s+where r2_key/.test(sql) ? (seen.push(r.rows.map((x) => x.id)), r) : r)) };
-    const r = await runMediaRecheckOnce({ db: spy, storage: { download: async () => { throw new Error("skip"); }, upload: async () => {} }, hasFfmpeg: async () => true, onlyMediaIds: ids, limit: 50 });
-    expect(seen[0]).toHaveLength(20);
-    expect(r.failed).toBe(20);
   });
 });

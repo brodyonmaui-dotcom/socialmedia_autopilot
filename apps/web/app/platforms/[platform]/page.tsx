@@ -241,11 +241,6 @@ export default async function PlatformPage({ params }: { params: Params }) {
     <PageHeader
       title={name}
       subtitle={routeSentence(platform)}
-      action={
-        <ButtonLink href={`/analytics/${platform}`} variant="outline" size="sm">
-          Analytics
-        </ButtonLink>
-      }
       className="[&_p]:max-w-[64ch]"
     />
   );

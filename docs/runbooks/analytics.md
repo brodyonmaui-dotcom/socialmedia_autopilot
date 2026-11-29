@@ -1,5 +1,7 @@
 # Analytics ingest (F9)
 
+> S1.5: the hourly `analytics-ingest` job and the `/analytics` pages were removed. Only the account-wide `account-ingest` (every 6 h) remains; the sections below about hourly snapshots and `/analytics` are historical.
+
 The worker job `analytics-ingest` runs every hour at :23 (`23 * * * *`). It loads posts published in the last 30 days, takes a metrics snapshot when a post reaches 24 h, 72 h, 7 d or 28 d, and writes it to `post_metrics`. Each post gets at most one row per age, so re-runs are harmless. `/analytics` reads those rows.
 
 - **Read-only.** It only makes GET requests, plus the YouTube token refresh (a POST with no public effect). That's why it runs in dry-run too. The worker's startup line says `analytics=read-only · sources=ig,yt · cron=23 * * * *`.

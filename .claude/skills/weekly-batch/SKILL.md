@@ -22,7 +22,7 @@ Every Sunday 18:00 the worker's `weekly-draft` job tops up next week with one li
 - Clips: `status = 'ready'` rows in `media` (library page), or IDs the creator gives you. Don't read video frames; use the filename, pillar and his notes.
 - `docs/voice.md` (read it every time; it wins over habit). `CLAUDE.md` wins over voice.md.
 - `docs/content-playbook.md`: hook rules (§1), re-hook clip bank (§3), retention fixes from the last report (§6).
-- Last report's "what worked" (weekly-report skill) and the research brief (research-brief skill), if they exist in `logs/`.
+- The research brief (research-brief skill), if it exists in `logs/`. (The weekly-report skill was removed in S1.5.)
 
 ### Steps
 1. Ask which clips and which platforms if he hasn't said. Defaults: Instagram + YouTube + TikTok per clip; Snapchat is assisted (1 Spotlight/day, picked from the previous 48 h's best), so leave it out unless he asks.
@@ -35,7 +35,7 @@ Every Sunday 18:00 the worker's `weekly-draft` job tops up next week with one li
    - Sound-dependent TikToks go as inbox drafts: set `tiktokDraft: true` (he finishes the sound in the TikTok app; max 5 pending drafts per 24 h, the checker warns).
 3. Run `pnpm skill:weekly-batch check logs/batch-<weekStart>.json`. On FAIL, read the log it names, fix the text, re-run. Never "fix" a privacy finding by rewording around a place: remove the place.
 4. Run `pnpm skill:weekly-batch review logs/batch-<weekStart>.json`. It writes `logs/batch-<weekStart>-review.md`: one row per clip with folder + file name (from the library when the DB is reachable, else blank), the IG / TikTok / YouTube text, and open questions (`{{…}}` gaps, check findings, YouTube > 60 s, TikTok drafts, numbers taken from file names, archived clips). Add anything only you know (what the clip seems to show) to that file. It refuses to replace an existing review; pass `--force` only after you've carried over any hand edits. Point him to the file and ask for numbers still in `{{…}}`.
-5. Times: `pnpm schedule-batch logs/batch-<weekStart>.json --write` fills every missing `scheduledFor` from the cadence grid (caps, stagger, DST-safe in `TZ_CREATOR`; existing times are kept). Preview without `--write`; on FAIL read the log it names.
+5. Times: (`pnpm schedule-batch` was removed in S1.5.) Give every post a `scheduledFor` yourself from the cadence grid, or leave it empty; the calendar's slot picker sets times later.
 6. Only after he says to save it: `pnpm skill:weekly-batch create logs/batch-<weekStart>.json` (needs `DATABASE_URL`; on the VPS he runs it). It refuses unless every post has a time and zero errors.
 7. Tell him: "Draft batch saved; approve it on the phone." Nothing is approved by this skill.
 

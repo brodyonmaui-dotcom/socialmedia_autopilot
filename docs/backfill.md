@@ -48,5 +48,5 @@ Why these numbers:
 - Captions are re-tailored per platform from your IG caption (voice.md): YouTube title ≤ 60 characters, 3 hashtags on YouTube, ≤ 5 on TikTok, "Not financial advice." on trading.
 - Use the original masters from your library, never re-downloads from IG. Re-downloads are re-encoded, and reels with licensed audio have no download at all.
 
-## How this relates to `scripts/schedule-catchup.mjs`
+## How this relates to the old `scripts/schedule-catchup.mjs` (removed in S1.5)
 That earlier one-off guessed the backlog from library folder names (`Full Logs`, `Short Reels`) and a hardcoded "already posted" list. The skill replaces the guess with what's actually on each platform. If a batch from the old script exists, the snapshot's outbox check counts its rows as already scheduled, so nothing gets doubled.

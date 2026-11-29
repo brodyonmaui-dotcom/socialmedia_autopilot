@@ -9,7 +9,7 @@ import { EDL_LIMITS, parseEdl, type Edl } from "@autopilot/media/src/edl.js";
 import { lintText } from "@autopilot/research";
 import { mediaLabel } from "../batches/pg-store.js";
 import { hasFolderColumn, isUuid } from "../library/data.js";
-import { listSounds, type SoundRow } from "../reels/data.js";
+import { listSounds, type SoundRow } from "./sounds.js";
 
 export type Db = Pick<Pool, "query">;
 
@@ -61,7 +61,7 @@ export async function loadStudioClips(pool: Db): Promise<StudioClip[]> {
   }));
 }
 
-/** The sound picker (lib/reels listSounds: not archived, newest first). */
+/** The sound picker (listSounds: not archived, newest first). */
 export async function loadSounds(pool: Db): Promise<SoundRow[]> {
   return listSounds(pool);
 }

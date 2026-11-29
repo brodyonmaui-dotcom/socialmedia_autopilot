@@ -35,7 +35,7 @@ Costs are monthly USD, checked 2026-11-09 (see the verification log in `research
 ## 4. AI split — rec: Haiku 5.5 always-on, everything else as Claude Code skills on your plan
 - **Server (Claude API, Claude Haiku 5.5, $0.10/$0.50 per M tokens):** comment classification and reply drafting, plus DM triage and drafts. At 100 comments+DMs a day with a ~2K-token prompt that's ≈ $0.80/mo, worst case $2. Set a **$5 hard spend limit** in the Anthropic Console.
   - A refusal or low confidence counts as "flag," never "reply."
-- **Claude Code skills (your plan, $0 extra):** `weekly-batch` (captions, titles, schedule), `research-brief`, `weekly-report`, `platform-check`. These run when you open a session, with scripts doing the heavy lifting.
+- **Claude Code skills (your plan, $0 extra):** `weekly-batch` (captions, titles, schedule), `research-brief`, `platform-check` (`weekly-report` removed in S1.5). These run when you open a session, with scripts doing the heavy lifting.
 
 ## 5. Trial reels — rec: MANUAL default, SS_PERFORMANCE as a per-post opt-in
 - **MANUAL** keeps your loop: the report recommends, you approve, then you tap "share" in the IG app from the dashboard checklist. Default to it for the first ~4 weeks, so the report can learn what a "good trial" looks like for your account.
