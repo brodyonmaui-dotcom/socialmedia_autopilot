@@ -198,8 +198,12 @@ async function renderLibrary(p: ReturnType<typeof parseLibraryParams>, sp: Await
               body={empty.body}
               action={
                 p.status === "all" ? (
-                  <ButtonLink href="/calendar" variant="outline" size="sm">
-                    Open the calendar
+                  <ButtonLink href="/library/upload" variant="outline" size="sm">
+                    Upload videos
+                  </ButtonLink>
+                ) : p.status === "ready" && unsorted > 0 ? (
+                  <ButtonLink href="/library/sort" variant="solid" size="sm">
+                    Sort your library ({unsorted})
                   </ButtonLink>
                 ) : (
                   <ButtonLink href={libraryUrl({ status: "all" })} variant="outline" size="sm">

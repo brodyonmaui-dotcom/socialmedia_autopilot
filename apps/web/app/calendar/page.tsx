@@ -182,10 +182,10 @@ export default async function CalendarPage({ searchParams }: { searchParams: Sea
             <EmptyState
               icon="calendar"
               title="Nothing scheduled yet"
-              body="Drop renders into the editor folder or plan the week."
+              body="Approve & schedule a clip from Ready to post, or upload new videos."
               action={
-                <ButtonLink href="/library" variant="outline" size="sm">
-                  Open the library
+                <ButtonLink href="/library/upload" variant="outline" size="sm">
+                  Ready to post
                 </ButtonLink>
               }
             />

@@ -154,7 +154,7 @@ export const EMPTY_BY_STATUS: Record<LibraryStatus, { title: string; body: strin
   posted: { title: "Nothing posted yet", body: "Clips that went out, or that you filed as Posted already, show up here." },
   archived: { title: "Nothing archived", body: "Clips you archive are kept here, out of the way." },
   raw: { title: "No raw takes", body: "Raw takes waiting to be edited show up here." },
-  all: { title: "No clips yet", body: "Drop renders into the editor folder. They show up here after the next ingest." },
+  all: { title: "No clips yet", body: "Upload videos from your phone. They show up here once processing is done." },
 };
 
 // ---------- Lifecycle badges and the calendar lock ----------
