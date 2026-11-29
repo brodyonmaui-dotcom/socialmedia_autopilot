@@ -129,9 +129,10 @@ Status: plan, 2026-11-29. Deadline: **Jan 8, 2027** (≈ 6 weeks, planned as 6 w
 
 ### S2: Understand the video, write real captions
 - **2.1 Transcription** (Opus):
-  - Build whisper.cpp in a multi-stage worker image with the `base.en` model (≈ 390 MB RAM; ≈ 10–20 s per 60 s clip on 2–4 vCPU, an estimate). Switch to `small.en` if the VPS has the RAM.
+  - Build whisper.cpp in a multi-stage worker image with the **`base.en`** model (≈ 390 MB RAM; ≈ 15–25 s per 60 s clip on this VPS, an estimate), 2 threads.
   - Store word timestamps.
-  - **Creator step:** report the VPS's `nproc` and `free -h`.
+  - **VPS (2026-11-29): 2 vCPU, 3.7 GiB RAM, ≈ 1.4 GiB available, no swap.** `small.en` (≈ 850 MB) is not safe next to a 1080p render, so whisper shares the one-heavy-job-at-a-time semaphore (S1.4). The 377-clip backfill runs overnight at low priority.
+  - **Creator step before S2:** add a 2 GB swap file (runbook), so a memory spike can't kill Postgres.
 - **2.2 Frames → Haiku** (Sonnet implementer, Opus reviews the prompt and the guard):
   - 8 frames at 720 px plus the transcript; output JSON validated with zod.
   - About $0.001–0.002 per clip, counted against the shared $5 cap.
@@ -194,7 +195,7 @@ Status: plan, 2026-11-29. Deadline: **Jan 8, 2027** (≈ 6 weeks, planned as 6 w
 
 ## Creator to-do (in order)
 1. Run `infra/diagnose-content.sh` on the VPS (read-only) and paste the output. It gives real numbers: library by type, reuse counts, upload timings, worker failures.
-2. Report the VPS's `nproc` and `free -h`. These decide the whisper model and how many renders run at once.
+2. ~~Report the VPS's `nproc` and `free -h`~~ Done: 2 vCPU / 3.7 GiB / no swap → `base.en`, one heavy job at a time. Add a 2 GB swap file before S2.
 3. Add `ANTHROPIC_API_KEY` to the server `.env` with a spend limit set on the key in the Anthropic console, then rebuild.
 4. In S1: one R2 CORS rule in the Cloudflare dashboard.
 5. Upload 3 raw test takes of each type, so presets are tuned on real footage.
