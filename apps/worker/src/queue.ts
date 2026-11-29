@@ -9,13 +9,11 @@ export const QUEUES = {
   engagementTriage: "engagement-triage",
   engagementSend: "engagement-send",
   dmPoll: "dm-poll",
-  analyticsIngest: "analytics-ingest",
   alertPush: "alert-push",
   weeklyDraft: "weekly-draft",
   dailyInstagram: "daily-instagram",
-  weeklyReport: "weekly-report",
-  /** F20 E "Make a reel": one queued media_edits row per minute. */
-  mediaReel: "media-reel-tick",
+  /** Studio export: one queued media_edits row per minute. The value keeps the old "media-reel" name: the existing pg-boss cron schedule row uses it. */
+  studioRender: "media-reel-tick",
   /** F23 browser upload: one 'uploaded' uploads row per minute → strip → Library. */
   mediaIngest: "media-ingest-tick",
 } as const;

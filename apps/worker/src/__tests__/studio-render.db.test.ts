@@ -5,16 +5,16 @@ import { join } from "node:path";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { FixError, type Edl, type FixStats, type MediaStorage, type QaResult, type RunEdlInputs } from "@autopilot/media";
-import { runMediaReelOnce, STUDIO_FOLDER, studioSourcePath, type StudioRunner } from "../jobs/media-reel.js";
+import { runStudioRenderOnce, STUDIO_FOLDER, studioSourcePath, type StudioRunner } from "../jobs/studio-render.js";
 
 /**
- * Studio branch of the media-reel job (F24). Real dev DB (DATABASE_URL, migrated through 0016) inside ONE rolled-back
+ * The studio-render job (F24). Real dev DB (DATABASE_URL, migrated through 0016) inside ONE rolled-back
  * transaction; fake storage (a local folder) and a fake ffmpeg runner. Checks: each distinct clip downloaded once,
  * media row in folder "Studio" derived from the first clip, NO batch item, failures stored in plain words.
  */
 const url = process.env.DATABASE_URL;
 
-describe.skipIf(!url)("media-reel job, kind = 'studio' (db, fake storage + runner)", () => {
+describe.skipIf(!url)("studio-render job, kind = 'studio' (db, fake storage + runner)", () => {
   let pool: pg.Pool;
   let db: pg.PoolClient;
   const run = randomUUID().slice(0, 8);
@@ -60,7 +60,7 @@ describe.skipIf(!url)("media-reel job, kind = 'studio' (db, fake storage + runne
     },
   };
   const env = { STUDIO_FONT_PATH: "/fonts/test-bold.ttf" };
-  const base = { studioRunner, storage, env, timeZone: "UTC", hasFfmpeg: async () => true, log: () => {} };
+  const base = { studioRunner, storage, env, hasFfmpeg: async () => true, log: () => {} };
   let clipA: string;
   let clipB: string;
   let soundId: string;
@@ -120,7 +120,7 @@ describe.skipIf(!url)("media-reel job, kind = 'studio' (db, fake storage + runne
   it("done: each distinct clip downloaded once, media row in 'Studio' derived from the first clip, no batch item", async () => {
     const id = await queue(edl());
     downloads.length = 0;
-    const r = await runMediaReelOnce({ ...base, db, onlyEditIds: [id] });
+    const r = await runStudioRenderOnce({ ...base, db, onlyEditIds: [id] });
     expect(r).toMatchObject({ kind: "studio-done", editId: id });
     if (r.kind !== "studio-done") return;
     expect(downloads.sort()).toEqual([`library/dbt-studio-a-${run}.mp4`, `library/dbt-studio-b-${run}.mp4`, `sounds/dbt-studio-${run}.m4a`].sort());
@@ -146,7 +146,7 @@ describe.skipIf(!url)("media-reel job, kind = 'studio' (db, fake storage + runne
   it("no sound: only the clips are downloaded", async () => {
     const id = await queue(edl({ sound: null, clips: [{ mediaId: clipB, inS: 0, outS: 4, speed: 1 }] }));
     downloads.length = 0;
-    const r = await runMediaReelOnce({ ...base, db, onlyEditIds: [id] });
+    const r = await runStudioRenderOnce({ ...base, db, onlyEditIds: [id] });
     expect(r.kind).toBe("studio-done");
     expect(downloads).toEqual([`library/dbt-studio-b-${run}.mp4`]);
     expect(renders.at(-1)!.inputs.soundPath).toBeUndefined();
@@ -156,20 +156,20 @@ describe.skipIf(!url)("media-reel job, kind = 'studio' (db, fake storage + runne
     const before = Number((await db.query("select count(*)::int n from media")).rows[0].n);
     const a = await queue(edl());
     failNext = new FixError("ffmpeg couldn't make this video.");
-    expect(await runMediaReelOnce({ ...base, db, onlyEditIds: [a] })).toEqual({ kind: "failed", editId: a, reason: "ffmpeg couldn't make this video." });
+    expect(await runStudioRenderOnce({ ...base, db, onlyEditIds: [a] })).toEqual({ kind: "failed", editId: a, reason: "ffmpeg couldn't make this video." });
     expect((await db.query("select status, error, result_media_id from media_edits where id = $1", [a])).rows[0]).toEqual({ status: "failed", error: "ffmpeg couldn't make this video.", result_media_id: null });
 
     const b = await queue({ v: 1, fit: "fit", clips: [] });
-    expect(await runMediaReelOnce({ ...base, db, onlyEditIds: [b] })).toMatchObject({ kind: "failed", reason: expect.stringMatching(/couldn't be used: Add at least one clip/) });
+    expect(await runStudioRenderOnce({ ...base, db, onlyEditIds: [b] })).toMatchObject({ kind: "failed", reason: expect.stringMatching(/couldn't be used: Add at least one clip/) });
 
     const gone = await clipRow("gone");
     await db.query("update media set status = 'archived' where id = $1", [gone]);
     const c = await queue(edl({ clips: [{ mediaId: gone, inS: 0, outS: 4, speed: 1 }] }));
-    expect(await runMediaReelOnce({ ...base, db, onlyEditIds: [c] })).toMatchObject({ kind: "failed", reason: expect.stringMatching(/isn't in the library/) });
+    expect(await runStudioRenderOnce({ ...base, db, onlyEditIds: [c] })).toMatchObject({ kind: "failed", reason: expect.stringMatching(/isn't in the library/) });
 
     const missing = await clipRow("nofile");
     const d = await queue(edl({ clips: [{ mediaId: missing, inS: 0, outS: 4, speed: 1 }], sound: null }));
-    const r = await runMediaReelOnce({ ...base, db, onlyEditIds: [d] });
+    const r = await runStudioRenderOnce({ ...base, db, onlyEditIds: [d] });
     expect(r).toMatchObject({ kind: "failed", reason: "The Studio export failed (storage or processing error). Nothing was posted." });
     if (r.kind === "failed") expect(r.reason).not.toContain("library/");
     expect(Number((await db.query("select count(*)::int n from media")).rows[0].n)).toBe(before + 2); // only the two fixture clips
