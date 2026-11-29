@@ -1,5 +1,7 @@
 # State (read this instead of history; updated 2026-11-20)
 
+**2026-11-29: the plan to the deadline is `docs/ROADMAP-auto-edit.md` (record → auto-edit → review → post). Automatic drafting from random library clips is paused (`settings.auto_drafts`, stop-gap).**
+
 ## What it is
 Single-creator tool: phone-first dashboard + always-on worker that posts approved weekly batches to Instagram, YouTube Shorts, TikTok and Snapchat, handles routine engagement, and reports what works. Not a SaaS. Deadline Jan 8, 2027.
 

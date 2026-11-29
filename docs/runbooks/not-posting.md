@@ -39,6 +39,10 @@ Steps marked **[changes state]** are yours to run. An agent asks first.
 
 YouTube and TikTok are handed off up to 24 h before `scheduled_for` and hold their own clock. Instagram fires at `scheduled_for`. Snapchat is assisted and never fired by the worker (`timing=` in section 6).
 
+## Diagnose content (library, reuse, upcoming, uploads)
+
+To see what is in the library and how clips are reused (for a redesign, or when the same clip keeps coming back), run **`./infra/diagnose-content.sh </dev/null`** on the VPS and paste it. Read-only (SELECTs in a read-only UTC transaction), no zone name, no paths (clip names are basenames), captions cut to 40-50 characters, no URLs or tokens. Sections: 1 library (status, pillar, folder, source, fingerprint coverage, upload sizes, oldest/newest), 2 usage per platform and the 15 most-reused clips, 3 the next 14 days with the job that created each item and how often the clip appears elsewhere in 90 days, 4 `account_posts` linked vs unlinked, 5 the last 30 uploads (the "uploaded" moment is not stored, so times are created to finished), 6 pg-boss job states and open / duplicate-held alerts, 7 a few settings (no secrets). The `VERDICT` list at the end is observations, not necessarily faults.
+
 ## Empty week / duplicates / stuck drafts
 
 If next week has nothing on Instagram, or the same clip shows up twice, or drafts won't go forward, run **`./infra/diagnose-week.sh </dev/null`** on the VPS and paste it. It is read-only (SELECTs only) and prints UTC times, captions cut to 40 characters and no zone name. It shows next week's batches and items, the next 8 days one line per item, the last 5 `weekly-draft` / `daily-instagram` runs and the schedule rows, `batch-ready` alerts (14 days), how many library clips the jobs can still pick (eligible, not used in the last 28 days), per-day caps, duplicate clip pairs and stuck drafts. The `VERDICT:` list at the end names the likely cause. The job handlers return nothing, so a run's `output` is usually `-`: read the `MADE` lines (items the jobs created) instead.

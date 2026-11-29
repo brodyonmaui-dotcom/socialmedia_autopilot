@@ -14,6 +14,8 @@ import { blocklistFromEnv, composeCaption } from "@autopilot/research";
 import { blockedVideoIds, getSetting, loadCadence, loadVideoIndex, recentVideoUse } from "@autopilot/db";
 import { QUEUES } from "../queue.js";
 import {
+  AUTO_DRAFTS_PAUSED_LINE,
+  autoDraftsEnabled,
   loadLibraryClips,
   pickClips,
   RECENT_USE_DAYS,
@@ -305,6 +307,10 @@ export async function registerDailyInstagramJob(boss: CronBoss, pool: ConnectPoo
   }
   await boss.createQueue(QUEUES.dailyInstagram);
   await boss.work(QUEUES.dailyInstagram, async () => {
+    if (!(await autoDraftsEnabled(pool))) {
+      log(AUTO_DRAFTS_PAUSED_LINE);
+      return { skipped: "auto-drafts-paused" };
+    }
     return await runDailyInstagramOnce(pool, { timeZone, log, anthropicKey: process.env.ANTHROPIC_API_KEY?.trim() || undefined }); // stored as the pg-boss job output (diagnose-week reads it)
   });
   await boss.schedule(QUEUES.dailyInstagram, DAILY_INSTAGRAM_CRON, {}, { tz: timeZone });

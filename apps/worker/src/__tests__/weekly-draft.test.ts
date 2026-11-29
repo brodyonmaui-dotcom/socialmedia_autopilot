@@ -1,3 +1,4 @@
+import { registerDailyInstagramJob } from "../jobs/daily-instagram.js";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
@@ -7,6 +8,8 @@ import {
   isEligibleClip,
   nextWeekStart,
   pickClips,
+  AUTO_DRAFTS_PAUSED_LINE,
+  autoDraftsEnabled,
   registerWeeklyDraftJob,
   runWeeklyDraftOnce,
   weeklyIngestKey,
@@ -124,6 +127,21 @@ describe("registration", () => {
     ]);
     expect(WEEKLY_DRAFT_CRON).toBe("0 18 * * 0");
     expect(WEEKLY_REPORT_CRON).toBe("0 8 * * 1");
+  });
+
+  it("stop-gap: the weekly and daily handlers draft nothing unless settings.auto_drafts = true", async () => {
+    const handlers: Array<() => Promise<unknown>> = [];
+    const capture: CronBoss = { createQueue: async () => {}, work: async (_n, h) => { handlers.push(h as () => Promise<unknown>); }, schedule: async () => {} };
+    const queries: string[] = [];
+    const paused = { query: async (sql: string) => { queries.push(sql); return { rows: [] }; }, connect: async () => { throw new Error("must not open a transaction while paused"); } };
+    const lines: string[] = [];
+    await registerWeeklyDraftJob(capture, paused, TZ, (l) => lines.push(l));
+    await registerDailyInstagramJob(capture, paused, TZ, (l) => lines.push(l));
+    for (const h of handlers) expect(await h()).toEqual({ skipped: "auto-drafts-paused" });
+    expect(lines).toEqual([AUTO_DRAFTS_PAUSED_LINE, AUTO_DRAFTS_PAUSED_LINE]);
+    expect(queries.every((q) => q.includes("from settings"))).toBe(true);
+    expect(await autoDraftsEnabled({ query: async () => ({ rows: [{ value: true }] }) })).toBe(true);
+    expect(await autoDraftsEnabled({ query: async () => ({ rows: [{ value: "true" }] }) })).toBe(false);
   });
 
   it("no TZ_CREATOR: one log line each, nothing registered", async () => {
