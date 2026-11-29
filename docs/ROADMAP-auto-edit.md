@@ -40,6 +40,27 @@ Status: plan, 2026-11-29. Deadline: **Jan 8, 2027** (≈ 6 weeks, planned as 6 w
 - Keep Research.
 - Remove the reel maker and Touch-up, the Analytics pages and the laptop CLI ingest. Removal happens in git only; no stored media or posts are deleted.
 
+## Production findings (`infra/diagnose-content.sh`, 2026-11-29); these adjust S1/S2
+- **Pillar labels are meaningless.** 417 of 431 clips are `gym`, the default from the laptop ingest root. Trading and talking clips carry `gym` too, which is the direct cause of the gym captions. `folder` is null on every row.
+  - S1.2 adds a type picker to Sort-your-library.
+  - S2.5 backfills a suggested type for the 377 never-used clips through the analysis job: one-time ≈ $0.60, inside the cap, plus ≈ 1.5 h of whisper CPU at a low priority. The creator confirms.
+- **Instagram is mostly posted by hand.** account_posts has 151 IG posts, and only 5 are linked to the app; the app published 7 distinct IG clips. TikTok and YouTube are where the app posts (49 and 44 clips).
+  - The hand-posted IG content is talking/mindset videos and a trading series ("Day 20 of documenting my journey…"). That makes **Yap the main IG format**, and the trading preset needs **series day numbering**.
+- **Linking hand posts.** Unlinked IG posts have no duration stored. S1.2 links them by fingerprint:
+  - Read the reel's `media_url` from the Graph API. The lead verifies at build time that the current scopes cover it, and asks first if not.
+  - Fingerprint the download, then mark the matching library clip `posted`.
+  - TikTok has no account-post ingest (Zernio), so TikTok hand posts are filed away manually.
+- **Upload time is dominated by processing, not the network.**
+  - 22–55 MB files took 160–371 s from start to done; a 1 GB file took 18 min.
+  - One 30 MB upload has been stuck in `uploading` for 2.3 h, most likely the phone going to the background.
+  - S1.4 (one-pass ingest, immediate start, an ffmpeg semaphore) comes before S1.3's direct-to-R2. S1.3 adds a stale-upload resume or clean-up after 1 h.
+- **The duplicate hold works.** Three `duplicate-held` alerts (Nov 28) stopped re-posts on IG, TikTok and YouTube. Held items stay `approved` and clutter the calendar. S1.1 moves a held item to `rejected` with reason `duplicate`. The alert is kept, and the creator can undo the rejection.
+- **Worker noise:**
+  - Seven one-minute ticks (≈ 10k pg-boss jobs/day).
+  - `media-fix`/`media-recheck` run for nothing: there are 82 fix-derived copies, and recheck runs 143×/day.
+  - S1.5 removes those jobs and moves the remaining ticks to event-driven `boss.send`, or to 5 min where they're idle.
+- **Settings now:** trial reels **on**; engagement live on TikTok and YouTube; `instagram_daily_min` at its default (paused by the stop-gap).
+
 ## Target flow (what "done" looks like)
 1. **Upload (phone).** The creator records with the Camera app, then in the app taps **New video**, picks a type (Yap · Workout · Physique · Trading), adds an optional topic (Yap: pick one of the 20 scripts), chooses **Raw (auto-edit it)** or **Finished (post as is)**, and picks files from Photos. The upload goes straight to R2 in parallel parts, resumes after the screen locks, and shows a progress bar.
 2. **Ingest (worker, starts immediately).** One ffmpeg pass strips metadata (location boundary), makes the poster and the fingerprint. QA runs afterwards in the background at low resolution.
