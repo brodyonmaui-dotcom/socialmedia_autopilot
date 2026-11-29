@@ -40,7 +40,8 @@ describe.skipIf(!url)("PgBatchStore (db)", () => {
         `insert into media (content_hash, source_path, r2_key, duration_s, status, role) values ($1, $2, $3, 12, 'ready', 'final') on conflict (content_hash) do nothing`,
         [hash, `/clips/${hash}.mp4`, r2],
       );
-      return (await pool.query("select id, source_path from media where content_hash = $1", [hash])).rows[0];
+      // Newest again on every run, so listLibraryMedia (newest first, limited) still lists it in a big dev DB.
+      return (await pool.query("update media set created_at = now() where content_hash = $1 returning id, source_path", [hash])).rows[0];
     };
     cleanMedia = await clip("test-pg-store-clean", "library/test-pg-store-clean.mp4");
     rawMedia = await clip("test-pg-store-raw", null);
