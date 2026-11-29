@@ -72,6 +72,7 @@ async function renderLibrary(p: ReturnType<typeof parseLibraryParams>, sp: Await
   // Only the open clip's next few uses (one small query; the grid keeps its count only).
   const uses = open && open.usedIn > 0 ? clipUseLines(await loadClipUses(pool, open.mediaId, now), zone) : [];
 
+  const unsorted = counts.unsorted ?? 0;
   const filtered = Boolean(p.q || p.pillar || p.tag);
   const note = resultNote(sp);
   const sections = groupClips(page.clips, group, zone);
@@ -117,10 +118,15 @@ async function renderLibrary(p: ReturnType<typeof parseLibraryParams>, sp: Await
     <AppFrame active="library" counts={counts}>
       <PageHeader
         title="Library"
-        subtitle="Every clip from your editors. Pick what to schedule next."
+        subtitle={unsorted > 0 ? `${unsorted} ${unsorted === 1 ? "clip is" : "clips are"} waiting to be sorted.` : "Every clip from your editors. Pick what to schedule next."}
         action={
           <div className="flex flex-wrap gap-2">
-            <ButtonLink href="/library/upload" variant="solid">
+            {unsorted > 0 ? (
+              <ButtonLink href="/library/sort" variant="solid">
+                Sort your library ({unsorted})
+              </ButtonLink>
+            ) : null}
+            <ButtonLink href="/library/upload" variant={unsorted > 0 ? "outline" : "solid"}>
               Upload
             </ButtonLink>
           </div>

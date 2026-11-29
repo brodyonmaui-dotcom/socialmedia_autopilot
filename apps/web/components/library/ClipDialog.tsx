@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { LibraryClip } from "../../lib/library/data.js";
-import { durationText, scheduledLong, type ClipUseLine } from "../../lib/library/screen.js";
+import { calendarLockReason, clipBadges, durationText, scheduledLong, type ClipUseLine } from "../../lib/library/screen.js";
 import { moveFolderForm } from "../../app/library/form-actions.js";
 import { Button, ButtonLink, Chip, Input, Select, cx, Dialog, FOCUS, Icon } from "../ui/index.js";
 import { ClipVideo } from "./ClipVideo.js";
@@ -30,6 +30,8 @@ export function ClipDialog({
     { label: "Length", value: durationText(clip.durationS) ?? "–" },
     { label: "Topic", value: clip.pillar ? clip.pillar.charAt(0).toUpperCase() + clip.pillar.slice(1) : "None" },
   ];
+  const badges = clipBadges(clip);
+  const lock = calendarLockReason(clip);
   if (clip.derivedFrom) facts.push({ label: "Made by", value: "An edit (the original is kept)" });
   return (
     <Dialog
@@ -47,6 +49,13 @@ export function ClipDialog({
         <div className="flex items-start gap-4 sm:gap-5">
           <ClipVideo mediaId={clip.mediaId} hasPoster={clip.hasPoster} label={clip.label} duration={durationText(clip.durationS)} />
           <div className="flex min-w-0 flex-1 flex-col gap-5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {badges.map((b) => (
+                <Chip key={b.code} tone={b.tone}>
+                  {b.label}
+                </Chip>
+              ))}
+            </div>
             <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
               {facts.map((f) => (
                 <div key={f.label} className={cx("min-w-0", f.label === "Made by" && "col-span-2")}>
@@ -71,6 +80,12 @@ export function ClipDialog({
                   )}
                 </dd>
               </div>
+              {lock ? (
+                <div className="col-span-2 min-w-0">
+                  <dt className="ds-label text-ds-muted">Add to calendar</dt>
+                  <dd className="mt-0.5 text-[15px] text-ds-muted">Off. {lock}.</dd>
+                </div>
+              ) : null}
               {clip.tags.length ? (
                 <div className="col-span-2 min-w-0">
                   <dt className="ds-label text-ds-muted">Tags</dt>

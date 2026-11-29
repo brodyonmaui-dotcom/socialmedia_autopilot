@@ -8,7 +8,7 @@ describe("sidebarNav", () => {
     expect(nav.map((n) => n.label)).toEqual(["Home", "Calendar", "Inbox", "Research", "Library", "Studio", "Platforms", "Settings"]);
     const hrefs = nav.flatMap((n) => [n.href, ...(n.children ?? []).map((c) => c.href)]);
     for (const h of hrefs) expect(h.startsWith("/app")).toBe(false);
-    expect(nav.find((n) => n.id === "library")!.children!.map((c) => c.href)).toEqual(["/library", "/library/upload"]);
+    expect(nav.find((n) => n.id === "library")!.children!.map((c) => c.href)).toEqual(["/library", "/library/sort", "/library/upload"]);
     expect(nav.find((n) => n.id === "platforms")!.children!.map((c) => c.href)).toEqual([
       "/platforms/instagram",
       "/platforms/youtube",

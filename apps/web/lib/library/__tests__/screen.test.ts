@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { LibraryClip } from "../data.js";
 import {
+  calendarLockNote,
+  calendarLockReason,
   cardTags,
+  clipBadges,
+  EMPTY_BY_STATUS,
+  lifecycleLabel,
+  statusChips,
   clipAriaLabel,
   clipUseLines,
   durationText,
@@ -31,6 +37,9 @@ const clip = (o: Partial<LibraryClip> = {}): LibraryClip => ({
   flagged: 0,
   hasPoster: true,
   usedIn: 0,
+  lifecycle: "ready",
+  role: "final",
+  videoType: null,
   derivedFrom: null,
   folder: null,
   marks: {},
@@ -114,7 +123,46 @@ describe("clip facts", () => {
     ];
     expect(cardTags(clip({ tags })).map((t) => t.label)).toEqual(["No sound yet", "Landscape"]);
     expect(cardTags(clip({ tags, flagged: 1 })).map((t) => t.label)).toEqual(["Needs a touch-up", "No sound yet"]);
-    expect(clipAriaLabel(clip({ tags, usedIn: 2 }))).toBe("demo-0001, 0:42, Scheduled 2 times, No sound yet, Landscape");
+    expect(clipAriaLabel(clip({ tags, usedIn: 2 }))).toBe("demo-0001, Ready, 0:42, Scheduled 2 times, No sound yet, Landscape");
+  });
+});
+
+describe("lifecycle chips, badges and the calendar lock", () => {
+  const counts = { unsorted: 5, ready: 4, scheduled: 3, posted: 2, archived: 1, raw: 6, all: 21 };
+  it("chips: Unsorted · Ready · Scheduled · Posted · Archived · Raw takes · All, with counts and urls", () => {
+    const chips = statusChips(parseLibraryParams({ status: "posted", q: "leg" }), counts);
+    expect(chips.map((c) => [c.label, c.count])).toEqual([["Unsorted", 5], ["Ready", 4], ["Scheduled", 3], ["Posted", 2], ["Archived", 1], ["Raw takes", 6], ["All", 21]]);
+    expect(chips.filter((c) => c.current).map((c) => c.label)).toEqual(["Posted"]);
+    expect(chips.find((c) => c.status === "ready")!.href).toBe("/library?q=leg");
+    expect(chips.find((c) => c.status === "raw")!.href).toBe("/library?q=leg&status=raw");
+    expect(Object.keys(EMPTY_BY_STATUS).sort()).toEqual(chips.map((c) => c.status).sort());
+  });
+  it("parses the new statuses and falls back to Ready", () => {
+    expect(parseLibraryParams({ status: "unsorted" }).status).toBe("unsorted");
+    expect(parseLibraryParams({ status: "raw" }).status).toBe("raw");
+    expect(parseLibraryParams({ status: "calendar" }).status).toBe("ready");
+  });
+  it("badges: the lifecycle word (Ready in the accent) then the type; a raw take says Raw take", () => {
+    expect(clipBadges(clip({ lifecycle: "ready", videoType: "workout" }))).toEqual([
+      { code: "lifecycle", label: "Ready", tone: "accent" },
+      { code: "type", label: "Workout", tone: "neutral" },
+    ]);
+    expect(clipBadges(clip({ lifecycle: "posted" }))).toEqual([{ code: "lifecycle", label: "Posted", tone: "neutral" }]);
+    expect(lifecycleLabel(clip({ role: "raw", lifecycle: "new" }))).toBe("Raw take");
+    expect(lifecycleLabel(clip({ lifecycle: "new" }))).toBe("Unsorted");
+  });
+  it("Add to calendar is off for posted, archived, used and raw clips, with the reason", () => {
+    expect(calendarLockReason(clip({ lifecycle: "ready" }))).toBeNull();
+    expect(calendarLockReason(clip({ lifecycle: "new" }))).toBeNull();
+    expect(calendarLockReason(clip({ lifecycle: "scheduled" }))).toBeNull();
+    expect(calendarLockReason(clip({ lifecycle: "posted" }))).toBe("Already posted");
+    expect(calendarLockReason(clip({ lifecycle: "archived" }))).toBe("Archived");
+    expect(calendarLockReason(clip({ role: "raw", lifecycle: "new" }))).toBe("A raw take: edit it first");
+  });
+  it("the select bar note counts what will be skipped", () => {
+    expect(calendarLockNote(3, 0)).toBeNull();
+    expect(calendarLockNote(3, 1)).toBe("1 of 3 are posted, archived or raw takes and will be skipped.");
+    expect(calendarLockNote(1, 1)).toMatch(/can't go on the calendar/);
   });
 });
 

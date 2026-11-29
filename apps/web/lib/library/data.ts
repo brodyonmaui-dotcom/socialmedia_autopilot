@@ -3,7 +3,7 @@
  * ever deleted, no file is touched, and nothing here publishes. (The Touch-up "Fix it" screens were removed in
  * S1.5; the media_fixes / touchup_dismissals tables stay, and the predicates below still read them.)
  */
-import { checkFolderLabel, type Platform } from "@autopilot/core";
+import { checkFolderLabel, isLifecycle, isMediaRole, isVideoType, type Lifecycle, type MediaRole, type Platform, type VideoType } from "@autopilot/core";
 import type { Pool } from "pg";
 import { mediaLabel } from "../batches/pg-store.js";
 import { flaggedIssues, focusHref, infoTags, issuesOf } from "./qa-issues.js";
@@ -30,15 +30,16 @@ export interface LibraryQuery {
   /** Media id from `?focus=`: returned first when it exists. */
   focus?: string | null;
   limit?: number;
-  /** Status chip (default "all" here; the page defaults to "ready"). */
+  /** Lifecycle chip (default "all" here; the page defaults to "ready"). */
   status?: LibraryStatus;
   sort?: LibrarySort;
   /** Used for the per-platform "scheduled" marks (which upcoming item to show). */
   now?: Date;
 }
 
-export type LibraryStatus = "ready" | "scheduled" | "posted" | "all";
-export const LIBRARY_STATUSES: readonly LibraryStatus[] = ["ready", "scheduled", "posted", "all"];
+/** The Library's filter chips, read from the clip lifecycle (migration 0019): unsorted = new, raw = raw takes not yet used. */
+export type LibraryStatus = "unsorted" | "ready" | "scheduled" | "posted" | "archived" | "raw" | "all";
+export const LIBRARY_STATUSES: readonly LibraryStatus[] = ["unsorted", "ready", "scheduled", "posted", "archived", "raw", "all"];
 export type LibrarySort = "newest" | "oldest" | "longest" | "shortest";
 export const LIBRARY_SORTS: readonly LibrarySort[] = ["newest", "oldest", "longest", "shortest"];
 
@@ -61,6 +62,10 @@ export interface LibraryClip {
   hasPoster: boolean;
   /** Calendar items using this clip (any status except rejected). */
   usedIn: number;
+  /** Where the clip is in its life (media.lifecycle) and whether it is a finished video or a raw take. */
+  lifecycle: Lifecycle;
+  role: MediaRole;
+  videoType: VideoType | null;
   /** Set on a kept fixed copy: the original it came from. */
   derivedFrom: string | null;
   /** Library folder label (media.folder, migration 0016), or null: the screen groups by week then. */
@@ -91,10 +96,13 @@ interface LibraryRow {
   captured_at: Date | null;
   created_at: Date;
   used_in: number;
+  role: string | null;
+  lifecycle: string | null;
+  video_type: string | null;
   dismissed: string[] | null;
 }
 
-const libraryColumns = (folders: boolean) => `m.id, m.source_path, m.duration_s, m.pillar, m.status, m.qa, m.poster_key, m.derived_from, ${folders ? "m.folder" : "null::text as folder"}, m.captured_at, m.created_at,
+const libraryColumns = (folders: boolean) => `m.id, m.source_path, m.duration_s, m.pillar, m.status, m.qa, m.poster_key, m.derived_from, ${folders ? "m.folder" : "null::text as folder"}, m.captured_at, m.created_at, m.role, m.lifecycle, m.video_type,
   (select count(*)::int from batch_items bi where bi.media_id = m.id and bi.status <> 'rejected') as used_in,
   (select array_agg(td.code) from touchup_dismissals td where td.media_id = m.id and td.undone_at is null) as dismissed`;
 
@@ -146,6 +154,9 @@ function toClip(r: LibraryRow, focused: boolean, marks: PlatformMarks = {}): Lib
     flagged: flaggedIssues(issues, r.dismissed ?? []).length,
     hasPoster: !!r.poster_key,
     usedIn: r.used_in,
+    lifecycle: isLifecycle(r.lifecycle) ? r.lifecycle : "new",
+    role: isMediaRole(r.role) ? r.role : "final",
+    videoType: isVideoType(r.video_type) ? r.video_type : null,
     derivedFrom: r.derived_from,
     folder: r.folder ?? null,
     marks,
@@ -157,16 +168,22 @@ function toClip(r: LibraryRow, focused: boolean, marks: PlatformMarks = {}): Lib
 
 const matchesTag = (c: LibraryClip, tag: string | undefined) => !tag || (tag === "flagged" ? c.flagged > 0 : c.tags.some((t) => t.code === tag));
 
-// ---------- Status filters (Ready to schedule / Scheduled / Posted / All) ----------
+// ---------- Status filters (Unsorted / Ready / Scheduled / Posted / Archived / Raw takes / All) ----------
 
-const hasItem = (cond: string) => `exists (select 1 from batch_items bi where bi.media_id = m.id and ${cond})`;
-/** Ready: not archived, a clean file, no non-rejected calendar item on any platform. (Hidden clips are excluded for every status.) */
-const READY_SQL = `(m.status <> 'archived' and coalesce(m.r2_key, '') <> '' and not ${hasItem("bi.status <> 'rejected'")})`;
-const SCHEDULED_SQL = hasItem("bi.status not in ('rejected', 'published')");
-const POSTED_SQL = hasItem("bi.status = 'published'");
+/** Unsorted: a finished clip nobody has decided about yet (the "Sort your library" queue; same rule as lib/library/sort.ts). */
+const UNSORTED_SQL = `(m.role = 'final' and m.lifecycle = 'new' and m.status <> 'archived' and coalesce(m.r2_key, '') <> '')`;
+const READY_SQL = `(m.role = 'final' and m.lifecycle = 'ready')`;
+const SCHEDULED_SQL = `(m.lifecycle = 'scheduled')`;
+/** The Posted folder: filed as posted, or every post went out. */
+const POSTED_SQL = `(m.lifecycle = 'posted')`;
+const ARCHIVED_SQL = `(m.lifecycle = 'archived')`;
+/** Raw takes still waiting to be edited (a take an edit was made from becomes 'used'). */
+const RAW_SQL = `(m.role = 'raw' and m.lifecycle <> 'used')`;
+/** Badge/sidebar count of the Sort queue (the same predicates as loadSortQueue: also hides touch-up copies). */
+export const UNSORTED_COUNT_SQL = `select count(*)::int as n from media m where ${UNSORTED_SQL} and not ${HIDDEN}`;
 /** The clip's file name without its folders (what the creator sees on the card). */
 const NAME_SQL = String.raw`regexp_replace(coalesce(m.source_path, ''), '^.*[\\/]', '')`;
-const STATUS_SQL: Record<LibraryStatus, string | null> = { ready: READY_SQL, scheduled: SCHEDULED_SQL, posted: POSTED_SQL, all: null };
+const STATUS_SQL: Record<LibraryStatus, string | null> = { unsorted: UNSORTED_SQL, ready: READY_SQL, scheduled: SCHEDULED_SQL, posted: POSTED_SQL, archived: ARCHIVED_SQL, raw: RAW_SQL, all: null };
 
 function baseFilter(q: string, pillar: string | null | undefined): { where: string[]; params: unknown[] } {
   const params: unknown[] = [];
@@ -199,13 +216,14 @@ const offsetOf = (c: string | null | undefined): number => {
 export async function loadLibraryCounts(pool: Db, query: Pick<LibraryQuery, "q" | "pillar"> = {}): Promise<Record<LibraryStatus, number>> {
   const { where, params } = baseFilter((query.q ?? "").trim().slice(0, 80), query.pillar);
   const { rows } = await pool.query(
-    `select count(*) filter (where ${READY_SQL})::int as ready, count(*) filter (where ${SCHEDULED_SQL})::int as scheduled,
-            count(*) filter (where ${POSTED_SQL})::int as posted, count(*)::int as total
+    `select count(*) filter (where ${UNSORTED_SQL})::int as unsorted, count(*) filter (where ${READY_SQL})::int as ready,
+            count(*) filter (where ${SCHEDULED_SQL})::int as scheduled, count(*) filter (where ${POSTED_SQL})::int as posted,
+            count(*) filter (where ${ARCHIVED_SQL})::int as archived, count(*) filter (where ${RAW_SQL})::int as raw, count(*)::int as total
        from media m where ${where.join(" and ")}`,
     params,
   );
-  const r = rows[0] as { ready: number; scheduled: number; posted: number; total: number };
-  return { ready: r.ready, scheduled: r.scheduled, posted: r.posted, all: r.total };
+  const r = rows[0] as { unsorted: number; ready: number; scheduled: number; posted: number; archived: number; raw: number; total: number };
+  return { unsorted: r.unsorted, ready: r.ready, scheduled: r.scheduled, posted: r.posted, archived: r.archived, raw: r.raw, all: r.total };
 }
 
 /**
