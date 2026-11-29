@@ -7,7 +7,7 @@ import {
   type Platform,
   type ScheduleItem,
 } from "@autopilot/core";
-import { blockedVideoIds, loadCadence, loadVideoIndex, recentVideoUse } from "@autopilot/db";
+import { blockedVideoIds, getSetting, loadCadence, loadVideoIndex, recentVideoUse } from "@autopilot/db";
 import { QUEUES } from "../queue.js";
 
 /**
@@ -325,6 +325,18 @@ async function draftLocked(
 }
 // End of F14 weekly-draft write.
 
+/**
+ * Stop-gap (2026-11-29): automatic drafting from library clips is paused unless settings.auto_drafts = true. The pickers
+ * had no notion of "already used elsewhere" or of what a clip shows, so they kept re-drafting posted/trading clips with
+ * gym captions. Creator-driven paths (Upload → Ready to post, add to calendar, Studio) are unaffected. Re-enable with
+ * `insert into settings (key, value) values ('auto_drafts', 'true') on conflict (key) do update set value = excluded.value`.
+ */
+export const AUTO_DRAFTS_KEY = "auto_drafts";
+export const AUTO_DRAFTS_PAUSED_LINE = "auto-drafts: paused (settings.auto_drafts is not true); nothing drafted";
+export async function autoDraftsEnabled(pool: Queryable): Promise<boolean> {
+  return (await getSetting<unknown>(pool, AUTO_DRAFTS_KEY)) === true;
+}
+
 /** Sunday 18:00 creator-local. No TZ_CREATOR → one log line, nothing registered (a week has no meaning without the zone). */
 export async function registerWeeklyDraftJob(boss: CronBoss, pool: ConnectPool, timeZone: string | undefined, log: (l: string) => void = console.log): Promise<boolean> {
   if (!timeZone) {
@@ -333,6 +345,10 @@ export async function registerWeeklyDraftJob(boss: CronBoss, pool: ConnectPool, 
   }
   await boss.createQueue(QUEUES.weeklyDraft);
   await boss.work(QUEUES.weeklyDraft, async () => {
+    if (!(await autoDraftsEnabled(pool))) {
+      log(AUTO_DRAFTS_PAUSED_LINE);
+      return { skipped: "auto-drafts-paused" };
+    }
     return await runWeeklyDraftOnce(pool, { timeZone, log }); // stored as the pg-boss job output (diagnose-week reads it)
   });
   await boss.schedule(QUEUES.weeklyDraft, WEEKLY_DRAFT_CRON, {}, { tz: timeZone });
