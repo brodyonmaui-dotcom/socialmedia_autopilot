@@ -133,6 +133,9 @@ Tabs as links: Ideas · Hooks · Creators · Already used.
 - Library: search field, filter Dropdown (pillar, status), a responsive grid of `Thumb` cards (2 columns on phone, 6 on desktop) with title, duration and tags (e.g. "No sound yet").
 - Touch-up: `PageHeader` "Touch-up", subtitle "N clips need a touch-up. Originals are always kept." (empty: "Clips with something to fix show up here."). Only clips with a real issue. Each card: Thumb, the issue in plain words, "Fix it" (solid) and "Dismiss"; a "Fix all N" button on top. After a fix: before → after thumbs and durations, "Keep the fix" / "Keep the original". "Find in library" links to `/library?q=<label>` and highlights the clip.
 
+### Upload `/library/upload`
+New components (import from the file, not the index): `ui/ChoiceChips` (one-of-N radio chips, 44 or 56 px, picked = solid ink fill, hover does not override it) and `ui/ProgressBar` (6 px per file, 8 px overall, blue fill, muted when paused). Library: `NewVideoPanel` (type, raw/finished, topic). Contrast pairs: picked chip `ds-on-invert` on `ds-invert`; "Pick a type first" and Paused chip use `ds-warn` text with the alert icon on `ds-card`; done note `ds-accent-fg` on `ds-card`.
+
 ### Platforms `/platforms/[platform]`
 One page per platform: how posts go out (one sentence), connection and token health, today's count against the daily cap, the next 5 scheduled posts, the engagement mode, links to its analytics and (Snapchat) the share-sheet handoff with the video preview, "Share to Snapchat", "Mark posted", "Skip today".
 
