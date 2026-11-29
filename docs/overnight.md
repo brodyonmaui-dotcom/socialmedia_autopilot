@@ -51,9 +51,9 @@ Done means, per item:
 Checkpoint every ~45 minutes AND after each finished item (you may hit a usage limit at any time, so the report must always be current):
 1. Commit and push to your branch (never main, never force).
 2. Update docs/fable-week.json (status + one-line notes) and docs/night-logs/{{YYYY-MM-DD}}.json, using the shape of docs/night-logs/_example.json.
-3. Run: node scripts/night/report.mjs --log docs/night-logs/{{YYYY-MM-DD}}.json   (one-line output)
-4. Commit the log + docs/night-reports/night-{{YYYY-MM-DD}}.html.
-At the very end: open or update the PR, and if a SendUserFile tool exists, send the HTML report with status "proactive".
+3. (The `scripts/night/report.mjs` HTML report was removed in S1.5; there is no report step.)
+4. Commit the log.
+At the very end: open or update the PR.
 
 Rules:
 - Never use real credentials, the server, --live or DRY_RUN=false. Everything runs on fakes, fixtures and seed data.
