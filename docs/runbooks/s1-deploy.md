@@ -15,19 +15,19 @@ Only `final`; mostly `posted` and `new`, some `scheduled`. What the states mean:
 ## 3. Add the R2 CORS rule (Cloudflare dashboard) **[changes state]**
 Uploads now go from the phone straight to R2 in 16 MiB parts, 4 at a time. R2 only accepts that from your app's origin once this rule exists. Without it, uploads still work, through the server, the slower way (the upload page says so).
 
-Cloudflare dashboard → **R2** → your media bucket → **Settings** → **CORS policy** → **Add CORS policy** (or Edit) → paste, with your real app origin (scheme + domain, no path, no trailing slash):
+Cloudflare dashboard → **R2 object storage** → **Overview** → your media bucket → **Settings** → under **CORS Policy** click **Add CORS policy** (or Edit) → **JSON** tab → paste, with your real app origin (scheme + domain, no path, no trailing slash) → **Save** (path checked against Cloudflare's R2 CORS docs 2026-11-29):
 ```json
 [
   {
     "AllowedOrigins": ["https://YOUR-APP-DOMAIN"],
     "AllowedMethods": ["PUT"],
-    "AllowedHeaders": ["content-type"],
+    "AllowedHeaders": ["Content-Type"],
     "ExposeHeaders": ["ETag"],
     "MaxAgeSeconds": 3600
   }
 ]
 ```
-Save. Only `PUT` is allowed and only from your origin; the URLs the server signs are valid 15 minutes for one part of one upload, and the bucket stays private (no public read, no listing).
+Only `PUT` is allowed and only from your origin; the URLs the server signs are valid 15 minutes for one part of one upload, and the bucket stays private (no public read, no listing).
 
 ## 4. Deploy **[changes state]**
 As in [deploy.md](deploy.md): on the VPS in `/opt/autopilot`, `git pull`, then in `infra/` `docker compose up -d --build`. The Caddyfile didn't change.
