@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const NO_SESSION = new Error("NO_SESSION (redirect to /login)");
 const auth = vi.hoisted(() => ({ requireSession: vi.fn() }));
 const dbm = vi.hoisted(() => ({ getPool: vi.fn() }));
-const env = vi.hoisted(() => ({ uploadStorage: vi.fn() }));
+const env = vi.hoisted(() => ({ uploadStorage: vi.fn(), uploadDirect: vi.fn(() => null) }));
 
 vi.mock("../../../lib/auth/require.js", () => auth);
 vi.mock("../../../lib/db.js", () => dbm);
