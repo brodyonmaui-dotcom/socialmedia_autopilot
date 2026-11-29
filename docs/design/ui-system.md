@@ -139,6 +139,9 @@ Tabs as links: Ideas · Hooks · Creators · Already used.
 ### Sort your library `/library/sort`
 `PageHeader` + a counter ("12 left to sort", announced) + **Select**. One `ds-card` per unsorted clip, oldest first: poster `Thumb` with a play button (tap plays the clip inline), name, "0:42 · Nov 2", folder, a blue hint line when pre-ticked ("Looks posted on Instagram, Nov 20. Open the post", new tab), four `ChipButton` types (Yap · Workout · Physique · Trading), and three `Button size="lg"` buttons; the suggested one (Posted already, when pre-ticked) is solid, the rest outline. A tap files the clip, the card leaves at once, and a fixed notice at the bottom says "Filed 1 clip as Posted already" with **Undo** and a dismiss button (a refusal puts the card back and shows the reason). Select mode: a checkbox per card, "Select all pre-ticked (N)", "Select all on this page", and a sticky bottom bar with the same three buttons. Empty: "Everything is sorted" + "Open the library"; when the page of cards is done but more remain: "Show the next clips".
 
+### Upload `/library/upload`
+New components (import from the file, not the index): `ui/ChoiceChips` (one-of-N radio chips, 44 or 56 px, picked = solid ink fill, hover does not override it) and `ui/ProgressBar` (6 px per file, 8 px overall, blue fill, muted when paused). Library: `NewVideoPanel` (type, raw/finished, topic). Contrast pairs: picked chip `ds-on-invert` on `ds-invert`; "Pick a type first" and Paused chip use `ds-warn` text with the alert icon on `ds-card`; done note `ds-accent-fg` on `ds-card`.
+
 ### Platforms `/platforms/[platform]`
 One page per platform: how posts go out (one sentence), connection and token health, today's count against the daily cap, the next 5 scheduled posts, the engagement mode, links to its analytics and (Snapchat) the share-sheet handoff with the video preview, "Share to Snapchat", "Mark posted", "Skip today".
 
