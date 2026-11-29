@@ -1,0 +1,55 @@
+# Clip lifecycle (migration 0019, ROADMAP-auto-edit S1.1)
+
+Every clip in the library now knows two things the app used to guess:
+
+- **Role:** `final` (a finished video, posted as is) or `raw` (a take to auto-edit or cut in Studio first). Chosen at upload; everything that existed before 0019 is `final`.
+- **Lifecycle:** where the clip is in its life.
+
+| Lifecycle | Means | Who moves it there |
+|---|---|---|
+| `new` | In the library, not decided yet (shows in **Library → Sort your library**) | upload; every post of it rejected |
+| `review` | An auto-edit waiting for your Approve (S3) | the auto-edit job |
+| `ready` | You said it's good to post (shows in **Ready to post**) | you: Approve, or File away → Ready to post |
+| `scheduled` | It has a post on the calendar that isn't finished (draft, approved, queued, publishing, failed, unknown) | the calendar |
+| `posted` | Its posts went out and nothing is pending (or you filed it as **Posted already**) | the outbox; an "Already posted on …" reject; you |
+| `archived` | Kept, out of the way | you: File away → Archive |
+| `used` | A raw take whose edit was posted | the outbox |
+
+## The rules (enforced by the database, not just the pages)
+- **Nothing can put a posted, used or archived clip, or a raw take, on the calendar.** A trigger on `batch_items` refuses it for every path (add to calendar, Ready to post, the weekly jobs, skills, scripts, a hand-written SQL insert). The app shows "already posted, archived or a raw take" instead.
+- **Automatic pickers only take clips you marked ready.** The weekly-draft and daily-instagram jobs (paused anyway, `settings.auto_drafts`) never pick a `new` clip again: no more random clips on the calendar.
+- **Cross-posting still works while a clip is scheduled.** A clip that went out on Instagram with YouTube still to go stays `scheduled`; it turns `posted` when the last platform is done.
+- **A failed or unknown post keeps the clip scheduled** until you retry or reject it.
+- **"Already posted on <Platform>: drop it"** counts as gone out: with nothing else pending, the clip becomes `posted`.
+- **Rejecting every post of a clip sends it back to `new`** (Sort your library), never straight back to ready.
+- The outbox also holds (with an alert) any due post whose clip is locked. That can only happen after a hand edit of the database.
+
+The rules live in `packages/core/src/lifecycle.ts` (pure, tested) and `packages/db/migrations/0019_lifecycle.sql` (triggers); `packages/db/src/__tests__/lifecycle.db.test.ts` checks that both agree.
+
+## Applying 0019
+Additive: new columns with defaults, the `media_analysis` table (S2), functions and triggers. Re-running it is safe.
+
+1. **Back up**, then **migrate**, then **deploy**, as in [migrations.md](migrations.md). Deploying first breaks the library, Ready to post, the uploads and the outbox's checks until the migration is in (they read the new columns).
+2. The migration **backfills** every existing clip from its calendar history:
+   - `media.status = 'archived'` → `archived`;
+   - a pending post → `scheduled`;
+   - nothing pending and a post published (or rejected as already posted) → `posted`;
+   - everything else → `new`.
+3. **Check** (read-only):
+   ```sql
+   select role, lifecycle, count(*) from media group by 1, 2 order by 1, 2;
+   ```
+   Expect only `final`, and mostly `posted` / `new`, some `scheduled`.
+
+## After deploy
+- Open **Library → Sort your library** and file the `new` clips: **Posted already** (pre-ticked when the app found a post of yours with the same length within 3 days), **Ready to post**, or **Archive**. Undo is there for a mis-tap.
+- Only clips you file as **Ready to post** (and new uploads) appear in Ready to post.
+
+## Known effect
+- The **cross-post backfill** skill can't catch YouTube/TikTok up on an Instagram reel whose clip is already `posted`: the database refuses the new drafts. If you still want catch-ups, a later session can add an explicit "Cross-post to …" button that allows exactly the platforms you pick for one clip.
+
+## Undo a filing by hand (only if the app's Undo can't)
+Only for a clip with no published post and nothing pending, e.g. filed as posted by mistake:
+```sql
+update media set lifecycle = 'new', lifecycle_at = now() where id = '<clip id>' and lifecycle in ('posted','ready','archived');
+```
