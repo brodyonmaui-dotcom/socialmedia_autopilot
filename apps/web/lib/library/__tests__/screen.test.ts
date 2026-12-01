@@ -62,6 +62,7 @@ describe("library URL state", () => {
       status: "ready",
       sort: "newest",
       select: false,
+      noType: false,
     });
     expect(parseLibraryParams({ q: ["a", "b"], pillar: "<x>", tag: "nope", cursor: "a/b", focus: "x", clip: "1" })).toEqual({
       q: "a",
@@ -74,9 +75,13 @@ describe("library URL state", () => {
       status: "ready",
       sort: "newest",
       select: false,
+      noType: false,
     });
     expect(parseLibraryParams({ status: "posted", sort: "longest", select: "1" })).toMatchObject({ status: "posted", sort: "longest", select: true });
     expect(parseLibraryParams({ status: "x", sort: "y", select: "0" })).toMatchObject({ status: "ready", sort: "newest", select: false });
+    expect(parseLibraryParams({ type: "none" }).noType).toBe(true);
+    expect(parseLibraryParams({ type: "workout" }).noType).toBe(false);
+    expect(libraryUrl({ noType: true, select: true })).toBe("/library?type=none&select=1");
     expect(parseLibraryParams({}).q).toBe("");
   });
 

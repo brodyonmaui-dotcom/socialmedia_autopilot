@@ -159,3 +159,24 @@ export async function setVideoType(db: Db, mediaIds: readonly string[], type: Vi
   const r = await db.query(`update media set video_type = $2, updated_at = $3 where id = any($1::uuid[]) and lifecycle <> 'used' returning id`, [[...mediaIds], type, now.toISOString()]);
   return r.rows.length;
 }
+
+/**
+ * Bulk "Set type…": sets (or clears) the type of many clips through setVideoType (the same write the Sort card chips use; it
+ * only touches media.video_type, never lifecycle or role) and returns what each changed clip had before, so Undo can put it back.
+ */
+export async function setVideoTypeBulk(db: Db, mediaIds: readonly string[], type: VideoType | null, now: Date = new Date()): Promise<{ changed: number; previous: Array<{ mediaId: string; type: VideoType | null }> }> {
+  if (mediaIds.length === 0) return { changed: 0, previous: [] };
+  const { rows } = (await db.query(`select id, video_type from media where id = any($1::uuid[]) and lifecycle <> 'used' and video_type is distinct from $2`, [[...mediaIds], type])) as { rows: Array<{ id: string; video_type: string | null }> };
+  const previous = rows.map((r) => ({ mediaId: String(r.id), type: isVideoType(r.video_type) ? r.video_type : null }));
+  const changed = await setVideoType(db, previous.map((p) => p.mediaId), type, now);
+  return { changed, previous };
+}
+
+/** Undo of setVideoTypeBulk: each clip back to its earlier type (grouped, so a few statements at most). */
+export async function restoreVideoTypes(db: Db, previous: ReadonlyArray<{ mediaId: string; type: VideoType | null }>, now: Date = new Date()): Promise<number> {
+  const by = new Map<VideoType | null, string[]>();
+  for (const p of previous) (by.get(p.type) ?? by.set(p.type, []).get(p.type)!).push(p.mediaId);
+  let n = 0;
+  for (const [type, ids] of by) n += await setVideoType(db, ids, type, now);
+  return n;
+}

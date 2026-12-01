@@ -26,6 +26,8 @@ export interface LibraryQuery {
   pillar?: string;
   /** An info-tag code (e.g. "no-sound"), or "flagged" for clips with open fix issues. */
   tag?: string;
+  /** Only clips with no video type yet (video_type is null): the "No type" chip. */
+  noType?: boolean;
   cursor?: string | null;
   /** Media id from `?focus=`: returned first when it exists. */
   focus?: string | null;
@@ -185,7 +187,7 @@ export const UNSORTED_COUNT_SQL = `select count(*)::int as n from media m where 
 const NAME_SQL = String.raw`regexp_replace(coalesce(m.source_path, ''), '^.*[\\/]', '')`;
 const STATUS_SQL: Record<LibraryStatus, string | null> = { unsorted: UNSORTED_SQL, ready: READY_SQL, scheduled: SCHEDULED_SQL, posted: POSTED_SQL, archived: ARCHIVED_SQL, raw: RAW_SQL, all: null };
 
-function baseFilter(q: string, pillar: string | null | undefined): { where: string[]; params: unknown[] } {
+function baseFilter(q: string, pillar: string | null | undefined, noType = false): { where: string[]; params: unknown[] } {
   const params: unknown[] = [];
   const where = [`not ${HIDDEN}`];
   if (q) {
@@ -196,6 +198,7 @@ function baseFilter(q: string, pillar: string | null | undefined): { where: stri
     params.push(pillar);
     where.push(`m.pillar = $${params.length}`);
   }
+  if (noType) where.push(`m.video_type is null`);
   return { where, params };
 }
 
@@ -272,7 +275,7 @@ export async function loadLibrary(pool: Db, query: LibraryQuery = {}): Promise<L
   const cols = libraryColumns(folders);
   const offset = sort === "newest" ? 0 : offsetOf(query.cursor);
   const cursor = sort === "newest" ? decodeCursor(query.cursor) : null;
-  const { where, params } = baseFilter(q, query.pillar);
+  const { where, params } = baseFilter(q, query.pillar, query.noType === true);
   const statusSql = STATUS_SQL[query.status ?? "all"];
   if (statusSql) where.push(statusSql);
   if (cursor) {

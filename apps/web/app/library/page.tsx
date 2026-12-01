@@ -59,7 +59,7 @@ async function renderLibrary(p: ReturnType<typeof parseLibraryParams>, sp: Await
 
   const [frame, page, pillars, folders, statusCounts] = await Promise.all([
     loadFrameCounts(pool),
-    loadLibrary(pool, { q: p.q, pillar: p.pillar ?? undefined, tag: p.tag ?? undefined, cursor: p.cursor, focus: p.focus, status: p.status, sort: p.sort, now }),
+    loadLibrary(pool, { q: p.q, pillar: p.pillar ?? undefined, tag: p.tag ?? undefined, noType: p.noType, cursor: p.cursor, focus: p.focus, status: p.status, sort: p.sort, now }),
     loadPillars(pool),
     loadFolders(pool),
     loadLibraryCounts(pool, { q: p.q, pillar: p.pillar ?? undefined }),
@@ -73,7 +73,7 @@ async function renderLibrary(p: ReturnType<typeof parseLibraryParams>, sp: Await
   const uses = open && open.usedIn > 0 ? clipUseLines(await loadClipUses(pool, open.mediaId, now), zone) : [];
 
   const unsorted = counts.unsorted ?? 0;
-  const filtered = Boolean(p.q || p.pillar || p.tag);
+  const filtered = Boolean(p.q || p.pillar || p.tag || p.noType);
   const note = resultNote(sp);
   const sections = groupClips(page.clips, group, zone);
   const focusId = page.clips[0]?.focused ? page.clips[0].mediaId : null;
@@ -150,6 +150,9 @@ async function renderLibrary(p: ReturnType<typeof parseLibraryParams>, sp: Await
             {c.label}
           </ChipLink>
         ))}
+        <ChipLink href={libraryUrl({ ...p, noType: !p.noType, cursor: null, clip: null, focus: null })} current={p.noType}>
+          No type
+        </ChipLink>
       </nav>
 
       <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center lg:mb-4">
@@ -158,6 +161,7 @@ async function renderLibrary(p: ReturnType<typeof parseLibraryParams>, sp: Await
           {p.pillar ? <input type="hidden" name="pillar" value={p.pillar} /> : null}
           {p.group !== "week" ? <input type="hidden" name="group" value={p.group} /> : null}
           {p.tag ? <input type="hidden" name="tag" value={p.tag} /> : null}
+          {p.noType ? <input type="hidden" name="type" value="none" /> : null}
           {p.status !== "ready" ? <input type="hidden" name="status" value={p.status} /> : null}
           {p.sort !== "newest" ? <input type="hidden" name="sort" value={p.sort} /> : null}
           {p.select ? <input type="hidden" name="select" value="1" /> : null}

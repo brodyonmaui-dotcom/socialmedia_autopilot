@@ -32,6 +32,8 @@ export interface LibraryParams {
   sort: LibrarySort;
   /** Select mode: checkboxes on the cards and the bottom bar. */
   select: boolean;
+  /** "No type" chip: only clips with no video type (?type=none). */
+  noType: boolean;
 }
 
 /** How the grid is sectioned: by week (default), by folder label, or not at all. */
@@ -59,6 +61,7 @@ export function parseLibraryParams(sp: Record<string, Raw>): LibraryParams {
     status: (LIBRARY_STATUSES as readonly string[]).includes(status) ? (status as LibraryStatus) : "ready",
     sort: (LIBRARY_SORTS as readonly string[]).includes(sort) ? (sort as LibrarySort) : "newest",
     select: first(sp.select) === "1",
+    noType: first(sp.type) === "none",
     group: (GROUPS as readonly string[]).includes(group) ? (group as LibraryGroup) : "week",
     q,
     pillar: /^[\w -]{1,40}$/.test(pillar) ? pillar : null,
@@ -81,6 +84,7 @@ export function libraryUrl(p: Partial<LibraryParams>): string {
   if (p.group && p.group !== "week") s.set("group", p.group);
   if (p.status && p.status !== "ready") s.set("status", p.status);
   if (p.sort && p.sort !== "newest") s.set("sort", p.sort);
+  if (p.noType) s.set("type", "none");
   if (p.select) s.set("select", "1");
   const q = s.toString();
   return q ? `/library?${q}` : "/library";
