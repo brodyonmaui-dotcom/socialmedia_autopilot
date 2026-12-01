@@ -81,9 +81,10 @@ function useFrames(mediaId: string, durationS: number, n: number) {
  * Drag-trim bar: a filmstrip of the clip with a left (in) and right (out) handle. Pointer events with pointer
  * capture and touch-action none, so a thumb drags it on iPhone without scrolling the page. The kept range is
  * framed, the rest dimmed; while a handle moves a loupe shows the frame under it. Handles are focusable sliders:
- * arrows move ±0.1 s (Shift ±1 s), Home/End jump to the edges. `onChange` gets the new in/out in seconds.
+ * arrows move ±0.1 s (Shift ±1 s), Home/End jump to the edges. `onChange` gets the new in/out in seconds: a
+ * pending range (`pending` = dashed frame) that the caller applies only when the user presses Trim.
  */
-export function TrimBar({ mediaId, durationS, inS, outS, onChange, label = "Trim" }: { mediaId: string; durationS: number; inS: number; outS: number; onChange: (v: { inS: number; outS: number }) => void; label?: string }) {
+export function TrimBar({ mediaId, durationS, inS, outS, pending = false, onChange, label = "Trim" }: { mediaId: string; durationS: number; inS: number; outS: number; pending?: boolean; onChange: (v: { inS: number; outS: number }) => void; label?: string }) {
   const bar = useRef<HTMLDivElement>(null);
   const loupe = useRef<HTMLCanvasElement>(null);
   const [active, setActive] = useState<Handle | null>(null);
@@ -177,7 +178,7 @@ export function TrimBar({ mediaId, durationS, inS, outS, onChange, label = "Trim
           </div>
           <div className="pointer-events-none absolute inset-y-0 left-0 bg-ds-card/75" style={{ width: `${a}%` }} aria-hidden="true" />
           <div className="pointer-events-none absolute inset-y-0 right-0 bg-ds-card/75" style={{ width: `${100 - b}%` }} aria-hidden="true" />
-          <div className="pointer-events-none absolute inset-y-0 border-y-2 border-ds-accent" style={{ left: `${a}%`, width: `${b - a}%` }} aria-hidden="true" />
+          <div className={cx("pointer-events-none absolute inset-y-0 border-y-2 border-ds-accent", pending && "border-dashed")} style={{ left: `${a}%`, width: `${b - a}%` }} aria-hidden="true" />
           {handle("in")}
           {handle("out")}
         </div>

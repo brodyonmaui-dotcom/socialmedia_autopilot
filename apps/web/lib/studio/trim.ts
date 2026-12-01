@@ -47,3 +47,36 @@ export const frameCount = (widthPx: number): number => clamp(Math.round(widthPx 
 
 /** "0:03.4" style for in/out, "3.4 s" for lengths. */
 export const secLabel = (s: number): string => `${r1(s).toFixed(1)} s`;
+
+/**
+ * Trim with a confirm step: the handles move a pending range; Trim applies it (the kept range becomes the clip,
+ * the rest is dropped from the edit; the source file is never touched); Reset brings back the whole clip.
+ */
+export interface TrimRange { inS: number; outS: number }
+const SAME = 0.001;
+/** The handles were moved away from the applied cut: a Trim is waiting to be confirmed. */
+export const isPending = (draft: TrimRange, applied: TrimRange): boolean =>
+  Math.abs(draft.inS - applied.inS) > SAME || Math.abs(draft.outS - applied.outS) > SAME;
+/** The applied cut leaves part of the source out. */
+export const isCut = (applied: TrimRange, durationS: number): boolean => applied.inS > SAME || applied.outS < durationS - SAME;
+/** The whole source as a range. */
+export const wholeClip = (durationS: number): TrimRange => ({ inS: 0, outS: Math.round(durationS * 100) / 100 });
+
+export interface TrimButtons { trim: boolean; reset: boolean; cancel: boolean }
+/**
+ * Which buttons are live. Trim: something pending. Reset: the clip is cut or a pending range exists.
+ * Cancel (drop the pending range, keep the applied cut) only shows when it differs from Reset: a pending
+ * range on top of an earlier cut.
+ */
+export function trimButtons(draft: TrimRange, applied: TrimRange, durationS: number): TrimButtons {
+  const pending = isPending(draft, applied);
+  const cut = isCut(applied, durationS);
+  return { trim: pending, reset: pending || cut, cancel: pending && cut };
+}
+
+/** One line under the bar: what is pending, what is in use. */
+export function trimStatus(draft: TrimRange, applied: TrimRange, durationS: number): string {
+  if (isPending(draft, applied)) return `New cut ${secLabel(draft.inS)} to ${secLabel(draft.outS)} (${secLabel(draft.outS - draft.inS)}). Press Trim to use it.`;
+  if (isCut(applied, durationS)) return `Using ${secLabel(applied.inS)} to ${secLabel(applied.outS)} of ${secLabel(durationS)}.`;
+  return `Using the whole clip (${secLabel(durationS)}). Drag the handles to cut it.`;
+}
