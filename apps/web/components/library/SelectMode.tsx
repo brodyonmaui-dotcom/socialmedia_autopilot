@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, useTransition, type ReactNode } from "react";
 import { addToCalendarForm, moveFolderForm } from "../../app/library/form-actions.js";
 import { previewAddToCalendarAction } from "../../app/library/actions.js";
@@ -7,6 +8,7 @@ import { makeEditFromPicksForm } from "../../app/review/actions.js";
 import type { AddPlan } from "../../lib/library/add-to-calendar.js";
 import { calendarLockNote } from "../../lib/library/screen.js";
 import { PLATFORM_NAME } from "../../lib/platforms/view.js";
+import { SetTypeButton, TypeNote, type TypeApplied } from "./SetTypeButton.js";
 import { Button, Checkbox, cx, Dialog, Input, InlineNotice, Select } from "../ui/index.js";
 
 const PLATFORMS = ["instagram", "youtube", "tiktok"] as const;
@@ -25,6 +27,8 @@ export function SelectShell({ children, folders, canMove, back, doneHref }: { ch
   /** Picked clips that can't go on the calendar (posted, archived or a raw take): the cards carry `data-lock`. */
   const [locked, setLocked] = useState(0);
   const [dialog, setDialog] = useState<null | "move" | "add" | "edit">(null);
+  const router = useRouter();
+  const [typeNote, setTypeNote] = useState<TypeApplied | null>(null);
 
   const recount = useCallback(() => {
     const on = root.current ? pickBoxes(root.current).filter((b) => b.checked) : [];
@@ -41,6 +45,18 @@ export function SelectShell({ children, folders, canMove, back, doneHref }: { ch
   return (
     <div ref={root} className="pb-24">
       {children}
+      {typeNote ? (
+        <div className="pointer-events-none fixed inset-x-0 bottom-24 z-30 mx-auto w-full max-w-[var(--ds-max)] px-[var(--ds-gutter)] sm:bottom-20">
+          <TypeNote
+            note={typeNote}
+            onDismiss={() => setTypeNote(null)}
+            onDone={() => {
+              setTypeNote(null);
+              router.refresh();
+            }}
+          />
+        </div>
+      ) : null}
       <div className="fixed inset-x-0 bottom-0 z-30 border-t border-ds-line bg-ds-card pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 shadow-ds-pop">
         <div className="mx-auto flex w-full max-w-[var(--ds-max)] flex-wrap items-center gap-2 px-[var(--ds-gutter)]">
           <div className="mr-auto min-w-0">
@@ -54,6 +70,13 @@ export function SelectShell({ children, folders, canMove, back, doneHref }: { ch
               Move to folder…
             </Button>
           ) : null}
+          <SetTypeButton
+            ids={ids}
+            onApplied={(a) => {
+              setTypeNote(a);
+              router.refresh();
+            }}
+          />
           <Button variant="outline" size="sm" disabled={ids.length === 0} onClick={() => setDialog("edit")}>
             Make an edit…
           </Button>

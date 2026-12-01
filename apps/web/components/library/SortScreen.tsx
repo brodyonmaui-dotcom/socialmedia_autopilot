@@ -3,6 +3,7 @@
 import { useReducer, useState } from "react";
 import { fileAwayAction, setVideoTypeAction, unfileAction } from "../../app/library/sort-actions.js";
 import { counterText, FILE_LABEL, FILE_TO, initSort, metaLine, nextType, playLabel, preticked, selectedText, sortReducer, TYPE_CHOICES, undoText, type FileTo, type SortCardView } from "../../lib/library/sort-view.js";
+import { SetTypeButton, TypeNote, type TypeApplied } from "./SetTypeButton.js";
 import { Button, ButtonLink, CHOICE_BOX, ChipButton, cx, EmptyState, FOCUS, Icon, posterSrc, Thumb } from "../ui/index.js";
 
 const FAILED = "Couldn't reach the server. Nothing was changed.";
@@ -112,6 +113,8 @@ function Card({
  */
 export function SortScreen({ cards, total }: { cards: SortCardView[]; total: number }) {
   const [s, dispatch] = useReducer(sortReducer, undefined, () => initSort(cards, total));
+  const [typeNote, setTypeNote] = useState<TypeApplied | null>(null);
+  const [onlyUntyped, setOnlyUntyped] = useState(false);
   const [undoing, setUndoing] = useState(false);
 
   async function file(ids: string[], to: FileTo) {
@@ -148,10 +151,12 @@ export function SortScreen({ cards, total }: { cards: SortCardView[]; total: num
     }
   }
 
+  const shown = onlyUntyped ? s.cards.filter((c) => !c.videoType) : s.cards;
+  const untyped = s.cards.filter((c) => !c.videoType).length;
   const pre = preticked(s.cards);
   const n = s.selected.length;
   const notice = s.notice;
-  const barOpen = s.selecting || notice !== null;
+  const barOpen = s.selecting || notice !== null || typeNote !== null;
 
   return (
     <div className={barOpen ? "pb-44" : "pb-8"}>
@@ -165,6 +170,13 @@ export function SortScreen({ cards, total }: { cards: SortCardView[]; total: num
           </Button>
         ) : null}
       </div>
+      {s.cards.length > 0 ? (
+        <div className="mb-3 flex flex-wrap items-center gap-2 lg:mb-4">
+          <ChipButton pressed={onlyUntyped} onClick={() => setOnlyUntyped((v) => !v)}>
+            No type <span className="ds-num ml-1 text-ds-muted">{untyped}</span>
+          </ChipButton>
+        </div>
+      ) : null}
       {s.selecting && s.cards.length > 0 ? (
         <div className="mb-3 flex flex-wrap gap-2 lg:mb-4">
           {pre.length > 0 ? (
@@ -172,8 +184,8 @@ export function SortScreen({ cards, total }: { cards: SortCardView[]; total: num
               Select all pre-ticked ({pre.length})
             </Button>
           ) : null}
-          <Button variant="outline" size="sm" onClick={() => dispatch({ type: "selectIds", ids: s.cards.map((c) => c.mediaId) })}>
-            Select all on this page
+          <Button variant="outline" size="sm" onClick={() => dispatch({ type: "selectIds", ids: shown.map((c) => c.mediaId) })}>
+            {onlyUntyped ? `Select all with no type (${shown.length})` : "Select all on this page"}
           </Button>
           {n > 0 ? (
             <Button variant="ghost" size="sm" onClick={() => dispatch({ type: "clearSelection" })}>
@@ -185,7 +197,7 @@ export function SortScreen({ cards, total }: { cards: SortCardView[]; total: num
 
       {s.cards.length > 0 ? (
         <ul aria-label="Clips to sort" className="grid grid-cols-1 gap-3 lg:grid-cols-2 lg:gap-4 xl:grid-cols-3">
-          {s.cards.map((c) => (
+          {shown.map((c) => (
             <Card
               key={c.mediaId}
               c={c}
@@ -227,6 +239,18 @@ export function SortScreen({ cards, total }: { cards: SortCardView[]; total: num
 
       {barOpen ? (
         <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex flex-col gap-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+          {typeNote ? (
+            <div className="mx-auto w-full max-w-[var(--ds-max)] px-[var(--ds-gutter)]">
+              <TypeNote
+                note={typeNote}
+                onDismiss={() => setTypeNote(null)}
+                onDone={() => {
+                  for (const p of typeNote.previous) dispatch({ type: "type", id: p.mediaId, videoType: p.type });
+                  setTypeNote(null);
+                }}
+              />
+            </div>
+          ) : null}
           {notice ? (
             <div className="mx-auto w-full max-w-[var(--ds-max)] px-[var(--ds-gutter)]">
               <div
@@ -252,6 +276,16 @@ export function SortScreen({ cards, total }: { cards: SortCardView[]; total: num
                 <p role="status" aria-live="polite" className="ds-num text-[15px] font-semibold text-ds-text">
                   {selectedText(n)}
                 </p>
+                <div>
+                  <SetTypeButton
+                    ids={[...s.selected]}
+                    size="md"
+                    onApplied={(a) => {
+                      for (const id of a.ids) dispatch({ type: "type", id, videoType: a.type === "" ? null : a.type });
+                      setTypeNote(a);
+                    }}
+                  />
+                </div>
                 <div className="grid grid-cols-3 gap-2 lg:max-w-xl">
                   {FILE_TO.map((to) => (
                     <Button key={to} size="lg" variant="outline" disabled={n === 0} onClick={() => void file([...s.selected], to)}>

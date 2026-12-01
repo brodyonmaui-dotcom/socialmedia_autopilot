@@ -5,6 +5,7 @@ import { useState, useTransition } from "react";
 import type { AutoPickPreview } from "@autopilot/media/src/auto-edit-store.js";
 import { previewAutoPickAction, queueAutoPickAction } from "../../app/review/actions.js";
 import { dayLabelOf, editsButtonLabel } from "../../lib/review/make.js";
+import { AUTO_EDIT_TYPE_HINT } from "../../lib/library/type-bulk.js";
 import { typeName } from "../../lib/review/view.js";
 import { Button, ButtonLink, Icon, InlineNotice, Sheet, Thumb } from "../ui/index.js";
 
@@ -57,6 +58,7 @@ export function MakeEditsSheet({ primary = false }: { primary?: boolean }) {
               Auto-pick from my gym clips
             </h3>
             <p className="mt-1 text-[13px]">One edit per training session, from clips you haven&apos;t used yet. Nothing is scheduled: every edit waits here for you.</p>
+            <p className="mt-1 text-[13px]">{AUTO_EDIT_TYPE_HINT}.</p>
             {loading && !data ? <p className="mt-3 text-[14px]">Looking through your clips…</p> : null}
             {data && n === 0 ? (
               <p className="mt-3 text-[14px] text-ds-text">

@@ -1,12 +1,13 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { isVideoType, type LifecycleEvent } from "@autopilot/core";
+import { isVideoType, VIDEO_TYPE_LABELS, type LifecycleEvent, type VideoType } from "@autopilot/core";
 import { applyCreatorLifecycle, type LifecycleChange } from "@autopilot/db";
 import { requireSession } from "../../lib/auth/require.js";
 import { getPool } from "../../lib/db.js";
 import { isUuid } from "../../lib/library/data.js";
-import { setVideoType } from "../../lib/library/sort.js";
+import { restoreVideoTypes, setVideoType, setVideoTypeBulk } from "../../lib/library/sort.js";
+import { writeSettingsAudit } from "../../lib/settings/audit.js";
 
 /**
  * "Sort your library" (S1.2) server actions. Each needs a session; nothing publishes, deletes or touches a file. Filing
@@ -64,4 +65,49 @@ export async function setVideoTypeAction(mediaIds: string[], type: string): Prom
   if (list.length === 0) return { ok: false, reason: "No clips selected." };
   if (type !== "" && !isVideoType(type)) return { ok: false, reason: "Pick Yap, Workout, Physique or Trading." };
   return run("type", async () => ({ ok: true, changed: await setVideoType(getPool(), list, type === "" ? null : type), refused: [] }));
+}
+
+export type TypeBulkResult = { ok: true; changed: number; previous: Array<{ mediaId: string; type: VideoType | null }> } | { ok: false; reason: string };
+
+/**
+ * Bulk "Set type…" (Sort and Library select bars): Workout · Physique · Yap · Trading, or "" to clear, on up to 200 clips. It goes
+ * through setVideoType (media.video_type only: never lifecycle or role) and writes the acknowledged settings audit row. Returns each
+ * changed clip's earlier type for Undo (restoreTypesAction). Auto edits use unsorted clips typed Workout or Physique.
+ */
+export async function setTypeBulkAction(mediaIds: string[], type: string): Promise<TypeBulkResult> {
+  await requireSession();
+  const list = ids(mediaIds ?? []);
+  if (list.length === 0) return { ok: false, reason: "No clips selected." };
+  if (type !== "" && !isVideoType(type)) return { ok: false, reason: "Pick Workout, Physique, Yap or Trading." };
+  try {
+    const pool = getPool();
+    const r = await setVideoTypeBulk(pool, list, type === "" ? null : type);
+    if (r.changed > 0) await writeSettingsAudit(pool, `Video type ${type === "" ? "cleared" : `set to ${VIDEO_TYPE_LABELS[type as VideoType]}`} on ${r.changed} ${r.changed === 1 ? "clip" : "clips"}`);
+    revalidatePath("/library");
+    revalidatePath("/library/sort");
+    revalidatePath("/review");
+    return { ok: true, changed: r.changed, previous: r.previous };
+  } catch (err) {
+    console.error(`library set-type-bulk failed: ${(err as Error).name}`);
+    return { ok: false, reason: "Something went wrong. Nothing was changed." };
+  }
+}
+
+/** Undo of setTypeBulkAction: each clip back to the type it had. */
+export async function restoreTypesAction(previous: Array<{ mediaId: string; type: string | null }>): Promise<SortResult> {
+  await requireSession();
+  const clean = (previous ?? []).slice(0, MAX_IDS).flatMap((p) => (isUuid(p?.mediaId) && (p.type === null || isVideoType(p.type)) ? [{ mediaId: p.mediaId, type: p.type as VideoType | null }] : []));
+  if (clean.length === 0) return { ok: false, reason: "Nothing to undo." };
+  try {
+    const pool = getPool();
+    const n = await restoreVideoTypes(pool, clean);
+    if (n > 0) await writeSettingsAudit(pool, `Video type change undone on ${n} ${n === 1 ? "clip" : "clips"}`);
+    revalidatePath("/library");
+    revalidatePath("/library/sort");
+    revalidatePath("/review");
+    return { ok: true, changed: n, refused: [] };
+  } catch (err) {
+    console.error(`library restore-types failed: ${(err as Error).name}`);
+    return { ok: false, reason: "Something went wrong. Nothing was changed." };
+  }
 }

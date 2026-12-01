@@ -7,6 +7,7 @@ import { ButtonLink, EmptyState, InlineNotice, PageHeader } from "../../componen
 import { requireSession } from "../../lib/auth/require.js";
 import { creatorZone } from "../../lib/calendar/load.js";
 import { getPool } from "../../lib/db.js";
+import { AUTO_EDIT_TYPE_HINT } from "../../lib/library/type-bulk.js";
 import { loadReview } from "../../lib/review/load.js";
 
 export const dynamic = "force-dynamic";
@@ -67,7 +68,7 @@ export default async function ReviewPage({ searchParams }: { searchParams: Searc
               <EmptyState
                 icon="film"
                 title="Nothing to review yet"
-                body="Tap Make edits (top of the page) and the app cuts your unused gym clips into short videos. They land here so you can approve, change or redo them. Nothing is posted without you."
+                body={<>Tap Make edits (top of the page) and the app cuts your unused gym clips into short videos. They land here so you can approve, change or redo them. Nothing is posted without you. <span className="block pt-2">{AUTO_EDIT_TYPE_HINT}.</span></>}
               />
             </div>
           ) : (
