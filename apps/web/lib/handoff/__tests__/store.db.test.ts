@@ -6,14 +6,16 @@ import { dropItem, listHandoff, loadShareable, markPosted, RELOAD, SKIP_LOCK_KEY
 
 /**
  * Runs against a real dev DB (DATABASE_URL), like batches/pg-store.db.test.ts. The store opens its own
- * transactions, so the test uses two throwaway batches far in the future (weeks 2099-03-02, approved,
- * and 2099-03-09, draft), found-or-created and reset each run. Two dedicated clips (one with a clean file, one
+ * transactions, so the test uses two throwaway batches far in the future (weeks 2097-11-11, approved,
+ * and 2097-11-18, draft), found-or-created and reset each run. Two dedicated clips (one with a clean file, one
  * without) carry the fixtures; migration 0019 refuses to revive a rejected item, so every run inserts fresh items.
- * At the end every item in them is left rejected and both batches draft. Nothing is ever deleted.
+ * At the end every fixture item (title "f10-…") is left rejected and both batches draft. Nothing is ever deleted.
+ * The weeks are this file's alone: no other test seeds 2097-11, and skipToNextDay counts every Snapchat
+ * item in the DB, so another test's posts here would shift the expected days. Keep other tests off it.
  */
 const url = process.env.DATABASE_URL;
 const TZ = "Europe/London"; // fixture zone, not the creator's
-const NOW = new Date("2099-03-04T12:00:00.000Z"); // local day 2099-03-04 (GMT)
+const NOW = new Date("2097-11-13T12:00:00.000Z"); // local day 2097-11-13 (GMT)
 const SESSION = randomUUID();
 
 describe.skipIf(!url)("handoff store (db)", () => {
@@ -32,7 +34,7 @@ describe.skipIf(!url)("handoff store (db)", () => {
   const batch = async (week: string, status: string): Promise<string> => {
     const found = (await pool.query("select id from batches where week_start = $1 order by created_at, id limit 1", [week])).rows[0];
     const id = found?.id ?? (await pool.query("insert into batches (week_start, status) values ($1, 'draft') returning id", [week])).rows[0].id;
-    await pool.query("update batch_items set status = 'rejected', approved_at = null, approved_session = null where batch_id = $1", [id]);
+    await pool.query("update batch_items set status = 'rejected', approved_at = null, approved_session = null where batch_id = $1 and title like 'f10-%'", [id]);
     await pool.query(`update batches set status = $2, approved_at = case when $2 = 'approved' then now() else null end, updated_at = now() where id = $1`, [id, status]);
     return id;
   };
@@ -58,23 +60,23 @@ describe.skipIf(!url)("handoff store (db)", () => {
     };
     clean = await clip("test-handoff-clean", "library/test-handoff-clean.mp4");
     raw = await clip("test-handoff-raw", null);
-    okBatch = await batch("2099-03-02", "approved");
-    draftBatch = await batch("2099-03-09", "draft");
+    okBatch = await batch("2097-11-11", "approved");
+    draftBatch = await batch("2097-11-18", "draft");
     await pool.query("update media set lifecycle = 'new' where id = any($1) and lifecycle <> 'new'", [[clean, raw]]); // heal a crashed earlier run
 
-    ids.today = await fixture("f10-today", okBatch, clean, "snapchat", "2099-03-04T18:00:00Z", "approved", true);
-    ids.missedRaw = await fixture("f10-missed-raw", okBatch, raw, "snapchat", "2099-03-02T18:00:00Z", "approved", true);
-    ids.future = await fixture("f10-future", okBatch, clean, "snapchat", "2099-03-06T18:00:00Z", "approved", true);
-    ids.noApprovedAt = await fixture("f10-no-approved-at", okBatch, clean, "snapchat", "2099-03-04T08:00:00Z", "approved", false);
-    ids.instagram = await fixture("f10-instagram", okBatch, clean, "instagram", "2099-03-04T08:00:00Z", "approved", true);
-    ids.draftStatus = await fixture("f10-draft", okBatch, clean, "snapchat", "2099-03-04T08:00:00Z", "draft", false);
-    ids.draftBatch = await fixture("f10-draft-batch", draftBatch, clean, "snapchat", "2099-03-04T08:00:00Z", "approved", true);
+    ids.today = await fixture("f10-today", okBatch, clean, "snapchat", "2097-11-13T18:00:00Z", "approved", true);
+    ids.missedRaw = await fixture("f10-missed-raw", okBatch, raw, "snapchat", "2097-11-11T18:00:00Z", "approved", true);
+    ids.future = await fixture("f10-future", okBatch, clean, "snapchat", "2097-11-15T18:00:00Z", "approved", true);
+    ids.noApprovedAt = await fixture("f10-no-approved-at", okBatch, clean, "snapchat", "2097-11-13T08:00:00Z", "approved", false);
+    ids.instagram = await fixture("f10-instagram", okBatch, clean, "instagram", "2097-11-13T08:00:00Z", "approved", true);
+    ids.draftStatus = await fixture("f10-draft", okBatch, clean, "snapchat", "2097-11-13T08:00:00Z", "draft", false);
+    ids.draftBatch = await fixture("f10-draft-batch", draftBatch, clean, "snapchat", "2097-11-13T08:00:00Z", "approved", true);
   });
 
   afterAll(async () => {
     for (const b of [okBatch, draftBatch]) {
       if (!b) continue;
-      await pool.query("update batch_items set status = 'rejected', approved_at = null, approved_session = null where batch_id = $1", [b]);
+      await pool.query("update batch_items set status = 'rejected', approved_at = null, approved_session = null where batch_id = $1 and title like 'f10-%'", [b]);
       await pool.query("update batches set status = 'draft', approved_at = null where id = $1", [b]);
     }
     await pool?.end();
@@ -85,7 +87,7 @@ describe.skipIf(!url)("handoff store (db)", () => {
     expect(ours(l.today).map((i) => i.id)).toEqual([ids.today]);
     expect(ours(l.missed).map((i) => i.id)).toEqual([ids.missedRaw]);
     const t = ours(l.today)[0]!;
-    expect(t).toMatchObject({ bucket: "today", localDay: "2099-03-04", hasCleanFile: true, blocks: [], caption: "Pull day, slow and boring #gym #lifting" });
+    expect(t).toMatchObject({ bucket: "today", localDay: "2097-11-13", hasCleanFile: true, blocks: [], caption: "Pull day, slow and boring #gym #lifting" });
     expect(t.checklist.length).toBeGreaterThan(0);
     expect(ours(l.missed)[0]!.blocks).toEqual([NO_CLEAN_FILE]);
   });
@@ -114,13 +116,13 @@ describe.skipIf(!url)("handoff store (db)", () => {
   });
 
   it("markPosted keeps a snapchat.com https link", async () => {
-    const id = await fixture("f10-link", okBatch, clean, "snapchat", "2099-03-03T18:00:00Z", "approved", true);
+    const id = await fixture("f10-link", okBatch, clean, "snapchat", "2097-11-12T18:00:00Z", "approved", true);
     expect(await markPosted(pool, id, SESSION, "https://www.snapchat.com/spotlight/abc", NOW)).toEqual({ ok: true });
     expect((await item(id)).platform_post_url).toBe("https://www.snapchat.com/spotlight/abc");
   });
 
   it("two concurrent markPosted calls publish once, with one event", async () => {
-    const id = await fixture("f10-post-race", okBatch, clean, "snapchat", "2099-03-01T18:00:00Z", "approved", true);
+    const id = await fixture("f10-post-race", okBatch, clean, "snapchat", "2097-11-10T18:00:00Z", "approved", true);
     const rs = await Promise.all([markPosted(pool, id, SESSION, null, NOW), markPosted(pool, id, SESSION, null, NOW)]);
     expect(rs.filter((r) => r.ok)).toHaveLength(1);
     expect(rs.filter((r) => !r.ok)).toEqual([{ ok: false, reason: RELOAD }]);
@@ -128,43 +130,43 @@ describe.skipIf(!url)("handoff store (db)", () => {
   });
 
   it("skip moves a missed item to the next free day after today, same local time, audited", async () => {
-    expect(await skipToNextDay(pool, ids.missedRaw!, SESSION, TZ, NOW)).toEqual({ ok: true, to: "2099-03-05" });
+    expect(await skipToNextDay(pool, ids.missedRaw!, SESSION, TZ, NOW)).toEqual({ ok: true, to: "2097-11-14" });
     const r = await item(ids.missedRaw!);
-    expect(r.scheduled_for.toISOString()).toBe("2099-03-05T18:00:00.000Z");
+    expect(r.scheduled_for.toISOString()).toBe("2097-11-14T18:00:00.000Z");
     expect(r.status).toBe("approved");
     const ev = await events(ids.missedRaw!, "snap-skip");
-    expect(ev.at(-1)).toMatchObject({ from_status: "approved", to_status: "approved", detail: { from: "2099-03-02T18:00:00.000Z", to: "2099-03-05T18:00:00.000Z" } });
+    expect(ev.at(-1)).toMatchObject({ from_status: "approved", to_status: "approved", detail: { from: "2097-11-11T18:00:00.000Z", to: "2097-11-14T18:00:00.000Z" } });
     // Now in the future: not due, so a second skip is refused.
     expect((await skipToNextDay(pool, ids.missedRaw!, SESSION, TZ, NOW)).ok).toBe(false);
     for (const k of ["noApprovedAt", "instagram", "draftBatch"]) expect((await skipToNextDay(pool, ids[k]!, SESSION, TZ, NOW)).ok, k).toBe(false);
   });
 
   it("two concurrent skips never land on the same day", async () => {
-    const x = await fixture("f10-race-x", okBatch, clean, "snapchat", "2099-03-04T09:00:00Z", "approved", true);
-    const y = await fixture("f10-race-y", okBatch, clean, "snapchat", "2099-03-04T10:00:00Z", "approved", true);
+    const x = await fixture("f10-race-x", okBatch, clean, "snapchat", "2097-11-13T09:00:00Z", "approved", true);
+    const y = await fixture("f10-race-y", okBatch, clean, "snapchat", "2097-11-13T10:00:00Z", "approved", true);
     const [rx, ry] = await Promise.all([skipToNextDay(pool, x, SESSION, TZ, NOW), skipToNextDay(pool, y, SESSION, TZ, NOW)]);
     expect(rx.ok && ry.ok).toBe(true);
     const days = [rx, ry].map((r) => (r.ok ? r.to : "")).sort();
-    // 03-05 (skipped item) and 03-06 (future item) are taken.
-    expect(days).toEqual(["2099-03-07", "2099-03-08"]);
+    // 11-14 (skipped item) and 11-15 (future item) are taken.
+    expect(days).toEqual(["2097-11-16", "2097-11-17"]);
   });
 
   it("a skip waits for an in-flight skip and sees the day it took", async () => {
-    // Simulate skip A mid-transaction: it holds the skip lock and has moved z onto 2099-03-09 but not committed.
-    const z = await fixture("f10-race-z", okBatch, clean, "snapchat", "2099-03-04T09:30:00Z", "approved", true);
-    const w = await fixture("f10-race-w", okBatch, clean, "snapchat", "2099-03-04T10:30:00Z", "approved", true);
+    // Simulate skip A mid-transaction: it holds the skip lock and has moved z onto 2097-11-18 but not committed.
+    const z = await fixture("f10-race-z", okBatch, clean, "snapchat", "2097-11-13T09:30:00Z", "approved", true);
+    const w = await fixture("f10-race-w", okBatch, clean, "snapchat", "2097-11-13T10:30:00Z", "approved", true);
     const a = await pool.connect();
     try {
       await a.query("begin");
       await a.query("select pg_advisory_xact_lock(hashtext($1))", [SKIP_LOCK_KEY]);
-      await a.query("update batch_items set scheduled_for = '2099-03-09T09:30:00Z' where id = $1", [z]);
+      await a.query("update batch_items set scheduled_for = '2097-11-18T09:30:00Z' where id = $1", [z]);
       let settled = false;
       const b = skipToNextDay(pool, w, SESSION, TZ, NOW).finally(() => (settled = true));
       await new Promise((r) => setTimeout(r, 300));
       expect(settled).toBe(false); // B is blocked behind A
       await a.query("commit");
-      // 03-05..03-08 are taken by now; without the lock B would read z on 03-04 and pick 03-09 too.
-      expect(await b).toEqual({ ok: true, to: "2099-03-10" });
+      // 11-14..11-17 are taken by now; without the lock B would read z on 11-13 and pick 11-18 too.
+      expect(await b).toEqual({ ok: true, to: "2097-11-19" });
     } finally {
       await a.query("rollback").catch(() => {});
       a.release();
