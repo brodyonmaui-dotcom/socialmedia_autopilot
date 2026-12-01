@@ -10,7 +10,7 @@ import { isClipLockedError, recentVideoUse } from "@autopilot/db";
 import { fakeStorage } from "../../../web/lib/uploads/__tests__/fake-storage.js";
 import { PgOutboxStore } from "../jobs/outbox.js";
 import { LOCATION_SURVIVED, type IngestRunner } from "../jobs/media-ingest.js";
-import { catchupIngestKey, fingerprintVerdicts, runIgCatchup, type IgCatchupDeps } from "../jobs/ig-catchup.js";
+import { catchupIngestKey, fingerprintVerdicts, formatCatchup, runIgCatchup, type IgCatchupDeps, type IgCatchupResult } from "../jobs/ig-catchup.js";
 import type { ConnectPool, Queryable } from "../jobs/weekly-draft.js";
 
 /**
@@ -31,6 +31,8 @@ const word = (w: string) => `${w}${TAG}`;
 const fps = new Map<string, string>();
 /** A random, valid fingerprint text (8 dHashes of 16 hex chars). */
 const randomFp = () => `v1:21.0:${Array.from({ length: 8 }, () => randomBytes(8).toString("hex")).join(",")}`;
+
+const formatCatchupLines = (r: IgCatchupResult) => formatCatchup(r, "UTC");
 
 interface FakeReel {
   id: string;
@@ -341,6 +343,82 @@ describe.skipIf(!url)("ig-catchup (db, fakes for every platform call)", () => {
     expect(await mediaOf(bad.id)).toBeUndefined();
     expect(readdirSync(tmpRoot).flatMap((d) => readdirSync(join(tmpRoot, d)))).toEqual([]);
     expect(existsSync(tmpRoot)).toBe(true);
+    // Handled, not retried: remembered in the state, never downloaded again, and the watermark moves past it.
+    const state = (await client.query(`select value from settings where key = 'ig_catchup_state'`)).rows[0].value;
+    expect(state.needsFileIds[bad.id]).toBe(LOCATION_SURVIVED);
+    expect(state.failures?.[bad.id]).toBeUndefined();
+    expect(state.through).toBe(NOW.toISOString());
+    const downloads = platforms.calls.filter((u) => u.includes(`/v/${bad.id}.mp4`)).length;
+    const again = await runIgCatchup(deps({ runner: fakeRunner({ locationFor: new Set([bad.id]) }) }), { mode: "apply" });
+    expect(platforms.calls.filter((u) => u.includes(`/v/${bad.id}.mp4`)).length).toBe(downloads);
+    expect(again.processed).toBe(0);
+    expect(again.needsFile.find((n) => n.permalink.includes(bad.id))?.why).toBe(LOCATION_SURVIVED);
+  });
+
+  it("done per platform: Day 904 is music (TikTok needs your file) → Day 905 goes to YouTube and waits on TikTok; once Day 904 is on TikTok, the next run drafts Day 905 there from the SAME clip (no new download)", async () => {
+    await setFlag("ig_catchup_music_inbox", false);
+    const ser = (n: number) => `Day ${n} of ${word("Zorblat")} ${word("quintus")} ${word("vexil")}`;
+    const d904: FakeReel = { id: igId(9), caption: ser(904), at: ago(4), audio: "MUSIC" };
+    const d905: FakeReel = { id: igId(10), caption: ser(905), at: ago(3) };
+    reels = [d904, d905];
+    const r1 = await runIgCatchup(deps(), { mode: "apply" });
+    const row = (r: typeof r1) => r.rows.find((x) => x.plan.reel.id === d905.id)!;
+    expect(row(r1).at.youtube).toBeTruthy();
+    expect(row(r1).plan.platforms.tiktok).toEqual({ plan: "hold", reason: "waits for Day 904 on tiktok" });
+    const clip = await mediaOf(d905.id);
+    expect((await itemsOf(clip.id)).map((i) => i.platform).sort()).toEqual(["instagram", "youtube"]);
+    const s1 = (await client.query(`select value from settings where key = 'ig_catchup_state'`)).rows[0].value;
+    expect(Date.parse(s1.through)).toBeLessThan(d905.at.getTime()); // still open: the daily run comes back to it
+
+    // Same state next run: still waiting, nothing new, no download.
+    const dl = () => platforms.calls.filter((u) => u.includes(`/v/${d905.id}.mp4`)).length;
+    const before = dl();
+    const r2 = await runIgCatchup(deps(), { mode: "apply" });
+    expect(row(r2).plan.platforms.tiktok.plan).toBe("hold");
+    expect(dl()).toBe(before);
+
+    // He posts Day 904 on TikTok himself (from his own export): Day 905's TikTok draft now comes from the existing clip.
+    const own = (await client.query(`insert into media (content_hash, r2_key, status) values ($1, $2, 'ready') returning id`, [`own904-${TAG}`, `library/own904-${TAG}.mp4`])).rows[0].id;
+    const b = (await client.query(`insert into batches (week_start, status) values ($1::date, 'approved') returning id`, [ago(4).toISOString().slice(0, 10)])).rows[0].id;
+    await client.query(`insert into batch_items (batch_id, media_id, platform, caption, scheduled_for, status) values ($1, $2, 'tiktok', $3, $4, 'published')`, [b, own, ser(904), ago(4).toISOString()]);
+    const r3 = await runIgCatchup(deps(), { mode: "apply" });
+    expect(row(r3).at.tiktok).toBeTruthy();
+    expect(r3.processed).toBe(0); // no download: the clip exists
+    expect(dl()).toBe(before);
+    expect((await itemsOf(clip.id)).map((i) => i.platform).sort()).toEqual(["instagram", "tiktok", "youtube"]);
+    const tt = (await itemsOf(clip.id)).find((i) => i.platform === "tiktok");
+    expect(tt).toMatchObject({ status: "draft", origin: "ig-catchup", ingest_key: catchupIngestKey(d905.id, "tiktok") });
+    expect((await mediaOf(d905.id)).id).toBe(clip.id);
+    const r4 = await runIgCatchup(deps(), { mode: "apply" });
+    expect(r4.rows.find((x) => x.plan.reel.id === d905.id)?.plan.reason).toBe("caught up earlier");
+  });
+
+  it("an earlier clip that can't be scheduled any more (posted) → the missing platform is Check, never drafted", async () => {
+    const z: FakeReel = { id: igId(11), caption: `${word("Tapir")} ${word("cobble")} ${word("mistral")}`, at: ago(2) };
+    const m = (await client.query(`insert into media (content_hash, r2_key, status, source, ig_media_id, duration_s) values ($1, $2, 'ready', 'ig-catchup', $3, 40) returning id`, [`z-${TAG}`, `library/z-${TAG}.mp4`, z.id])).rows[0].id;
+    const b = (await client.query(`insert into batches (week_start, status) values ($1::date, 'draft') returning id`, [ago(2).toISOString().slice(0, 10)])).rows[0].id;
+    await client.query(`insert into batch_items (batch_id, media_id, platform, scheduled_for, status) values ($1, $2, 'youtube', $3, 'published')`, [b, m, ago(1).toISOString()]);
+    expect((await mediaOf(z.id)).lifecycle).toBe("posted");
+    reels = [z];
+    const r = await runIgCatchup(deps(), { mode: "apply" });
+    const row = r.rows.find((x) => x.plan.reel.id === z.id)!;
+    expect(row.plan.platforms.tiktok).toEqual({ plan: "check", reason: "the clip is posted now: add it to tiktok by hand if you still want it" });
+    expect(row.plan.platforms.youtube.plan).toBe("posted");
+    expect((await itemsOf(m)).map((i) => i.platform)).toEqual(["youtube"]);
+    expect(platforms.calls.some((u) => u.includes(`/v/${z.id}.mp4`))).toBe(false);
+    expect(formatCatchupLines(r).some((l) => l.includes("Check by hand"))).toBe(true);
+  });
+
+  it("--since with a gap never moves the watermark; a contiguous run does", async () => {
+    await setFlag("ig_catchup_state", { through: ago(30).toISOString() });
+    const q: FakeReel = { id: igId(12), caption: `${word("Narwhal")} ${word("pumice")} ${word("sorrel")}`, at: ago(1) };
+    reels = [q];
+    const gap = await runIgCatchup(deps(), { mode: "apply", since: ago(10) });
+    expect(gap.notes.some((n) => n.includes("--since left a gap"))).toBe(true);
+    const st = async () => (await client.query(`select value from settings where key = 'ig_catchup_state'`)).rows[0].value;
+    expect((await st()).through).toBe(ago(30).toISOString());
+    await runIgCatchup(deps(), { mode: "apply", since: ago(40) });
+    expect((await st()).through).toBe(NOW.toISOString());
   });
 
   it("the daily job: off by default; on → applies the new reels since the last run (from the stored watermark)", async () => {
@@ -358,7 +436,7 @@ describe.skipIf(!url)("ig-catchup (db, fakes for every platform call)", () => {
     expect(r.rows.map((x) => x.plan.reel.id)).toEqual([fresh.id]); // older than the watermark: not listed again
     expect(r.drafts).toBe(2);
     const state = (await client.query(`select value from settings where key = 'ig_catchup_state'`)).rows[0].value;
-    expect(state.through).toBe(fresh.at.toISOString());
+    expect(state.through).toBe(NOW.toISOString()); // everything read is handled: up to this run's start
     await setFlag("ig_catchup_probe_ok", false);
     expect((await runIgCatchup(deps(), { mode: "apply", auto: true })).refused).toBe("no-probe-flag");
   });
