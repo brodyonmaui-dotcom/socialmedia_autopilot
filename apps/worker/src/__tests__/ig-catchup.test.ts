@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatCatchup, IG_CATCHUP_CRON, IG_CATCHUP_NO_TZ_LINE, REFUSED, registerIgCatchupJob, runIgCatchup } from "../jobs/ig-catchup.js";
+import { formatCatchup, IG_CATCHUP_CRON, IG_CATCHUP_NO_TZ_LINE, nextThrough, REFUSED, registerIgCatchupJob, runIgCatchup, type CatchupRow } from "../jobs/ig-catchup.js";
 import { QUEUES } from "../queue.js";
 
 /** F28 job without a database: the refusals (probe flag, auto flag, zone, credentials) and the daily registration. */
@@ -82,5 +82,30 @@ describe("registerIgCatchupJob (daily 04:10 creator-local)", () => {
     const r = await runIgCatchup({ db, storage: null, instagram: { accessToken: "x", igUserId: "1" }, zernio: null, timeZone: "UTC", fetch: async () => (fetched++, new Response("{}")) }, { mode: "apply", auto: true });
     expect(r.refused).toBe("auto-off");
     expect(fetched).toBe(0);
+  });
+});
+
+describe("nextThrough (the daily watermark)", () => {
+  const NOW = new Date("2026-12-01T04:10:00Z");
+  const t = (d: number) => new Date(NOW.getTime() - d * 86_400_000);
+  const floor = t(120).getTime();
+  const row = (d: number, outcome: CatchupRow["outcome"] = "drafted", hold = false) =>
+    ({ plan: { reel: { timestamp: t(d).toISOString() }, platforms: { youtube: { plan: hold ? "hold" : "draft", reason: "" }, tiktok: { plan: "posted", reason: "" } } }, outcome }) as unknown as CatchupRow;
+  const base = { now: NOW, floor, stoppedEarly: false };
+
+  it("everything read is handled → this run's start; a reel still open stops it just before that reel", () => {
+    expect(nextThrough({ ...base, prev: undefined, since: floor, rows: [row(10), row(5, "needs-file"), row(2)] })).toBe(NOW.toISOString());
+    expect(nextThrough({ ...base, prev: undefined, since: floor, rows: [row(10), row(5, "failed"), row(2)] })).toBe(new Date(t(5).getTime() - 1).toISOString());
+    expect(nextThrough({ ...base, prev: undefined, since: floor, rows: [row(10), row(5, "drafted", true)] })).toBe(new Date(t(5).getTime() - 1).toISOString());
+    expect(nextThrough({ ...base, prev: undefined, since: floor, rows: [row(8, "not-reached")] })).toBe(new Date(t(8).getTime() - 1).toISOString());
+  });
+
+  it("never moves over a gap or after a listing that stopped early; an old watermark below the floor is not a gap", () => {
+    const prev = t(30).toISOString();
+    expect(nextThrough({ ...base, prev, since: t(10).getTime(), rows: [row(2)] })).toBe(prev); // --since left a gap
+    expect(nextThrough({ ...base, prev, since: t(32).getTime(), rows: [row(2)] })).toBe(NOW.toISOString()); // daily: prev − 2 days
+    expect(nextThrough({ ...base, prev, since: t(32).getTime(), stoppedEarly: true, rows: [row(2)] })).toBe(prev);
+    expect(nextThrough({ ...base, prev: undefined, since: t(60).getTime(), rows: [row(2)] })).toBeUndefined(); // no watermark yet + a gap
+    expect(nextThrough({ ...base, prev: t(400).toISOString(), since: floor, rows: [] })).toBe(NOW.toISOString());
   });
 });

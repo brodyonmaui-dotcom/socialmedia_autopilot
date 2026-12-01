@@ -14,7 +14,7 @@ Spec: `docs/design/F28.md`. Facts: `docs/research.md` (verification log, 2026-12
 | `check` | Could already be there (weak match), or older than the TikTok/YouTube history reaches | listed under **Check by hand**; never drafted |
 | `skip` | Trading posts older than 30 days (series episodes stay), reels you excluded, reels the app posted itself | nothing |
 
-- **Series** ("Day N") go strictly in order on each platform. If an episode can't be drafted (check, needs your file, failed), the later episodes wait (`waits` in the table).
+- **Series** ("Day N") go strictly in order on each platform. If an episode can't be drafted (check, needs your file, failed), the later episodes wait on that platform (`waits` in the table). Done is tracked **per platform**: a reel drafted for YouTube while TikTok waited gets its TikTok draft from the same library clip on a later run (no new download), as long as the clip can still be scheduled; if it is already posted or archived by then, it is listed under Check.
 - **Pace:** TikTok at most 2 catch-up posts a day, YouTube 3, TikTok inbox drafts 3 (TikTok allows 5 pending). Your cadence caps still hold. Oldest first. Drafts start at least 2 hours from now.
 - **Captions:** your Instagram caption's first line, adapted: YouTube title ≤ 60 characters and 3 hashtags, TikTok ≤ 5 hashtags, "Not financial advice." on trading. A line that names a place is dropped; if nothing is left, the caption stays empty ("needs a caption").
 - **The file:** downloaded once to a temp file, all metadata stripped (location re-checked; a clip that still carries location is not kept), then stored in the library like an upload. The download link is never stored.
@@ -56,6 +56,8 @@ cd /opt/autopilot && ./infra/probe.sh catchup --apply --max 10
 ```
 Downloads, ingests and drafts up to `--max` reels (default 25), oldest first, one at a time. Run it again for the rest ("not reached … run again"). A re-run never makes a second copy (`ig_media_id` is unique).
 
+**Run it (and `ig-media`) at a quiet time if you can**, not while you're uploading: it runs in its own container next to the worker on a small box (2 vCPU, no swap). Each ffmpeg step takes a database lock the worker's ffmpeg steps share, so the two never run ffmpeg at the same time; the uploads just wait a little. A `--since YYYY-MM-DD` that starts after the daily job's last point doesn't move that point (the daily job still reads the gap).
+
 ## 6. Approve on the phone
 The drafts are on the calendar and in **Approve all** (a catch-up batch per week). Nothing goes out until you approve it. TikTok inbox drafts land in your TikTok inbox: add the sound from your saved sounds and post; clear them daily.
 
@@ -75,7 +77,7 @@ cd /opt/autopilot/infra && docker compose exec -T db psql -U autopilot -c \
 ```
 
 ## "Needs your file"
-Reels Instagram gives no file for (licensed or IG-library audio, or flagged), music reels while the music flag is off (TikTok only), plus reels whose download failed 3 runs in a row or still carried location after the clean-up. Upload your own export of each (Upload, then **Add to calendar** for TikTok/YouTube only). Don't add Instagram: it's already there. The list prints at the end of `--plan` and `--apply`; the last run's list is also in `settings.ig_catchup_state`.
+Reels Instagram gives no file for (licensed or IG-library audio, or flagged), music reels while the music flag is off (TikTok only), plus reels whose download failed 3 runs in a row or still carried location after the clean-up. Those are remembered (`settings.ig_catchup_state`) and never downloaded again. Upload your own export of each (Upload, then **Add to calendar** for TikTok/YouTube only). Don't add Instagram: it's already there. The list prints at the end of `--plan` and `--apply`; the last run's list is also in `settings.ig_catchup_state`.
 
 ## Excluding a reel
 **[changes state]** Add its id or the code from its link (`instagram.com/reel/<code>/`):
