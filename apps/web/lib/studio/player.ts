@@ -58,10 +58,11 @@ const targetOf = (c: EClip, sourceS: number): PlayerTarget => ({
 
 /** Put the playhead at output time `t` (clamped) and ask the video to go there. */
 function place(s: PlayerState, clips: EClip[], t: number): PlayerState {
-  if (clips.length === 0) return { ...s, playing: false, resume: false, t: 0, index: -1, target: null, seq: s.seq + 1 };
+  if (clips.length === 0) return { ...s, playing: false, resume: false, t: 0, index: -1, target: null, seq: s.seq + 1, error: null };
   const tt = clamp(t, 0, editLength(clips));
   const loc = locate(clips, tt)!;
-  return { ...s, t: tt, index: loc.index, target: targetOf(clips[loc.index]!, loc.sourceS), seq: s.seq + 1 };
+  // A new position is a new attempt: the video reloads if it failed, so an old load error no longer applies.
+  return { ...s, t: tt, index: loc.index, target: targetOf(clips[loc.index]!, loc.sourceS), seq: s.seq + 1, error: null };
 }
 
 /** The shown clip reached its out point: on to the next clip, or stop at the end (the last frame stays). */

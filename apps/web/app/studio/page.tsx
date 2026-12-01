@@ -1,7 +1,7 @@
 import { AppFrame } from "../../components/AppFrame.js";
 import { loadFrameCounts } from "../../components/frame-counts.js";
 import { StudioEditor } from "../../components/studio/StudioEditor.js";
-import { ButtonLink, PageHeader } from "../../components/ui/index.js";
+import { PageHeader } from "../../components/ui/index.js";
 import { requireSession } from "../../lib/auth/require.js";
 import { getPool } from "../../lib/db.js";
 import { loadSounds, loadStudioClips } from "../../lib/studio/data.js";
@@ -16,15 +16,8 @@ export default async function StudioPage() {
   const [counts, clips, sounds] = await Promise.all([loadFrameCounts(pool).catch(() => ({})), loadStudioClips(pool), loadSounds(pool)]);
   return (
     <AppFrame active="studio" counts={counts}>
-      <PageHeader
-        title="Studio"
-        subtitle="Trim, join, caption and score your clips. The result waits in Ready to post."
-        action={
-          <ButtonLink href="/studio/sounds" variant="outline">
-            Sounds
-          </ButtonLink>
-        }
-      />
+      {/* No header button: on a phone it pushed the timeline below the first screen. Sounds are managed from the Sound tab. */}
+      <PageHeader title="Studio" subtitle="Cut clips into one video. It waits in Ready to post." />
       <StudioEditor
         clips={clips.filter((c) => c.durationS != null && c.durationS > 0).map((c) => ({ mediaId: c.mediaId, name: c.name, folder: c.folder ?? null, durationS: c.durationS as number, hasAudio: c.hasAudio }))}
         sounds={sounds.map((s) => ({ id: s.id, name: s.name, durationS: s.durationS }))}

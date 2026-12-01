@@ -10,7 +10,7 @@ const ALIGNS: Array<[TextAlign, string]> = [["left", "Left"], ["center", "Centre
 const WEIGHTS: Array<["bold" | "plain", string]> = [["bold", "Bold"], ["plain", "Plain"]];
 
 /** Text overlays. Drag them on the preview; this panel does the rest. The selected one is open, the others are one-line chips. */
-export function TextPanel({ texts, t, selected, onSelect, onAdd, onDuplicate, dispatch }: { texts: EText[]; t: number; selected: string | null; onSelect: (uid: string | null) => void; onAdd: () => void; onDuplicate: (uid: string) => void; dispatch: (a: Action) => void }) {
+export function TextPanel({ texts, getT, selected, onSelect, onAdd, onDuplicate, dispatch }: { texts: EText[]; getT: () => number; selected: string | null; onSelect: (uid: string | null) => void; onAdd: () => void; onDuplicate: (uid: string) => void; dispatch: (a: Action) => void }) {
   const full = texts.length >= LIMITS.maxTexts;
   return (
     <div className="flex flex-col gap-3">
@@ -18,7 +18,7 @@ export function TextPanel({ texts, t, selected, onSelect, onAdd, onDuplicate, di
       {texts.length === 0 ? <p className="text-[14px] text-ds-muted">No text yet. Add one, then drag it on the preview. Dashed lines show the area clear of the Instagram buttons.</p> : null}
       {texts.map((x, i) =>
         x.uid === selected ? (
-          <TextEditor key={x.uid} x={x} i={i} t={t} full={full} dispatch={dispatch} onDuplicate={onDuplicate} onSelect={onSelect} />
+          <TextEditor key={x.uid} x={x} i={i} getT={getT} full={full} dispatch={dispatch} onDuplicate={onDuplicate} onSelect={onSelect} />
         ) : (
           <button key={x.uid} type="button" onClick={() => onSelect(x.uid)} className={cx("flex min-h-11 items-center justify-between gap-3 rounded-ds-sm border border-ds-line bg-ds-card px-3 text-left hover:border-ds-text", FOCUS)}>
             <span className="min-w-0 truncate text-[14px] font-semibold text-ds-text">{x.text.trim() || "Empty text"}</span>
@@ -30,7 +30,7 @@ export function TextPanel({ texts, t, selected, onSelect, onAdd, onDuplicate, di
   );
 }
 
-function TextEditor({ x, i, t, full, dispatch, onDuplicate, onSelect }: { x: EText; i: number; t: number; full: boolean; dispatch: (a: Action) => void; onDuplicate: (uid: string) => void; onSelect: (uid: string | null) => void }) {
+function TextEditor({ x, i, getT, full, dispatch, onDuplicate, onSelect }: { x: EText; i: number; getT: () => number; full: boolean; dispatch: (a: Action) => void; onDuplicate: (uid: string) => void; onSelect: (uid: string | null) => void }) {
   const l = textLayout({ ...x, text: x.text.trim() ? x.text : "Text" });
   const patch = (p: Partial<Omit<EText, "uid">>) => dispatch({ type: "editText", uid: x.uid, patch: p });
   const place = (position: EText["position"]) => patch({ position, y: presetY(x, position) });
@@ -73,8 +73,8 @@ function TextEditor({ x, i, t, full, dispatch, onDuplicate, onSelect }: { x: ETe
       <div className="grid grid-cols-2 gap-3">
         <SecField label="Shows at (s)" value={x.startS} onChange={(v) => patch({ startS: v })} />
         <SecField label="Hides at (s)" value={x.endS} onChange={(v) => patch({ endS: v })} />
-        <Button variant="outline" size="sm" onClick={() => patch({ startS: t })}>Start at playhead</Button>
-        <Button variant="outline" size="sm" onClick={() => patch({ endS: t })}>End at playhead</Button>
+        <Button variant="outline" size="sm" onClick={() => patch({ startS: getT() })}>Start at playhead</Button>
+        <Button variant="outline" size="sm" onClick={() => patch({ endS: getT() })}>End at playhead</Button>
       </div>
 
       <div className="flex flex-wrap gap-2">

@@ -1,15 +1,16 @@
 "use client";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { queueStudioRenderAction } from "../../app/studio/actions.js";
 import { Button, Chip, cx, Icon, InlineNotice, SegmentBar, SegmentButton } from "../ui/index.js";
-import { fmtTime, initialState, LIMITS, nextUid, problems, reducer, restore, toEdl, totalDuration } from "../../lib/studio/editor-state.js";
+import { clipLen, clipStart, fmtTime, initialState, LIMITS, nextUid, problems, reducer, restore, toEdl, type Action, type EditorState, type EText } from "../../lib/studio/editor-state.js";
+import { canSplit, clipsKey, editLength, initialPlayer, playerReducer } from "../../lib/studio/player.js";
 import { isFinished, parseStatus, POLL_MS, statusLabel, type StatusRow } from "../../lib/studio/status.js";
 import type { StudioClip, StudioSound } from "../../lib/studio/types.js";
 import { ClipPicker } from "./ClipPicker.js";
-import { ClipStrip } from "./ClipStrip.js";
+import { ClipInspector, ClipList } from "./ClipStrip.js";
 import { ExportDialog } from "./ExportDialog.js";
-import { PreviewPlayer } from "./PreviewPlayer.js";
+import { PreviewPlayer, useFixedVolume, type PreviewHandle } from "./PreviewPlayer.js";
 import { SoundPanel } from "./SoundPanel.js";
 import { TextPanel } from "./TextPanel.js";
 import { Timeline } from "./Timeline.js";
@@ -18,20 +19,31 @@ const KEY = "studio-project-v1";
 type Panel = "clips" | "text" | "sound" | "look";
 const PANELS: Array<[Panel, string]> = [["clips", "Clips"], ["text", "Text"], ["sound", "Sound"], ["look", "Look"]];
 
-/** The Studio: preview + timeline on the left (stacked on phones), panels on the right. One reducer holds the project. */
-export function StudioEditor({ clips, sounds, initial }: { clips: StudioClip[]; sounds: StudioSound[]; initial?: ReturnType<typeof initialState> }) {
+/**
+ * The Studio. Stage (left on desktop, top on phones): the preview, biggest and centred; the one timeline under it;
+ * the clips in this video; the selected clip's trim and speed. Panel (right sidebar on desktop, below on phones):
+ * Clips / Text / Sound / Look, then Export. Two reducers: the project (lib/studio/editor-state) and playback
+ * (lib/studio/player); the media elements only follow the playback state.
+ */
+export function StudioEditor({ clips, sounds, initial }: { clips: StudioClip[]; sounds: StudioSound[]; initial?: EditorState }) {
   const [state, dispatch] = useReducer(reducer, initial ?? initialState());
-  const [t, setT] = useState(0);
-  const [playing, setPlaying] = useState(false);
-  const [nonce, setNonce] = useState(0);
+  const [pl, pd] = useReducer(playerReducer, undefined, initialPlayer);
   const [selected, setSelected] = useState<string | null>(null);
   const [selText, setSelText] = useState<string | null>(null);
   const [panel, setPanel] = useState<Panel>("clips");
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [soundErr, setSoundErr] = useState<string | null>(null);
   const [job, setJob] = useState<{ id: string; row: StatusRow | null } | null>(null);
   const loadedRef = useRef(false);
+  const preview = useRef<PreviewHandle>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const clipsRef = useRef(state.clips);
+  clipsRef.current = state.clips;
+  const tRef = useRef(pl.t);
+  tRef.current = pl.t;
+  const fixedVolume = useFixedVolume();
 
   // Restore after mount (not during render: server and client must match).
   useEffect(() => {
@@ -47,11 +59,16 @@ export function StudioEditor({ clips, sounds, initial }: { clips: StudioClip[]; 
     try { localStorage.setItem(KEY, JSON.stringify(state)); } catch { /* quota/private mode */ }
   }, [state]);
 
-  const total = totalDuration(state);
+  // The cut changed (trim, speed, add, remove, reorder, split): keep the playhead's time, re-place the video.
+  const key = clipsKey(state.clips);
+  useEffect(() => { pd({ type: "sync", clips: clipsRef.current }); }, [key]);
+
+  const total = editLength(state.clips);
   const issues = problems(state);
   const used = useMemo(() => { const m = new Map<string, number>(); for (const c of state.clips) m.set(c.mediaId, (m.get(c.mediaId) ?? 0) + 1); return m; }, [state.clips]);
-  const seek = useCallback((x: number) => { setT(x); setNonce((n) => n + 1); }, []);
-  const sel = selected && state.clips.some((c) => c.uid === selected) ? selected : state.clips[0]?.uid ?? null;
+  const sel = selected && state.clips.some((c) => c.uid === selected) ? selected : null;
+  const selIndex = sel ? state.clips.findIndex((c) => c.uid === sel) : -1;
+  const selClip = selIndex >= 0 ? state.clips[selIndex]! : null;
 
   // Poll the render every 5 s until it finishes.
   useEffect(() => {
@@ -80,64 +97,109 @@ export function StudioEditor({ clips, sounds, initial }: { clips: StudioClip[]; 
     setBusy(false);
   }
 
-  const bad = total > 0 && (total < LIMITS.minS || total > LIMITS.maxS);
+  // Stable callbacks (latest values through refs), so the memoised panels don't re-render on every playhead tick.
+  const plRef = useRef(pl);
+  plRef.current = pl;
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const togglePlay = useCallback(() => {
+    preview.current?.prime(!plRef.current.playing); // inside the tap: iOS only starts media from a user gesture
+    pd({ type: "toggle", clips: clipsRef.current });
+  }, []);
+  const seek = useCallback((t: number) => pd({ type: "seek", t, clips: clipsRef.current }), []);
+  const scrubStart = useCallback(() => pd({ type: "scrubStart" }), []);
+  const scrubEnd = useCallback(() => pd({ type: "scrubEnd", clips: clipsRef.current }), []);
+  const selectClip = useCallback((uid: string | null) => {
+    setSelected(uid);
+    const cs = clipsRef.current;
+    const i = uid ? cs.findIndex((c) => c.uid === uid) : -1;
+    if (i < 0) return;
+    // Show the selected clip: jump to its start unless the playhead is already inside it.
+    const start = clipStart(cs, i);
+    const t = tRef.current;
+    if (t < start || t >= start + clipLen(cs[i]!)) pd({ type: "seek", t: start, clips: cs });
+  }, []);
+  const selectOnTrack = useCallback((uid: string) => setSelected(uid), []);
+  const openClips = useCallback(() => {
+    setPanel("clips");
+    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    requestAnimationFrame(() => panelRef.current?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "nearest" }));
+  }, []);
+  const addClip = useCallback((c: StudioClip) => {
+    const s = stateRef.current;
+    if (s.clips.length < LIMITS.maxClips) setSelected(nextUid(s, "c"));
+    dispatch({ type: "addClip", mediaId: c.mediaId, name: c.name, durationS: c.durationS });
+  }, []);
+  const getT = useCallback(() => tRef.current, []);
+  const closeInspector = useCallback(() => setSelected(null), []);
+  const split = useCallback(() => dispatch({ type: "splitAt", t: tRef.current }), []);
+  const onSelectText = useCallback((u: string | null) => { setSelText(u); if (u) setPanel("text"); }, []);
+  const onPatchText = useCallback((uid: string, patch: Partial<Omit<EText, "uid">>) => dispatch({ type: "editText", uid, patch }), []);
+
   const jobStatus = job?.row?.status ?? null;
+  const splitOk = selClip ? canSplit(state, pl.t, selClip.uid) : false;
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] lg:gap-8">
-      <div className="flex min-w-0 flex-col gap-4">
-        <div className="mx-auto w-full max-w-[220px] sm:max-w-[260px] lg:max-w-[340px]">
-          <PreviewPlayer state={state} t={t} playing={playing} seekNonce={nonce} onTime={setT} onPlaying={setPlaying} selectedText={selText} onSelectText={(u) => { setSelText(u); if (u) setPanel("text"); }} onPatchText={(uid, patch) => dispatch({ type: "editText", uid, patch })} />
+    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(340px,400px)] lg:items-start lg:gap-8">
+      <div className="flex min-w-0 flex-col gap-5">
+        <div className="mx-auto aspect-[9/16] h-[min(56svh,540px)] max-w-full lg:h-[min(64svh,640px)]">
+          <PreviewPlayer
+            state={state}
+            player={pl}
+            dispatch={pd}
+            handle={preview}
+            selectedText={selText}
+            onSelectText={onSelectText}
+            onPatchText={onPatchText}
+            onSoundError={setSoundErr}
+          />
         </div>
-        <p className="text-center text-[13px] text-ds-muted">Preview is approximate, the export is exact.</p>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <Button variant="outline" disabled={total === 0} onClick={() => setPlaying((p) => !p)} aria-pressed={playing}>
-            <Icon name="play" size={16} />
-            {playing ? "Pause" : "Play"}
-          </Button>
-          <p className={cx("ds-num flex items-center gap-1.5 text-[14px]", bad ? "font-semibold text-ds-danger" : "text-ds-muted")}>
-            {bad ? <Icon name="alert" size={16} /> : null}
-            {fmtTime(total)} of {LIMITS.minS}–{LIMITS.maxS} s
-          </p>
-        </div>
-        <Timeline state={state} t={t} selected={sel} onSelect={setSelected} onScrub={(x) => { setPlaying(false); seek(x); }} />
-        <ClipStrip clips={state.clips} selected={sel} onSelect={setSelected} dispatch={dispatch} onSplit={() => { setPlaying(false); dispatch({ type: "splitAt", t }); }} />
+        <Timeline
+          clips={state.clips}
+          texts={state.texts}
+          sound={state.sound}
+          total={total}
+          t={pl.t}
+          playing={pl.playing || pl.resume}
+          selected={sel}
+          onTogglePlay={togglePlay}
+          onScrubStart={scrubStart}
+          onScrub={seek}
+          onScrubEnd={scrubEnd}
+          onSeek={seek}
+          onSelect={selectOnTrack}
+        />
+        {soundErr ? <InlineNotice tone="warn">{soundErr}</InlineNotice> : null}
+        <ClipList clips={state.clips} selected={sel} onSelect={selectClip} onAdd={openClips} dispatch={dispatch} />
+        {selClip ? (
+          <ClipInspector key={selClip.uid} clip={selClip} index={selIndex} count={state.clips.length} canSplit={splitOk} onSplit={split} onClose={closeInspector} dispatch={dispatch} />
+        ) : null}
       </div>
 
-      <div className="flex min-w-0 flex-col gap-4">
+      <aside
+        ref={panelRef}
+        aria-label="Edit panel"
+        className="flex min-w-0 scroll-mt-20 flex-col gap-4 rounded-ds-lg border border-ds-line bg-ds-card p-4 lg:sticky lg:top-[calc(var(--ds-topbar-h)+24px)] lg:max-h-[calc(100svh-var(--ds-topbar-h)-48px)] lg:overflow-y-auto lg:p-5"
+      >
         <SegmentBar ariaLabel="Editor panels">
           {PANELS.map(([id, label]) => (
             <SegmentButton key={id} type="button" active={panel === id} onClick={() => setPanel(id)}>{label}</SegmentButton>
           ))}
         </SegmentBar>
-        {panel === "clips" ? (
-          <ClipPicker clips={clips} used={used} full={state.clips.length >= LIMITS.maxClips} onAdd={(c) => { dispatch({ type: "addClip", mediaId: c.mediaId, name: c.name, durationS: c.durationS }); }} />
-        ) : null}
-        {panel === "text" ? <TextPanel
-            texts={state.texts}
-            t={t}
+        {panel === "clips" ? <ClipPicker clips={clips} used={used} full={state.clips.length >= LIMITS.maxClips} onAdd={addClip} /> : null}
+        {panel === "text" ? (
+          <TextPanelLive
+            state={state}
+            getT={getT}
             selected={selText}
             onSelect={setSelText}
-            onAdd={() => { setSelText(nextUid(state, "t")); dispatch({ type: "addText", at: t }); }}
-            onDuplicate={(u) => { setSelText(nextUid(state, "t")); dispatch({ type: "duplicateText", uid: u }); }}
             dispatch={dispatch}
-          /> : null}
-        {panel === "sound" ? <SoundPanel sounds={sounds} sound={state.sound} originalVolume={state.originalVolume} dispatch={dispatch} /> : null}
-        {panel === "look" ? (
-          <div className="flex flex-col gap-3">
-            <SegmentBar ariaLabel="Framing">
-              <SegmentButton type="button" active={state.fit === "fill"} onClick={() => dispatch({ type: "fit", fit: "fill" })}>Fill</SegmentButton>
-              <SegmentButton type="button" active={state.fit === "fit"} onClick={() => dispatch({ type: "fit", fit: "fit" })}>Fit</SegmentButton>
-            </SegmentBar>
-            <p className="text-[13px] text-ds-muted">Fill crops to cover the screen. Fit keeps the whole frame on blurred bars.</p>
-            <div className="flex flex-wrap items-center gap-3">
-              <Button variant="outline" disabled={total === 0} onClick={() => dispatch({ type: "cover", t })}>Use current frame as cover</Button>
-              <span className="ds-num text-[13px] text-ds-muted">{state.coverS == null ? "Cover: first frame" : `Cover at ${fmtTime(state.coverS)}`}</span>
-            </div>
-          </div>
+          />
         ) : null}
+        {panel === "sound" ? <SoundPanel sounds={sounds} sound={state.sound} originalVolume={state.originalVolume} fixedVolume={fixedVolume} error={soundErr} dispatch={dispatch} /> : null}
+        {panel === "look" ? <LookPanel fit={state.fit} coverS={state.coverS} disabled={total === 0} getT={getT} dispatch={dispatch} /> : null}
 
-        <div className="mt-2 flex flex-col gap-3 border-t border-ds-line pt-4">
+        <div className="flex flex-col gap-3 border-t border-ds-line pt-4">
           {issues.length ? <p className="flex items-center gap-2 text-[14px] text-ds-warn"><Icon name="alert" size={16} className="shrink-0" />{issues[0]}</p> : null}
           <Button disabled={issues.length > 0 || (!!job && !isFinished(jobStatus))} onClick={() => { setErr(null); setConfirm(true); }}>Export</Button>
           {job ? (
@@ -155,9 +217,41 @@ export function StudioEditor({ clips, sounds, initial }: { clips: StudioClip[]; 
               ) : null}
             </div>
           ) : null}
+          <p className="text-[13px] text-ds-muted">The preview is approximate; the export is exact. Nothing is posted from here.</p>
         </div>
-      </div>
+      </aside>
       <ExportDialog open={confirm} state={state} busy={busy} error={err} onClose={() => setConfirm(false)} onConfirm={send} />
     </div>
   );
 }
+
+/** Text tab: reads the playhead only when a button needs it, so typing doesn't re-render on every tick. */
+const TextPanelLive = memo(function TextPanelLive({ state, getT, selected, onSelect, dispatch }: { state: EditorState; getT: () => number; selected: string | null; onSelect: (u: string | null) => void; dispatch: (a: Action) => void }) {
+  return (
+    <TextPanel
+      texts={state.texts}
+      getT={getT}
+      selected={selected}
+      onSelect={onSelect}
+      onAdd={() => { onSelect(nextUid(state, "t")); dispatch({ type: "addText", at: getT() }); }}
+      onDuplicate={(u) => { onSelect(nextUid(state, "t")); dispatch({ type: "duplicateText", uid: u }); }}
+      dispatch={dispatch}
+    />
+  );
+});
+
+const LookPanel = memo(function LookPanel({ fit, coverS, disabled, getT, dispatch }: { fit: EditorState["fit"]; coverS: number | null; disabled: boolean; getT: () => number; dispatch: (a: Action) => void }) {
+  return (
+    <div className="flex flex-col gap-3">
+      <SegmentBar ariaLabel="Framing">
+        <SegmentButton type="button" active={fit === "fill"} onClick={() => dispatch({ type: "fit", fit: "fill" })}>Fill</SegmentButton>
+        <SegmentButton type="button" active={fit === "fit"} onClick={() => dispatch({ type: "fit", fit: "fit" })}>Fit</SegmentButton>
+      </SegmentBar>
+      <p className="text-[13px] text-ds-muted">Fill crops to cover the screen. Fit keeps the whole frame on blurred bars.</p>
+      <div className={cx("flex flex-wrap items-center gap-3")}>
+        <Button variant="outline" disabled={disabled} onClick={() => dispatch({ type: "cover", t: getT() })}>Use current frame as cover</Button>
+        <span className="ds-num text-[13px] text-ds-muted">{coverS == null ? "Cover: first frame" : `Cover at ${fmtTime(coverS)}`}</span>
+      </div>
+    </div>
+  );
+});
