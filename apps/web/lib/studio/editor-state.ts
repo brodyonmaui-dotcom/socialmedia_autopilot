@@ -1,9 +1,10 @@
 /** Studio editor state: one pure reducer + timeline maths (output time <-> clip/source time). No React, no DOM. */
 import type { Edl, EdlText, Speed } from "./edl-types.js";
-import { SPEEDS } from "./edl-types.js";
+import { EDL_LIMITS, SPEEDS } from "./edl-types.js";
 import { clamp01, r3, SIZE_MAX, SIZE_MIN } from "./text-geometry.js";
 
-export const LIMITS = { minS: 3, maxS: 90, maxClips: 10, maxTexts: 10, maxTextLen: 80, minClipS: 0.3, maxVolume: 1.5 } as const;
+/** maxClips follows the EDL's own limit (40): an auto edit has one piece per shot, and Studio opens those. */
+export const LIMITS = { minS: 3, maxS: 90, maxClips: EDL_LIMITS.maxClips, maxTexts: 10, maxTextLen: 80, minClipS: 0.3, maxVolume: 1.5 } as const;
 
 export interface EClip { uid: string; mediaId: string; name: string; durationS: number; inS: number; outS: number; speed: Speed }
 /** An EDL text plus an editor id. Every F25 field is optional so old saved projects load (missing = defaults). */
@@ -225,4 +226,46 @@ export function restore(raw: unknown, clipIds: Set<string>, soundIds: Set<string
     coverS: typeof o.coverS === "number" ? o.coverS : null,
     seq: typeof o.seq === "number" ? o.seq : 1000,
   };
+}
+
+/**
+ * Open an EDL (an auto edit's) in the editor. Pieces whose source clip is no longer available are dropped and counted;
+ * the in/out points are clamped to the clip. Sound is kept only when it still exists. Pure.
+ */
+export function stateFromEdl(
+  edl: Edl,
+  clips: ReadonlyArray<{ mediaId: string; name: string; durationS: number }>,
+  sounds: ReadonlyArray<{ id: string; name: string; durationS: number | null }>,
+): { state: EditorState; dropped: number } {
+  const byId = new Map(clips.map((c) => [c.mediaId, c]));
+  let seq = 0;
+  const out: EClip[] = [];
+  let dropped = 0;
+  for (const c of edl.clips.slice(0, LIMITS.maxClips)) {
+    const src = byId.get(c.mediaId);
+    if (!src || !(src.durationS > 0)) {
+      dropped++;
+      continue;
+    }
+    const inS = r2(clamp(c.inS, 0, src.durationS));
+    const outS = r2(clamp(c.outS, 0, src.durationS));
+    if (outS - inS < 0.05) {
+      dropped++;
+      continue;
+    }
+    out.push({ uid: `c${++seq}`, mediaId: c.mediaId, name: src.name, durationS: r2(src.durationS), inS, outS, speed: c.speed });
+  }
+  const texts: EText[] = edl.texts.slice(0, LIMITS.maxTexts).map((t) => ({ ...t, uid: `t${++seq}` }));
+  const snd = edl.sound ? sounds.find((x) => x.id === edl.sound!.soundId) : undefined;
+  const state: EditorState = {
+    ...initialState(),
+    clips: out,
+    texts,
+    sound: edl.sound && snd ? { soundId: snd.id, name: snd.name, durationS: snd.durationS, offsetS: edl.sound.offsetS, volume: edl.sound.volume } : null,
+    originalVolume: edl.originalVolume,
+    fit: edl.fit,
+    coverS: edl.coverS,
+    seq,
+  };
+  return { state, dropped };
 }

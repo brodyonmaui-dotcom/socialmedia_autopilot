@@ -1,0 +1,60 @@
+/** Server-only loader for /review: the cards (caption suggestion, next open slots, judge chip) and the edits being made. */
+import { captionGroupForClip, composeTemplateCaption, hashtagSetsOf, type Platform } from "@autopilot/core";
+import { listAutoEditJobs, listReviewItems, type AutoEditJob, type ReviewItem } from "@autopilot/media/src/auto-edit-store.js";
+import { lintText } from "@autopilot/research";
+import type { Pool } from "pg";
+import { createSlotPicker } from "../calendar/next-slot.js";
+import { whenText } from "../library/add-to-calendar.js";
+import { judgeChip, REVIEW_PLATFORMS, type ReviewPlatform } from "./view.js";
+
+const CAPTION_REPEAT_DAYS = 14;
+
+export interface ReviewCard {
+  item: ReviewItem;
+  /** Template caption to start from; "" for trading / unknown types (the creator writes it). */
+  suggestion: string;
+  /** YouTube title to start from (the hook, ≤ 100 chars) or "". */
+  title: string;
+  /** Next open slot per platform ("Mon, 6:30 PM"); null = none in the next 7 days. */
+  slots: Record<ReviewPlatform, string | null>;
+  judge: { label: string; tone: "ok" | "warn" };
+}
+
+export interface ReviewData {
+  cards: ReviewCard[];
+  /** Edits being made plus the last day's failures. */
+  jobs: AutoEditJob[];
+}
+
+const blocklist = (env: NodeJS.ProcessEnv = process.env): string[] => (env.PRIVACY_BLOCKLIST ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+
+/** Lints one caption for the judge chip (same privacy rules as the calendar's warnings). */
+export function judgeCaption(caption: string, env: NodeJS.ProcessEnv = process.env) {
+  const res = caption.trim() ? lintText({ text: caption, kind: "caption", platform: "instagram", blocklist: blocklist(env) }) : { ok: true, issues: [] };
+  return judgeChip(caption, res.issues);
+}
+
+export async function loadReview(pool: Pool, now: Date, timeZone: string): Promise<ReviewData> {
+  const [items, jobs, recent] = await Promise.all([
+    listReviewItems(pool, { limit: 50 }),
+    listAutoEditJobs(pool, { failedSinceHours: 24 }),
+    pool.query(`select distinct caption from batch_items where platform = 'instagram' and caption <> '' and created_at >= $1::timestamptz`, [new Date(now.getTime() - CAPTION_REPEAT_DAYS * 86_400_000).toISOString()]),
+  ]);
+  const used = new Set<string>((recent.rows as Array<{ caption: string }>).map((r) => r.caption));
+  const picker = items.length ? await createSlotPicker(pool, now, timeZone) : null;
+  const cards: ReviewCard[] = items.map((item) => {
+    const g = captionGroupForClip(item.videoType); // trading / unknown → no suggestion
+    const suggestion =
+      g === null
+        ? ""
+        : (composeTemplateCaption({ group: g, platform: "instagram", clipContext: item.hook ?? "", recentCaptions: used, recentHashtagSets: hashtagSetsOf([...used].slice(-5).reverse()), seed: `review:${item.mediaId}` }) ?? "");
+    if (suggestion) used.add(suggestion);
+    const slots = {} as Record<ReviewPlatform, string | null>;
+    for (const p of REVIEW_PLATFORMS) {
+      const at = picker?.pick(p.id as Platform) ?? null;
+      slots[p.id] = at ? whenText(at, timeZone) : null;
+    }
+    return { item, suggestion, title: (item.hook ?? "").slice(0, 100), slots, judge: judgeCaption(suggestion) };
+  });
+  return { cards, jobs };
+}

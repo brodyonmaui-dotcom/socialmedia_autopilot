@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { localClock12, type Platform } from "@autopilot/core";
 import { AppFrame } from "../../../components/AppFrame.js";
+import { CatchupCard } from "../../../components/platforms/CatchupCard.js";
 import { SnapchatShare } from "../../../components/platforms/SnapchatShare.js";
 import {
   Badge,
@@ -42,6 +43,7 @@ import {
   type Tone,
 } from "../../../lib/platforms/view.js";
 import { ACCOUNT_CHECK_PATH, fmtForYou, loadReachCheck, type ReachRow } from "../../../lib/platforms/reach.js";
+import { loadCatchupStatus } from "../../../lib/settings/ig-catchup.js";
 import { zoneNotice } from "../../../lib/settings/replies.js";
 
 export const dynamic = "force-dynamic";
@@ -268,8 +270,10 @@ async function SnapchatToday({ d, list, zone, now }: { d: PlatformPageData; list
  * five posts and a status list (connection, limit, replies). Snapchat adds the share-sheet handoff (moved from
  * /handoff) with its confirmations. Read-only except the Snapchat actions.
  */
-export default async function PlatformPage({ params }: { params: Params }) {
+export default async function PlatformPage({ params, searchParams }: { params: Params; searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
   await requireSession();
+  const sp = (await searchParams) ?? {};
+  const flash = (k: string) => (typeof sp[k] === "string" ? (sp[k] as string).slice(0, 300) : undefined);
   const platform = parsePlatform((await params).platform);
   if (!platform) notFound();
   const pool = getPool();
@@ -288,6 +292,8 @@ export default async function PlatformPage({ params }: { params: Params }) {
 
   if (platform !== "snapchat") {
     const reach = platform === "tiktok" ? await loadReachCheck(pool, now) : null;
+    // Instagram: the F28 catch-up card. A page that can't read it (migration 0021 not applied yet) simply leaves it out.
+    const catchup = platform === "instagram" ? await loadCatchupStatus(pool).catch(() => null) : null;
     return (
       <AppFrame active={`platforms/${platform}`}>
         {header}
@@ -307,6 +313,21 @@ export default async function PlatformPage({ params }: { params: Params }) {
           <StatusCard d={d} className="lg:col-span-4" />
         </div>
         {reach ? <ReachCard rows={reach.rows} anyReported={reach.anyReported} timeZone={d.timeZone} /> : null}
+        {catchup ? (
+          <div id="catchup" className="mt-3 scroll-mt-20 lg:mt-4">
+            {flash("note") ? (
+              <InlineNotice tone="info" live className="mb-3 lg:mb-4">
+                {flash("note")}
+              </InlineNotice>
+            ) : null}
+            {flash("error") ? (
+              <InlineNotice tone="danger" live className="mb-3 lg:mb-4">
+                {flash("error")}
+              </InlineNotice>
+            ) : null}
+            <CatchupCard status={catchup} timeZone={d.timeZone} />
+          </div>
+        ) : null}
       </AppFrame>
     );
   }

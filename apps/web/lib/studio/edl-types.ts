@@ -1,6 +1,6 @@
 /** The F24 EDL types come from the worker's own module (import-free, safe in the browser); the rest is editor vocabulary. */
 import type { Edl as WorkerEdl, EdlSpeed, EdlText } from "@autopilot/media/src/edl.js";
-export { TEXT_COLORS, textLayout } from "@autopilot/media/src/edl.js";
+export { EDL_LIMITS, TEXT_COLORS, textLayout } from "@autopilot/media/src/edl.js";
 export type { EdlText, TextLayout } from "@autopilot/media/src/edl.js";
 export type Edl = WorkerEdl;
 export type Speed = EdlSpeed;

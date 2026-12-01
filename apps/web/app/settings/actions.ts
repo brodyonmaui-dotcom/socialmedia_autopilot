@@ -11,6 +11,7 @@ import { setPings } from "../../lib/inbox/status.js";
 import { writeSettingsAudit } from "../../lib/settings/audit.js";
 import { parseCapsForm, updateCaps } from "../../lib/settings/caps.js";
 import { parseDailyMinForm, setInstagramDailyMin } from "../../lib/settings/daily-min.js";
+import { setAutoDrafts } from "../../lib/settings/auto-drafts.js";
 import { setIgTrialReels } from "../../lib/settings/ig-trial.js";
 import { MODE_LABEL, parseModeChange, PINGS, resumeOk } from "../../lib/settings/replies.js";
 
@@ -119,6 +120,20 @@ export async function setIgTrialReelsAction(fd: FormData): Promise<void> {
     if (v !== "on" && v !== "off") throw new UserError("unknown setting");
     const { after } = await setIgTrialReels(getPool(), v === "on");
     return after ? "Instagram trial reels on. They start once the account has enough followers; if Instagram refuses one, it goes out as a regular reel." : "Instagram trial reels off. Reels go out as regular reels.";
+  });
+}
+
+/**
+ * "Automatic drafts from clips you marked Ready" (form field on = "on" | "off"), settings.auto_drafts, off by default.
+ * Drafts only from clips filed as Ready in Sort your library; nothing is approved. The audit row is written by setAutoDrafts.
+ */
+export async function setAutoDraftsAction(fd: FormData): Promise<void> {
+  await requireSession();
+  await run("auto-drafts", async () => {
+    const v = field(fd, "on");
+    if (v !== "on" && v !== "off") throw new UserError("unknown setting");
+    const { after } = await setAutoDrafts(getPool(), v === "on");
+    return after ? "Automatic drafts on. Only clips you filed as Ready are used, and you still approve every post." : "Automatic drafts off.";
   });
 }
 

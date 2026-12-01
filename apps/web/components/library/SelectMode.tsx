@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, useTransition, type ReactNode } from "react";
 import { addToCalendarForm, moveFolderForm } from "../../app/library/form-actions.js";
 import { previewAddToCalendarAction } from "../../app/library/actions.js";
+import { makeEditFromPicksForm } from "../../app/review/actions.js";
 import type { AddPlan } from "../../lib/library/add-to-calendar.js";
 import { calendarLockNote } from "../../lib/library/screen.js";
 import { PLATFORM_NAME } from "../../lib/platforms/view.js";
@@ -23,7 +24,7 @@ export function SelectShell({ children, folders, canMove, back, doneHref }: { ch
   const [ids, setIds] = useState<string[]>([]);
   /** Picked clips that can't go on the calendar (posted, archived or a raw take): the cards carry `data-lock`. */
   const [locked, setLocked] = useState(0);
-  const [dialog, setDialog] = useState<null | "move" | "add">(null);
+  const [dialog, setDialog] = useState<null | "move" | "add" | "edit">(null);
 
   const recount = useCallback(() => {
     const on = root.current ? pickBoxes(root.current).filter((b) => b.checked) : [];
@@ -53,6 +54,9 @@ export function SelectShell({ children, folders, canMove, back, doneHref }: { ch
               Move to folder…
             </Button>
           ) : null}
+          <Button variant="outline" size="sm" disabled={ids.length === 0} onClick={() => setDialog("edit")}>
+            Make an edit…
+          </Button>
           <Button size="sm" disabled={ids.length === 0 || locked === ids.length} onClick={() => setDialog("add")}>
             Add to calendar…
           </Button>
@@ -62,6 +66,7 @@ export function SelectShell({ children, folders, canMove, back, doneHref }: { ch
         </div>
       </div>
       {canMove ? <MoveDialog open={dialog === "move"} onClose={() => setDialog(null)} ids={ids} folders={folders} back={back} /> : null}
+      <MakeEditDialog open={dialog === "edit"} onClose={() => setDialog(null)} ids={ids} />
       <AddDialog open={dialog === "add"} onClose={() => setDialog(null)} ids={ids} back={back} />
     </div>
   );
@@ -106,6 +111,28 @@ function MoveDialog({ open, onClose, ids, folders, back }: { open: boolean; onCl
         <Button type="submit" className="self-start">
           Move
         </Button>
+      </form>
+    </Dialog>
+  );
+}
+
+/** "Make an edit…": the ticked clips (1 to 40, new or ready) become one auto edit in the chosen style; it lands in Review. */
+function MakeEditDialog({ open, onClose, ids }: { open: boolean; onClose: () => void; ids: string[] }) {
+  return (
+    <Dialog open={open} onClose={onClose} title={`Make an edit from ${ids.length === 1 ? "1 clip" : `${ids.length} clips`}`}>
+      <form action={makeEditFromPicksForm} className="flex flex-col gap-3">
+        {ids.map((id) => (
+          <input key={id} type="hidden" name="mediaId" value={id} />
+        ))}
+        <Select label="Style" name="videoType" defaultValue="workout" helper="Uses your saved settings for that type (change them under Edit styles).">
+          <option value="workout">Workout</option>
+          <option value="physique">Physique</option>
+        </Select>
+        <p className="ds-helper">The video is made in a few minutes and waits in Review. Nothing is scheduled or posted.</p>
+        <Button type="submit" disabled={ids.length === 0 || ids.length > 40} className="self-start">
+          Make the edit
+        </Button>
+        {ids.length > 40 ? <p className="ds-helper">Pick at most 40 clips.</p> : null}
       </form>
     </Dialog>
   );

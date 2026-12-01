@@ -16,6 +16,8 @@ import { TextPanel } from "./TextPanel.js";
 import { Timeline } from "./Timeline.js";
 
 const KEY = "studio-project-v1";
+/** An auto edit opened from Review keeps its own autosave, so it never overwrites your own project. */
+const keyFor = (from?: string) => (from ? `studio-from-${from}` : KEY);
 type Panel = "clips" | "text" | "sound" | "look";
 const PANELS: Array<[Panel, string]> = [["clips", "Clips"], ["text", "Text"], ["sound", "Sound"], ["look", "Look"]];
 
@@ -25,7 +27,7 @@ const PANELS: Array<[Panel, string]> = [["clips", "Clips"], ["text", "Text"], ["
  * Clips / Text / Sound / Look, then Export. Two reducers: the project (lib/studio/editor-state) and playback
  * (lib/studio/player); the media elements only follow the playback state.
  */
-export function StudioEditor({ clips, sounds, initial }: { clips: StudioClip[]; sounds: StudioSound[]; initial?: EditorState }) {
+export function StudioEditor({ clips, sounds, initial, from }: { clips: StudioClip[]; sounds: StudioSound[]; initial?: EditorState; from?: string }) {
   const [state, dispatch] = useReducer(reducer, initial ?? initialState());
   const [pl, pd] = useReducer(playerReducer, undefined, initialPlayer);
   const [selected, setSelected] = useState<string | null>(null);
@@ -48,15 +50,16 @@ export function StudioEditor({ clips, sounds, initial }: { clips: StudioClip[]; 
   // Restore after mount (not during render: server and client must match).
   useEffect(() => {
     try {
-      const raw = localStorage.getItem(KEY);
+      // Opened from Review: the auto edit's own EDL is the starting point (a saved autosave of THIS edit wins, so your changes survive a reload).
+      const raw = localStorage.getItem(keyFor(from));
       const r = raw ? restore(JSON.parse(raw), new Set(clips.map((c) => c.mediaId)), new Set(sounds.map((s) => s.id))) : null;
       if (r && r.clips.length) { dispatch({ type: "load", state: r }); setSelected(r.clips[0]?.uid ?? null); }
     } catch { /* private mode or corrupt: start fresh */ }
     loadedRef.current = true;
-  }, [clips, sounds]);
+  }, [clips, sounds, from]);
   useEffect(() => {
     if (!loadedRef.current) return;
-    try { localStorage.setItem(KEY, JSON.stringify(state)); } catch { /* quota/private mode */ }
+    try { localStorage.setItem(keyFor(from), JSON.stringify(state)); } catch { /* quota/private mode */ }
   }, [state]);
 
   // The cut changed (trim, speed, add, remove, reorder, split): keep the playhead's time, re-place the video.

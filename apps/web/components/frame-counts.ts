@@ -12,18 +12,21 @@ export const FRAME_COUNT_SQL = {
   openAlerts: "select count(*)::int as n from alerts where acknowledged_at is null and kind <> 'reply-ready'",
   /** Same predicate as the Sort your library queue. */
   unsorted: UNSORTED_COUNT_SQL,
+  /** Same predicate as listReviewItems / countReviewItems (@autopilot/media auto-edit-store). */
+  review: "select count(*)::int as n from media where lifecycle = 'review' and role = 'final' and status <> 'archived'",
 } as const;
 
 const n = (rows: Array<Record<string, unknown>>): number => Number(rows[0]?.n ?? 0);
 
 /** Badge counts; a failing query leaves its badge off (the page itself still renders). */
 export async function loadFrameCounts(pool: Pool): Promise<FrameCounts> {
-  const [d, f, m, a, u] = await Promise.allSettled([
+  const [d, f, m, a, u, rv] = await Promise.allSettled([
     pool.query(FRAME_COUNT_SQL.draftPosts),
     pool.query(FRAME_COUNT_SQL.flagged),
     pool.query(FRAME_COUNT_SQL.dmsOpen),
     pool.query(FRAME_COUNT_SQL.openAlerts),
     pool.query(FRAME_COUNT_SQL.unsorted),
+    pool.query(FRAME_COUNT_SQL.review),
   ]);
   return {
     draftPosts: d.status === "fulfilled" ? n(d.value.rows) : undefined,
@@ -31,5 +34,6 @@ export async function loadFrameCounts(pool: Pool): Promise<FrameCounts> {
     dmsOpen: m.status === "fulfilled" ? n(m.value.rows) : undefined,
     openAlerts: a.status === "fulfilled" ? n(a.value.rows) : undefined,
     unsorted: u.status === "fulfilled" ? n(u.value.rows) : undefined,
+    review: rv.status === "fulfilled" ? n(rv.value.rows) : undefined,
   };
 }

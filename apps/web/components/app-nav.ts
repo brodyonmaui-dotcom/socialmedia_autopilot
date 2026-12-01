@@ -26,6 +26,8 @@ export interface FrameCounts {
   openAlerts?: number;
   /** Clips waiting in "Sort your library" (finished, lifecycle new). */
   unsorted?: number;
+  /** Auto edits waiting in Review (lifecycle 'review'). */
+  review?: number;
 }
 
 const PLATFORM_LINKS = (base: string, idBase: string): NavLink[] => [
@@ -53,7 +55,17 @@ export function sidebarNav(counts: FrameCounts = {}): NavEntry[] {
         { id: "library/upload", label: "Upload", href: "/library/upload" },
       ],
     },
-    { id: "studio", label: "Studio", href: "/studio", icon: "film" },
+    { id: "review", label: "Review", href: "/review", icon: "check", badge: badgeOf(counts.review) },
+    {
+      id: "studio",
+      label: "Studio",
+      href: "/studio",
+      icon: "film",
+      children: [
+        { id: "studio", label: "Studio", href: "/studio" },
+        { id: "styles", label: "Edit styles", href: "/styles" },
+      ],
+    },
     { id: "platforms", label: "Platforms", href: "/platforms/instagram", icon: "platforms", children: PLATFORM_LINKS("/platforms", "platforms") },
     { id: "settings", label: "Settings", href: "/settings", icon: "settings" },
   ];

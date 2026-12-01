@@ -32,6 +32,8 @@ import { countActiveSubscriptions } from "../../lib/push/subscriptions.js";
 import { loadResearchStatus } from "../../lib/research/ideas.js";
 import { loadCaps } from "../../lib/settings/caps.js";
 import { IgTrialReelsSwitch } from "../../components/settings/IgTrialReels.js";
+import { AutoDraftsSwitch } from "../../components/settings/AutoDrafts.js";
+import { getAutoDrafts } from "../../lib/settings/auto-drafts.js";
 import { getIgTrialReels } from "../../lib/settings/ig-trial.js";
 import { DAILY_MIN_LIMITS, getInstagramDailyMin } from "../../lib/settings/daily-min.js";
 import { aiNotesLine, lastRunLine, PING_LABEL, PINGS, REPLY_PLATFORMS, shortDate, zoneNotice } from "../../lib/settings/replies.js";
@@ -58,7 +60,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Sea
   const sp = await searchParams;
   const pool = getPool();
   const zone = creatorZone();
-  const [caps, theme, engagement, promo, research, devices, igDailyMin, igTrial] = await Promise.all([
+  const [caps, theme, engagement, promo, research, devices, igDailyMin, igTrial, autoDrafts] = await Promise.all([
     loadCaps(pool),
     getTheme(),
     loadEngagement(pool),
@@ -67,6 +69,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Sea
     countActiveSubscriptions(pool),
     getInstagramDailyMin(pool),
     getIgTrialReels(pool),
+    getAutoDrafts(pool),
   ]);
   // Runtime env (not NEXT_PUBLIC_*): the public key is safe to send; the private key never leaves the worker.
   const vapid = process.env.VAPID_PUBLIC_KEY?.trim();
@@ -265,6 +268,9 @@ export default async function SettingsPage({ searchParams }: { searchParams: Sea
         <div className="flex flex-col gap-3 lg:col-span-4 lg:gap-4 [&>section]:h-auto [&>section]:shrink-0">
           <Card title="Instagram trial reels" titleId="trial-reels" subtitle="Show new reels to non-followers first." className="scroll-mt-20">
             <IgTrialReelsSwitch {...igTrial} />
+          </Card>
+          <Card title="Automatic drafts" titleId="auto-drafts" subtitle="From clips you marked Ready." className="scroll-mt-20">
+            <AutoDraftsSwitch on={autoDrafts} />
           </Card>
           <Card title="Appearance" titleId="appearance">
             <ThemeToggle initial={theme} variant="row" />
