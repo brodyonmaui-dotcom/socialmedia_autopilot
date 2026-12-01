@@ -1,7 +1,7 @@
 import {
   addCalendarDays,
   assignSlots,
-  captionGroupFor,
+  captionGroupForClip,
   INSTAGRAM_DAILY_MIN_KEY,
   localDate,
   localToUtc,
@@ -225,7 +225,7 @@ async function draftLocked(
   const recentCaps: string[] = recentRows.map((r) => String(r.caption));
   const clipContext = await loadClipContext(db, picked.map((p) => p.id));
   const blocklist = blocklistFromEnv();
-  const pillarOf = new Map(picked.map((p) => [p.id, p.pillar]));
+  const groupOf = new Map(picked.map((p) => [p.id, captionGroupForClip(p.videoType)])); // creator-set type, never the legacy pillar
 
   const inserted: string[] = [];
   let existingKeys = 0;
@@ -238,10 +238,13 @@ async function draftLocked(
     }
     const key = dailyIngestKey(date, a.key);
     const pre = c.precomposed?.get(a.key);
+    const group = groupOf.get(a.key) ?? null;
     const composed = pre !== undefined
       ? { caption: pre || null }
-      : await composeCaption(
-          { group: captionGroupFor(pillarOf.get(a.key)), platform: "instagram", clipContext: clipContext.get(a.key) ?? null, recentCaptions: recentCaps, recentHashtagSets: hashtagSetsOf(recentCaps.slice(0, 5)), seed: key },
+      : group === null
+        ? { caption: null } // no creator-set type (or trading): leave it to the creator, never guess
+        : await composeCaption(
+          { group, platform: "instagram", clipContext: clipContext.get(a.key) ?? null, recentCaptions: recentCaps, recentHashtagSets: hashtagSetsOf(recentCaps.slice(0, 5)), seed: key },
           { apiKey: c.collect ? c.anthropicKey : undefined, db: c.aiDb ?? db, now, log: c.log, blocklist },
         );
     const caption = composed.caption ?? ""; // nothing fresh left → "needs a caption"
@@ -270,7 +273,7 @@ async function draftLocked(
     inserted.push(id);
     await db.query(
       `insert into batch_item_events (batch_item_id, kind, from_status, to_status, detail, session_id, at) values ($1, 'add', null, 'draft', $2::jsonb, null, $3)`,
-      [id, JSON.stringify({ origin: "daily", group: captionGroupFor(pillarOf.get(a.key)) }), now],
+      [id, JSON.stringify({ origin: "daily", group: groupOf.get(a.key) ?? null }), now],
     );
   }
 

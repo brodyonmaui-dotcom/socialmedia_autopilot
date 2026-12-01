@@ -6,7 +6,7 @@
  * draft batch), the duplicate-clip guard, `ingest_key` + on conflict do nothing, an 'add' event per item.
  * No delete statement in this file.
  */
-import { captionGroupFor, composeTemplateCaption, hashtagSetsOf, localDate, localClock12, VIDEO_REPEAT, type Platform } from "@autopilot/core";
+import { captionGroupForClip, composeTemplateCaption, hashtagSetsOf, localDate, localClock12, VIDEO_REPEAT, type Platform } from "@autopilot/core";
 import { CLIP_LOCKED_MESSAGE, isClipLockedError, loadVideoIndex, recentVideoUse, SCHEDULABLE_SQL } from "@autopilot/db";
 import type { Pool } from "pg";
 import { mediaLabel } from "../batches/pg-store.js";
@@ -170,8 +170,8 @@ export async function addToCalendar(
 
     const pillar = new Map<string, string | null>();
     if (plan.lines.length) {
-      const { rows } = await client.query(`select id, pillar from media where id = any($1::uuid[])`, [[...new Set(plan.lines.map((l) => l.mediaId))]]);
-      for (const r of rows as Array<{ id: string; pillar: string | null }>) pillar.set(r.id, r.pillar);
+      const { rows } = await client.query(`select id, video_type from media where id = any($1::uuid[])`, [[...new Set(plan.lines.map((l) => l.mediaId))]]);
+      for (const r of rows as Array<{ id: string; video_type: string | null }>) pillar.set(r.id, r.video_type); // creator-set type (the legacy pillar is unreliable)
     }
     const since = new Date(o.now.getTime() - CAPTION_REPEAT_DAYS * 86_400_000);
     const avoid = new Set<string>(
@@ -197,7 +197,7 @@ export async function addToCalendar(
       const key = libraryIngestKey(l.mediaId, l.platform, localDate(new Date(l.scheduledFor), o.timeZone));
       const over = o.overrides?.[l.mediaId];
       const typed = over?.caption === undefined ? undefined : over.caption.trim();
-      const caption = typed !== undefined ? typed : l.platform === "instagram" ? (composeTemplateCaption({ group: captionGroupFor(pillar.get(l.mediaId)), platform: "instagram", clipContext: l.label, recentCaptions: avoid, recentHashtagSets: hashtagSetsOf([...avoid].slice(-5).reverse()), seed: key }) ?? "") : "";
+      const caption = typed !== undefined ? typed : l.platform === "instagram" && captionGroupForClip(pillar.get(l.mediaId)) ? (composeTemplateCaption({ group: captionGroupForClip(pillar.get(l.mediaId))!, platform: "instagram", clipContext: l.label, recentCaptions: avoid, recentHashtagSets: hashtagSetsOf([...avoid].slice(-5).reverse()), seed: key }) ?? "") : "";
       const title = l.platform === "youtube" ? (over?.title?.trim() ?? "") : null;
       const ins = await client.query(
         `insert into batch_items (batch_id, media_id, platform, caption, title, scheduled_for, status, origin, ingest_key, trial, created_at, updated_at)
@@ -215,7 +215,7 @@ export async function addToCalendar(
       result.created.push({ itemId: id, batchId, mediaId: l.mediaId, platform: l.platform });
       await client.query(
         `insert into batch_item_events (batch_item_id, kind, from_status, to_status, detail, session_id, at) values ($1, 'add', null, 'draft', $2::jsonb, $3, $4)`,
-        [id, JSON.stringify({ origin: "library", group: captionGroupFor(pillar.get(l.mediaId)) }), o.sessionId && isUuid(o.sessionId) ? o.sessionId : null, o.now],
+        [id, JSON.stringify({ origin: "library", group: captionGroupForClip(pillar.get(l.mediaId)) }), o.sessionId && isUuid(o.sessionId) ? o.sessionId : null, o.now],
       );
       touched.add(batchId);
       result.added++;

@@ -54,8 +54,8 @@ describe.skipIf(!url)("library filters, marks and add-to-calendar (db)", () => {
 
   const media = async (key: string, o: { dur?: number; status?: string; r2?: boolean; path?: string; created?: string } = {}) => {
     const r = await db.query(
-      `insert into media (content_hash, source_path, r2_key, duration_s, pillar, status, created_at)
-       values ($1, $2, $3, $4, 'gym', $5, $6) returning id`,
+      `insert into media (content_hash, source_path, r2_key, duration_s, pillar, video_type, status, created_at)
+       values ($1, $2, $3, $4, 'gym', 'workout', $5, $6) returning id`,
       [`dbt-sched-${run}-${key}`, o.path ?? `/clips/zz${run}-${key}.mp4`, o.r2 === false ? null : `library/dbt-sched-${run}-${key}.mp4`, o.dur ?? 12, o.status ?? "ready", o.created ?? "2099-01-01T00:00:00Z"],
     );
     id[key] = r.rows[0].id;
@@ -124,7 +124,7 @@ describe.skipIf(!url)("library filters, marks and add-to-calendar (db)", () => {
     expect(await names("all")).toEqual(["a", "b", "c", "d", "e", "f", "gfix", "h", "r", "z"]);
     // The clips carry what the badges need.
     const f = mine((await loadLibrary(db, { q: run, status: "posted" })).clips)[0]!;
-    expect([f.lifecycle, f.role, f.videoType]).toEqual(["posted", "final", null]);
+    expect([f.lifecycle, f.role, f.videoType]).toEqual(["posted", "final", "workout"]);
     // The sidebar badge counts the same clips as the Sort queue.
     const badge = Number((await db.query(UNSORTED_COUNT_SQL)).rows[0].n);
     expect(badge).toBe((await loadSortQueue(db)).total);

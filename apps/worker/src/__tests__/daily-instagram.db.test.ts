@@ -45,8 +45,8 @@ describe.skipIf(!url)("daily-instagram (db)", () => {
     for (const [i, pillar] of pillars.entries()) {
       const hash = `${TAG}-${i}`;
       const r = await client.query(
-        `insert into media (content_hash, source_path, r2_key, duration_s, width, height, pillar, status, captured_at, lifecycle) values ($1, '/x/' || $1 || '.MOV', $2, 12, 1080, 1920, $3, 'ready', $4, 'ready') returning id`,
-        [hash, `library/${hash}.mp4`, pillar, `2109-0${1 + (i % 9)}-15T12:00:00Z`],
+        `insert into media (content_hash, source_path, r2_key, duration_s, width, height, pillar, status, captured_at, lifecycle, video_type) values ($1, '/x/' || $1 || '.MOV', $2, 12, 1080, 1920, $3, 'ready', $4, 'ready', $5) returning id`,
+        [hash, `library/${hash}.mp4`, pillar, `2109-0${1 + (i % 9)}-15T12:00:00Z`, pillar === "physique" ? "physique" : pillar === "yap" ? "yap" : pillar === "other" ? null : "workout"],
       );
       ids.push(r.rows[0].id);
     }
