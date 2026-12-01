@@ -1,5 +1,7 @@
 # State (read this instead of history; updated 2026-11-29)
 
+**2026-12-02: PR #39 = S1 + F27 auto-edit (/review, /styles) + F28 Instagram catch-up + F29 TikTok reach + Studio repair; migrations 0019–0021 (next 0022). Captions follow the creator-set video_type. Next: S2 (whisper transcript + frames → Haiku understanding) and yap/trading presets.**
+
 **2026-11-29: the plan to the deadline is `docs/ROADMAP-auto-edit.md` (record → auto-edit → review → post). Automatic drafting from random library clips is paused (`settings.auto_drafts`, stop-gap).**
 **S1 built (branch `claude/trusting-tesla-7v1824`, migration 0019 pending on the VPS):** clip lifecycle + role + video type enforced by DB triggers (`docs/runbooks/lifecycle.md`), direct-to-R2 typed uploads with resume, leaner ingest (2 ffmpeg + 2 ffprobe before done, shared ffmpeg gate, notify-driven), Sort your library, prune batch A. Deploy: `docs/runbooks/s1-deploy.md`. Next: S2 (transcript + Haiku understanding + captions from content).
 
