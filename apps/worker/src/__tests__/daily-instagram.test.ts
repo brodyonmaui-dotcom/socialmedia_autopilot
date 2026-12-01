@@ -8,6 +8,9 @@ import type { CronBoss, LibraryClipRow } from "../jobs/weekly-draft.js";
 const clip = (id: string, pillar: string | null, day: number): LibraryClipRow => ({
   id,
   pillar,
+  role: "final",
+  lifecycle: "ready",
+  videoType: null,
   status: "ready",
   r2Key: `k/${id}`,
   capturedAt: `2109-01-${String(day).padStart(2, "0")}T12:00:00Z`,

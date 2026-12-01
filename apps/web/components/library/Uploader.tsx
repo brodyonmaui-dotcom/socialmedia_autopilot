@@ -3,24 +3,38 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { checkUploadsAction, startUploadAction } from "../../app/library/upload-actions.js";
+import type { MediaRole, VideoType } from "@autopilot/core";
+import { browserDirectDeps, DirectRefused, sendDirect, ServerError, UploadStopped, type DirectSession } from "../../lib/library/direct-upload.js";
 import {
+  CHOICES_KEY,
   classifyFiles,
+  concurrencyFor,
+  DEFAULT_CHOICES,
+  doneNote,
   folderLabel,
   formatBytes,
-  FILE_CONCURRENCY,
+  KEEP_OPEN_HINT,
   MAX_FILES,
   needsPolling,
+  overallProgress,
+  parseSavedChoices,
   progressOf,
+  PROXY_NOTICE,
   rowStatusFromServer,
   runPool,
   sameFile,
+  serializeChoices,
   splitParts,
+  startState,
   statusLabel,
   withRetry,
   type PickedFile,
   type RowStatus,
+  type UploadChoices,
 } from "../../lib/library/upload-queue.js";
 import { Button, Checkbox, Chip, cx, Icon, InlineNotice, Thumb } from "../ui/index.js";
+import { ProgressBar } from "../ui/ProgressBar.js";
+import { NewVideoPanel } from "./NewVideoPanel.js";
 
 interface Row {
   key: string;
@@ -34,7 +48,14 @@ interface Row {
   progress: number;
   /** Ticked = will upload when you press Upload. */
   selected: boolean;
+  /** Part of the current upload round (feeds the overall bar). */
+  queued?: boolean;
+  /** The choices this file was started with. */
+  videoType?: VideoType | null;
+  role?: MediaRole;
+  topic?: string;
   uploadId?: string;
+  partSize?: number;
   mediaId?: string;
   error?: string;
 }
@@ -85,6 +106,33 @@ export function Uploader() {
   const stoppedRef = useRef(false);
   const xhrs = useRef(new Set<XMLHttpRequest>());
   const lastDone = useRef(0);
+  const [choices, setChoices] = useState<UploadChoices>(DEFAULT_CHOICES);
+  const choicesRef = useRef(choices);
+  choicesRef.current = choices;
+  /** Direct upload was refused by R2 once: every later file this page session goes through the server. */
+  const proxyRef = useRef(false);
+  const [proxyNotice, setProxyNotice] = useState(false);
+  const directSession = useRef<DirectSession>({ succeeded: false });
+  /** A failure paused a direct upload: don't start the next file until the creator resumes. */
+  const haltRef = useRef(false);
+  const autoTried = useRef(new Set<string>());
+
+  // Remember the last type and role on this device.
+  useEffect(() => {
+    try {
+      setChoices((c) => ({ ...c, ...parseSavedChoices(window.localStorage.getItem(CHOICES_KEY)), topic: c.topic }));
+    } catch {
+      /* storage blocked: defaults */
+    }
+  }, []);
+  const changeChoices = (c: UploadChoices) => {
+    setChoices(c);
+    try {
+      window.localStorage.setItem(CHOICES_KEY, serializeChoices(c));
+    } catch {
+      /* storage blocked */
+    }
+  };
 
   const patch = useCallback((key: string, p: Partial<Row>) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...p } : r))), []);
 
@@ -160,16 +208,92 @@ export function Uploader() {
       x.send(body);
     });
 
-  const uploadOne = async (row: Row) => {
+  const abortUpload = (uploadId: string) => void fetch(`/app/media/upload/${uploadId}/abort`, { method: "POST" }).catch(() => {});
+
+  /**
+   * Direct to R2: sends the missing parts and completes. A dropped connection or a locked screen does NOT abort:
+   * the row becomes "Paused" and Resume asks R2 what it already holds. Cancel (and only Cancel) aborts.
+   */
+  const finishDirect = async (row: Row, uploadId: string, partSize: number, resume: boolean): Promise<"ok" | "paused" | "refused" | "failed" | "cancelled"> => {
+    for (let again = resume; ; again = true) {
+      patch(row.key, { status: "uploading", error: undefined });
+      try {
+        await sendDirect(browserDirectDeps(row.file, { shouldStop: () => stoppedRef.current || pausedRef.current, track: xhrs.current }), {
+          uploadId,
+          size: row.size,
+          partSize,
+          resume: again,
+          session: directSession.current,
+          onProgress: (f) => patch(row.key, { progress: f }),
+        });
+        autoTried.current.delete(row.key);
+        patch(row.key, { status: "processing", progress: 1 });
+        return "ok";
+      } catch (err) {
+        if (stoppedRef.current) {
+          abortUpload(uploadId);
+          patch(row.key, { status: "cancelled" });
+          return "cancelled";
+        }
+        if (err instanceof UploadStopped) {
+          // "Pause all": wait here, then pick up from what R2 holds.
+          patch(row.key, { status: "paused" });
+          await waitIfPaused();
+          continue;
+        }
+        if (err instanceof DirectRefused) {
+          abortUpload(uploadId);
+          return "refused";
+        }
+        if (err instanceof ServerError && err.status < 500) {
+          // A refusal in plain words (closed upload, bad part): final. A 5xx (storage hiccup) pauses below instead.
+          abortUpload(uploadId);
+          patch(row.key, { status: "failed", error: err.message });
+          return "failed";
+        }
+        // Dropped connection, locked screen: keep the upload; Resume continues it.
+        haltRef.current = true;
+        patch(row.key, { status: "paused" });
+        return "paused";
+      }
+    }
+  };
+
+  const uploadOne = async (row: Row): Promise<void> => {
     await waitIfPaused();
     if (stoppedRef.current) return;
-    patch(row.key, { status: "uploading", progress: 0, error: undefined });
+    patch(row.key, { status: "uploading", progress: 0, error: undefined, uploadId: undefined });
     let uploadId: string | undefined;
     try {
-      const start = await startUploadAction({ name: row.name, size: row.size, type: row.file.type || "video/mp4", ...(row.relPath ? { relPath: row.relPath } : {}) });
-      if (!start.ok) throw new Error(start.error);
+      const mode = proxyRef.current ? "proxy" : "direct";
+      const start = await startUploadAction({
+        name: row.name,
+        size: row.size,
+        type: row.file.type || "video/mp4",
+        ...(row.relPath ? { relPath: row.relPath } : {}),
+        role: row.role ?? "final",
+        videoType: row.videoType ?? null,
+        ...(row.topic ? { topic: row.topic } : {}),
+        mode,
+      });
+      if (!start.ok) {
+        setMessage(start.error);
+        throw new Error(start.error);
+      }
       uploadId = start.uploadId;
-      patch(row.key, { uploadId });
+      patch(row.key, { uploadId, partSize: start.partSize });
+      if (start.direct && mode === "direct") {
+        const res = await finishDirect(row, uploadId, start.partSize, false);
+        if (res !== "refused") return;
+        proxyRef.current = true;
+        setProxyNotice(true);
+        return uploadOne(row); // this file again, through the server
+      }
+      if (mode === "direct") {
+        // The server isn't set up for direct uploads: same quiet fallback.
+        proxyRef.current = true;
+        setProxyNotice(true);
+      }
       let sent = 0;
       for (const part of splitParts(row.size, start.partSize)) {
         await waitIfPaused();
@@ -191,17 +315,53 @@ export function Uploader() {
     }
   };
 
-  const run = async (queue: Row[]) => {
+  const run = async (queue: Row[], keepChoices = false) => {
     stoppedRef.current = false;
     pausedRef.current = false;
+    haltRef.current = false;
     setPaused(false);
     setRunning(true);
-    setRows((rs) => rs.map((r) => (queue.some((q) => q.key === r.key) ? { ...r, status: "waiting", progress: 0, error: undefined } : r)));
-    await runPool(queue, FILE_CONCURRENCY, uploadOne, () => stoppedRef.current);
+    // The round's choices are stamped on each file as it starts.
+    const c = choicesRef.current;
+    const stamp = (r: Row): Row => (keepChoices ? { ...r, queued: true } : { ...r, queued: true, videoType: c.videoType, role: c.role, topic: c.topic.trim() });
+    const stamped = queue.map((q) => stamp(rowsRef.current.find((r) => r.key === q.key) ?? q));
+    setRows((rs) => rs.map((r) => (queue.some((q) => q.key === r.key) ? { ...stamp(r), status: "waiting", progress: 0, error: undefined } : r)));
+    await runPool(stamped, concurrencyFor(proxyRef.current), uploadOne, () => stoppedRef.current || haltRef.current);
     setRunning(false);
   };
 
-  const startAll = () => void run(rowsRef.current.filter((r) => r.selected && (r.status === "waiting" || r.status === "failed" || r.status === "cancelled")));
+  const startAll = () => {
+    if (!startState(choicesRef.current, 1).canStart) return;
+    void run(rowsRef.current.filter((r) => r.selected && (r.status === "waiting" || r.status === "failed" || r.status === "cancelled")));
+  };
+
+  /** Resume a paused direct upload from what R2 already holds, then carry on with the rest of the round. */
+  const resumeRow = async (key: string) => {
+    const r = rowsRef.current.find((x) => x.key === key);
+    if (!r || r.status !== "paused" || !r.uploadId || !r.partSize) return;
+    stoppedRef.current = false;
+    pausedRef.current = false;
+    haltRef.current = false;
+    setPaused(false);
+    const res = await finishDirect(r, r.uploadId, r.partSize, true);
+    if (res === "refused") return patch(key, { status: "failed", error: "Upload failed" });
+    if (res !== "ok") return;
+    const rest = rowsRef.current.filter((x) => x.queued && x.selected && x.status === "waiting");
+    if (rest.length > 0) void run(rest, true);
+  };
+
+  // Back in the foreground with an unfinished direct upload: resume it once, on its own.
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      const p = rowsRef.current.find((r) => r.status === "paused" && r.uploadId && !autoTried.current.has(r.key));
+      if (!p || pausedRef.current) return;
+      autoTried.current.add(p.key);
+      void resumeRow(p.key);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }); // re-bound each render so resumeRow sees fresh closures
 
   const togglePause = () => {
     pausedRef.current = !pausedRef.current;
@@ -213,7 +373,9 @@ export function Uploader() {
     pausedRef.current = false;
     setPaused(false);
     xhrs.current.forEach((x) => x.abort());
-    setRows((rs) => rs.map((r) => (r.status === "uploading" || r.status === "waiting" ? { ...r, status: "cancelled" } : r)));
+    // A paused direct upload isn't running any more: Cancel aborts it on the server too.
+    for (const r of rowsRef.current) if (r.status === "paused" && r.uploadId) abortUpload(r.uploadId);
+    setRows((rs) => rs.map((r) => (r.status === "uploading" || r.status === "waiting" || r.status === "paused" ? { ...r, status: "cancelled" } : r)));
   };
 
   // ---- processing poll ----------------------------------------------------------------------------------------
@@ -253,7 +415,34 @@ export function Uploader() {
   }, [doneCount, router]);
 
   // ---- leave warning ------------------------------------------------------------------------------------------
-  const busy = running || rows.some((r) => r.status === "uploading");
+  const uploadingNow = rows.some((r) => r.status === "uploading");
+  const busy = running || uploadingNow || rows.some((r) => r.status === "paused");
+
+  // Keep the screen awake while anything uploads (where the browser allows it); take it again when the page returns.
+  useEffect(() => {
+    if (!running && !uploadingNow) return;
+    let sentinel: WakeLockSentinel | null = null;
+    let off = false;
+    const acquire = async () => {
+      try {
+        if (off || !("wakeLock" in navigator) || document.visibilityState !== "visible" || (sentinel && !sentinel.released)) return;
+        const s = await navigator.wakeLock.request("screen");
+        if (off) void s.release().catch(() => {});
+        else sentinel = s;
+      } catch {
+        /* not allowed (low battery, unsupported): the hint still tells the creator to keep the screen open */
+      }
+    };
+    const onVisible = () => void acquire();
+    void acquire();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      off = true;
+      document.removeEventListener("visibilitychange", onVisible);
+      void sentinel?.release().catch(() => {});
+    };
+  }, [running, uploadingNow]);
+
   useEffect(() => {
     if (!busy) return;
     const h = (e: BeforeUnloadEvent) => {
@@ -268,12 +457,16 @@ export function Uploader() {
   const selected = rows.filter((r) => r.selected && (r.status === "waiting" || r.status === "failed" || r.status === "cancelled"));
   const selectedBytes = useMemo(() => selected.reduce((n, r) => n + r.size, 0), [selected]);
   const checking = rows.some((r) => r.status === "checking");
+  const start = startState(choices, selected.length);
+  const active = running || uploadingNow;
+  const overall = overallProgress(rows);
 
   return (
     <section aria-labelledby="uploader-title" className="flex flex-col gap-3 lg:gap-4">
       <h2 id="uploader-title" className="sr-only">
         Upload videos
       </h2>
+      <NewVideoPanel choices={choices} onChange={changeChoices} />
       <div
         onDragOver={(e) => {
           e.preventDefault();
@@ -310,6 +503,7 @@ export function Uploader() {
       </div>
 
       {message ? <InlineNotice tone="warn">{message}</InlineNotice> : null}
+      {proxyNotice ? <InlineNotice>{PROXY_NOTICE}</InlineNotice> : null}
       {ignored > 0 || overLimit > 0 ? (
         <p className="text-[13px] text-ds-muted" role="status">
           {[ignored > 0 ? `${ignored} other ${ignored === 1 ? "file" : "files"} ignored` : "", overLimit > 0 ? `${overLimit} left out (200 files at a time)` : ""].filter(Boolean).join(" · ")}
@@ -322,24 +516,53 @@ export function Uploader() {
             <h3 className="ds-heading mr-auto text-ds-text">
               Queue <span className="ds-num font-normal text-ds-muted">{rows.length}</span>
             </h3>
-            {running ? (
+            {active ? (
               <>
                 <Button size="sm" variant="outline" onClick={togglePause}>
-                  {paused ? "Resume" : "Pause all"}
+                  {paused ? "Continue" : "Pause all"}
                 </Button>
                 <Button size="sm" variant="outline" tone="danger" onClick={stopAll}>
                   Cancel
                 </Button>
               </>
             ) : (
-              <Button size="sm" variant="solid" disabled={selected.length === 0 || checking} onClick={startAll}>
+              <Button size="sm" variant="solid" disabled={!start.canStart || checking} onClick={startAll}>
                 {selected.length === 0 ? "Upload" : `Upload ${selected.length} ${selected.length === 1 ? "file" : "files"} · ${formatBytes(selectedBytes)}`}
               </Button>
             )}
           </div>
+          {start.hint && !active ? (
+            <p className="flex items-center gap-1.5 border-b border-ds-line px-4 py-2.5 text-[14px] font-semibold text-ds-warn lg:px-5" role="status">
+              <Icon name="alert" size={14} className="shrink-0" />
+              {start.hint}
+            </p>
+          ) : null}
+          {overall && (active || busy) ? (
+            <div className="flex flex-col gap-2 border-b border-ds-line px-4 py-3 lg:px-5">
+              <div className="flex items-baseline justify-between gap-3 text-[14px]">
+                <span className="ds-num font-semibold text-ds-text">{overall.text}</span>
+                <span className="ds-num text-ds-muted">{Math.round(overall.fraction * 100)}%</span>
+              </div>
+              <ProgressBar size="lg" value={overall.fraction} label="Overall upload" />
+              {uploadingNow ? (
+                <p className="flex items-center gap-1.5 text-[13px] text-ds-muted">
+                  <Icon name="lock" size={14} className="shrink-0" />
+                  {KEEP_OPEN_HINT}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
           <ul aria-label="Upload queue" className="divide-y divide-ds-line">
             {rows.map((r) => (
-              <QueueRow key={r.key} row={r} locked={running && (r.status === "uploading" || r.status === "waiting")} onToggle={(v) => patch(r.key, { selected: v })} onRetry={() => void run([r])} />
+              <QueueRow
+                key={r.key}
+                row={r}
+                locked={active && (r.status === "uploading" || r.status === "waiting")}
+                onToggle={(v) => patch(r.key, { selected: v })}
+                canRetry={startState(choices, 1).canStart}
+                onRetry={() => void run([r])}
+                onResume={() => void resumeRow(r.key)}
+              />
             ))}
           </ul>
         </div>
@@ -348,10 +571,11 @@ export function Uploader() {
   );
 }
 
-function QueueRow({ row: r, locked, onToggle, onRetry }: { row: Row; locked: boolean; onToggle: (v: boolean) => void; onRetry: () => void }) {
+function QueueRow({ row: r, locked, canRetry, onToggle, onRetry, onResume }: { row: Row; locked: boolean; canRetry: boolean; onToggle: (v: boolean) => void; onRetry: () => void; onResume: () => void }) {
   const canTick = r.status === "waiting" || r.status === "already" || r.status === "failed" || r.status === "cancelled";
-  const tone = r.status === "failed" ? "danger" : r.status === "duplicate" || r.status === "already" ? "warn" : r.status === "done" ? "accent" : "neutral";
+  const tone = r.status === "failed" ? "danger" : r.status === "duplicate" || r.status === "already" || r.status === "paused" ? "warn" : r.status === "done" ? "accent" : "neutral";
   const showBar = r.status === "uploading" || r.status === "paused";
+  const note = doneNote(r);
   return (
     <li className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 lg:flex-nowrap lg:gap-x-4 lg:px-5">
       <div className="flex w-full min-w-0 items-center gap-3 lg:w-auto lg:flex-1">
@@ -363,27 +587,22 @@ function QueueRow({ row: r, locked, onToggle, onRetry }: { row: Row; locked: boo
             <span className="ds-num">{formatBytes(r.size)}</span>
             {r.folder ? <span> · Folder {r.folder}</span> : null}
           </p>
+          {note ? <p className="truncate text-[13px] text-ds-accent-fg">{note}</p> : null}
         </div>
       </div>
-      <div className="flex min-w-0 flex-1 items-center gap-3 lg:w-[360px] lg:flex-none lg:justify-end">
-        {showBar ? (
-          <div
-            role="progressbar"
-            aria-label={`${r.name} upload`}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={Math.round(r.progress * 100)}
-            className="h-1.5 min-w-[80px] flex-1 overflow-hidden rounded-ds-xs bg-ds-raised"
-          >
-            <div className="h-full bg-ds-accent transition-[width] duration-[var(--ds-dur)] ease-ds" style={{ width: `${Math.round(r.progress * 100)}%` }} />
-          </div>
-        ) : null}
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2 lg:w-[360px] lg:flex-none lg:flex-nowrap lg:justify-end">
+        {showBar ? <ProgressBar value={r.progress} label={`${r.name} upload`} paused={r.status === "paused"} className="min-w-[80px] flex-1" /> : null}
         <Chip tone={tone} size="sm">
           {statusLabel(r)}
           {r.status === "failed" && r.error ? ` · ${r.error}` : ""}
         </Chip>
+        {r.status === "paused" ? (
+          <Button size="sm" variant="solid" onClick={onResume} aria-label={`Resume ${r.name}`}>
+            Resume
+          </Button>
+        ) : null}
         {r.status === "failed" || r.status === "cancelled" ? (
-          <Button size="sm" variant="outline" onClick={onRetry} disabled={locked} aria-label={`Retry ${r.name}`}>
+          <Button size="sm" variant="outline" onClick={onRetry} disabled={locked || !canRetry} aria-label={`Retry ${r.name}`}>
             Retry
           </Button>
         ) : null}

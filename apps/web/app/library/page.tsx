@@ -4,7 +4,7 @@ import { ClipDialog, ClipTile, FocusScroll, SelectSectionButton, SelectShell } f
 import { Button, ButtonLink, ChipLink, cx, Dropdown, EmptyState, FOCUS, Icon, InlineNotice, PageHeader, SearchField } from "../../components/ui/index.js";
 import { requireSession } from "../../lib/auth/require.js";
 import { getPool } from "../../lib/db.js";
-import { hasFolderColumn, loadClipUses, loadFolders, loadLibrary, loadLibraryCounts, loadTouchUp, type LibraryClip } from "../../lib/library/data.js";
+import { hasFolderColumn, loadClipUses, loadFolders, loadLibrary, loadLibraryCounts, type LibraryClip } from "../../lib/library/data.js";
 import { loadPillars } from "../../lib/library/pillars.js";
 import { clipUseLines, EMPTY_BY_STATUS, groupClips, groupOptions, libraryUrl, parseLibraryParams, pillarOptions, resultNote, sortOptions, statusChips, tagOptions } from "../../lib/library/screen.js";
 import { creatorZone } from "../../lib/calendar/load.js";
@@ -69,13 +69,12 @@ async function renderLibrary(p: ReturnType<typeof parseLibraryParams>, sp: Await
   // The open clip: from this page, else on its own (a deep link to a clip further down). Not in select mode.
   let open: LibraryClip | null = null;
   if (p.clip && !p.select) open = page.clips.find((c) => c.mediaId === p.clip) ?? (await loadLibrary(pool, { focus: p.clip, limit: 1, now })).clips.find((c) => c.mediaId === p.clip) ?? null;
-  const touch = open && open.flagged > 0 ? ((await loadTouchUp(pool)).find((c) => c.mediaId === open.mediaId) ?? null) : null;
   // Only the open clip's next few uses (one small query; the grid keeps its count only).
   const uses = open && open.usedIn > 0 ? clipUseLines(await loadClipUses(pool, open.mediaId, now), zone) : [];
 
+  const unsorted = counts.unsorted ?? 0;
   const filtered = Boolean(p.q || p.pillar || p.tag);
   const note = resultNote(sp);
-  const toTouch = counts.touchUp ?? 0;
   const sections = groupClips(page.clips, group, zone);
   const focusId = page.clips[0]?.focused ? page.clips[0].mediaId : null;
   const empty = EMPTY_BY_STATUS[p.status];
@@ -119,15 +118,15 @@ async function renderLibrary(p: ReturnType<typeof parseLibraryParams>, sp: Await
     <AppFrame active="library" counts={counts}>
       <PageHeader
         title="Library"
-        subtitle="Every clip from your editors. Pick what to schedule next."
+        subtitle={unsorted > 0 ? `${unsorted} ${unsorted === 1 ? "clip is" : "clips are"} waiting to be sorted.` : "Every clip from your editors. Pick what to schedule next."}
         action={
           <div className="flex flex-wrap gap-2">
-            {toTouch > 0 ? (
-              <ButtonLink href="/library/touch-up" variant="outline">
-                {toTouch === 1 ? "1 needs a touch-up" : `${toTouch} need a touch-up`}
+            {unsorted > 0 ? (
+              <ButtonLink href="/library/sort" variant="solid">
+                Sort your library ({unsorted})
               </ButtonLink>
             ) : null}
-            <ButtonLink href="/library/upload" variant="solid">
+            <ButtonLink href="/library/upload" variant={unsorted > 0 ? "outline" : "solid"}>
               Upload
             </ButtonLink>
           </div>
@@ -199,8 +198,12 @@ async function renderLibrary(p: ReturnType<typeof parseLibraryParams>, sp: Await
               body={empty.body}
               action={
                 p.status === "all" ? (
-                  <ButtonLink href="/calendar" variant="outline" size="sm">
-                    Open the calendar
+                  <ButtonLink href="/library/upload" variant="outline" size="sm">
+                    Upload videos
+                  </ButtonLink>
+                ) : p.status === "ready" && unsorted > 0 ? (
+                  <ButtonLink href="/library/sort" variant="solid" size="sm">
+                    Sort your library ({unsorted})
                   </ButtonLink>
                 ) : (
                   <ButtonLink href={libraryUrl({ status: "all" })} variant="outline" size="sm">
@@ -238,7 +241,7 @@ async function renderLibrary(p: ReturnType<typeof parseLibraryParams>, sp: Await
       )}
 
       {focusId && !open ? <FocusScroll targetId={`clip-${focusId}`} /> : null}
-      {open ? <ClipDialog clip={open} touch={touch} uses={uses} folders={foldersOn ? folders.map((f) => f.folder) : null} closeHref={libraryUrl({ ...p, clip: null })} back={libraryUrl(p)} /> : null}
+      {open ? <ClipDialog clip={open} uses={uses} folders={foldersOn ? folders.map((f) => f.folder) : null} closeHref={libraryUrl({ ...p, clip: null })} back={libraryUrl(p)} /> : null}
     </AppFrame>
   );
 }

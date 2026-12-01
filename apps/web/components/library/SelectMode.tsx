@@ -4,11 +4,12 @@ import { useCallback, useEffect, useRef, useState, useTransition, type ReactNode
 import { addToCalendarForm, moveFolderForm } from "../../app/library/form-actions.js";
 import { previewAddToCalendarAction } from "../../app/library/actions.js";
 import type { AddPlan } from "../../lib/library/add-to-calendar.js";
+import { calendarLockNote } from "../../lib/library/screen.js";
 import { PLATFORM_NAME } from "../../lib/platforms/view.js";
 import { Button, Checkbox, cx, Dialog, Input, InlineNotice, Select } from "../ui/index.js";
 
 const PLATFORMS = ["instagram", "youtube", "tiktok"] as const;
-const SKIP_TEXT = { duplicate: "already planned or posted there within a week", "no-slot": "no open slot in the next 7 days", unavailable: "not available (no clean file, or hidden)" } as const;
+const SKIP_TEXT = { duplicate: "already planned or posted there within a week", "no-slot": "no open slot in the next 7 days", unavailable: "not available (no clean file, or hidden)", locked: "already posted, archived or a raw take" } as const;
 
 const pickBoxes = (root: ParentNode) => Array.from(root.querySelectorAll<HTMLInputElement>('input[type="checkbox"][name="pick"]'));
 
@@ -20,9 +21,15 @@ const pickBoxes = (root: ParentNode) => Array.from(root.querySelectorAll<HTMLInp
 export function SelectShell({ children, folders, canMove, back, doneHref }: { children: ReactNode; folders: string[]; canMove: boolean; back: string; doneHref: string }) {
   const root = useRef<HTMLDivElement>(null);
   const [ids, setIds] = useState<string[]>([]);
+  /** Picked clips that can't go on the calendar (posted, archived or a raw take): the cards carry `data-lock`. */
+  const [locked, setLocked] = useState(0);
   const [dialog, setDialog] = useState<null | "move" | "add">(null);
 
-  const recount = useCallback(() => setIds(root.current ? pickBoxes(root.current).filter((b) => b.checked).map((b) => b.value) : []), []);
+  const recount = useCallback(() => {
+    const on = root.current ? pickBoxes(root.current).filter((b) => b.checked) : [];
+    setIds(on.map((b) => b.value));
+    setLocked(on.filter((b) => b.dataset.lock).length);
+  }, []);
   useEffect(() => {
     const el = root.current;
     if (!el) return;
@@ -35,15 +42,18 @@ export function SelectShell({ children, folders, canMove, back, doneHref }: { ch
       {children}
       <div className="fixed inset-x-0 bottom-0 z-30 border-t border-ds-line bg-ds-card pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 shadow-ds-pop">
         <div className="mx-auto flex w-full max-w-[var(--ds-max)] flex-wrap items-center gap-2 px-[var(--ds-gutter)]">
-          <p role="status" aria-live="polite" className="ds-num mr-auto min-w-0 text-[15px] font-semibold text-ds-text">
-            {ids.length} selected
-          </p>
+          <div className="mr-auto min-w-0">
+            <p role="status" aria-live="polite" className="ds-num text-[15px] font-semibold text-ds-text">
+              {ids.length} selected
+            </p>
+            {calendarLockNote(ids.length, locked) ? <p className="ds-helper">{calendarLockNote(ids.length, locked)}</p> : null}
+          </div>
           {canMove ? (
             <Button variant="outline" size="sm" disabled={ids.length === 0} onClick={() => setDialog("move")}>
               Move to folder…
             </Button>
           ) : null}
-          <Button size="sm" disabled={ids.length === 0} onClick={() => setDialog("add")}>
+          <Button size="sm" disabled={ids.length === 0 || locked === ids.length} onClick={() => setDialog("add")}>
             Add to calendar…
           </Button>
           <a href={doneHref} className="inline-flex min-h-11 items-center px-2 text-[15px] font-semibold text-ds-muted hover:text-ds-text">

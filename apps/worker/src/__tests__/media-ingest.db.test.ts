@@ -5,6 +5,7 @@ import { join } from "node:path";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { probeLocationTagKeys, type QaResult } from "@autopilot/media";
+import { findDeviceTagKeys } from "@autopilot/media";
 import { HAS_FFMPEG } from "../../../../packages/media/src/__tests__/ffmpeg-available.js";
 import { makeClip } from "../../../../packages/media/src/__tests__/synthetic-clips.js";
 import { completeUpload, putPart, startUpload } from "../../../web/lib/uploads/data.js";
@@ -16,7 +17,11 @@ import {
   INGEST_INTERRUPTED,
   INGEST_STORAGE_ALERT,
   LOCATION_SURVIVED,
+  drainMediaIngest,
+  createMediaIngestDrainer,
   runMediaIngestOnce,
+  runMediaQaOnce,
+  startMediaIngestListener,
   stripUpload,
   UPLOAD_NEVER_FINISHED,
   type IngestRunner,
@@ -42,22 +47,29 @@ const fakeQa = (issues: object[] = []) =>
     checkedAt: "2026-11-26T00:00:00Z",
   }) as unknown as QaResult;
 
-function fakeRunner(over: Partial<IngestRunner> = {}): IngestRunner & { stripped: number } {
+/** A fake runner that counts what it is asked to run (the real runner = 1 remux + 1 ffprobe-of-clean + 1 poster+fp ffmpeg before done; QA only afterwards). */
+function fakeRunner(over: Partial<IngestRunner> = {}): IngestRunner & { stripped: number; calls: string[] } {
   const r = {
     stripped: 0,
+    calls: [] as string[],
     async strip(input: string, out: string) {
       r.stripped++;
+      r.calls.push("strip");
       copyFileSync(input, out);
       return { capturedAt: "2026-11-20T10:00:00.000Z" };
     },
-    async locationKeys() {
-      return [];
+    async probeClean() {
+      r.calls.push("probeClean");
+      return { probe: fakeQa().probe, locationKeys: [] as string[], deviceKeys: [] as string[] };
+    },
+    async posterAndFingerprint(_p: string, jpg: string) {
+      r.calls.push("posterAndFingerprint");
+      writeFileSync(jpg, "jpg");
+      return { posterOk: true, fingerprint: null as string | null };
     },
     async qa() {
+      r.calls.push("qa");
       return fakeQa([FROZEN]);
-    },
-    async poster(_p: string, jpg: string) {
-      writeFileSync(jpg, "jpg");
     },
     ...over,
   };
@@ -100,8 +112,10 @@ describe.skipIf(!url)("media-ingest job (db, fake storage + runner)", () => {
     const id = await uploaded(`bytes-a-${run}`, { relPath: `Training 2026/Upper body/clip-${run}.mov` });
     const key = (await row(id)).r2_key;
     expect(storage.objects.has(key)).toBe(true);
-    const r = await ingest([id]);
+    const runner = fakeRunner();
+    const r = await ingest([id], runner);
     expect(r).toEqual({ kind: "done", uploadId: id, mediaId: expect.any(String) });
+    expect(runner.calls).toEqual(["strip", "probeClean", "posterAndFingerprint"]); // no QA before done
     const u = await row(id);
     expect(u).toMatchObject({ status: "done", error: null, s3_upload_id: null });
     expect(u.finished_at).not.toBeNull();
@@ -114,7 +128,18 @@ describe.skipIf(!url)("media-ingest job (db, fake storage + runner)", () => {
     expect(JSON.stringify(m)).not.toContain("Training 2026");
     expect(storage.objects.has(m.r2_key)).toBe(true);
     expect(storage.objects.has(key)).toBe(false);
-    expect((await db.query("select status, ops from media_fixes where media_id = $1", [m.id])).rows).toEqual([{ status: "queued", ops: ["trim"] }]);
+    // QA is a placeholder until the background step runs; no fix is queued yet.
+    expect(m.qa_checked_at).toBeNull();
+    expect(m.qa).toMatchObject({ version: 2, pending: true, issues: [] });
+    expect((await db.query("select 1 from media_fixes where media_id = $1", [m.id])).rows).toEqual([]);
+    // Background QA: real result stored; no fix is queued (Touch-up was removed in S1.5).
+    expect(await runMediaQaOnce({ db, storage, runner, hasFfmpeg: async () => true, log: quiet, onlyMediaIds: [m.id] })).toEqual({ kind: "checked", mediaId: m.id });
+    expect(runner.calls.slice(-1)).toEqual(["qa"]);
+    const after = (await db.query("select qa, qa_checked_at from media where id = $1", [m.id])).rows[0];
+    expect(after.qa_checked_at).not.toBeNull();
+    expect(after.qa.pending).toBeUndefined();
+    expect((await db.query("select 1 from media_fixes where media_id = $1", [m.id])).rows).toEqual([]);
+    expect(await runMediaQaOnce({ db, storage, runner, hasFfmpeg: async () => true, log: quiet, onlyMediaIds: [m.id] })).toEqual({ kind: "idle" });
   });
 
   it("duplicate: same clean bytes → 'duplicate' pointing at the existing clip, no second media row, raw deleted", async () => {
@@ -135,7 +160,7 @@ describe.skipIf(!url)("media-ingest job (db, fake storage + runner)", () => {
   it("failure: plain reason, no media row, raw kept 24 h, then the cleanup deletes it", async () => {
     const id = await uploaded(`bytes-fail-${run}`);
     const key = (await row(id)).r2_key;
-    const r = await ingest([id], fakeRunner({ qa: async () => Promise.reject(new Error("/secret/path broke")) }));
+    const r = await ingest([id], fakeRunner({ probeClean: async () => Promise.reject(new Error("/secret/path broke")) }));
     expect(r).toEqual({ kind: "failed", uploadId: id, reason: INGEST_FAILED });
     expect(await row(id)).toMatchObject({ status: "failed", error: INGEST_FAILED, media_id: null });
     expect(storage.objects.has(key)).toBe(true);
@@ -151,7 +176,7 @@ describe.skipIf(!url)("media-ingest job (db, fake storage + runner)", () => {
   it("a location tag that survives the strip → failed, nothing stored, no media row", async () => {
     const id = await uploaded(`bytes-loc-${run}`);
     const before = storage.calls.filter((c) => c === "upload").length;
-    const r = await ingest([id], fakeRunner({ locationKeys: async () => ["com.apple.quicktime.location.ISO6709"] }));
+    const r = await ingest([id], fakeRunner({ probeClean: async () => ({ probe: fakeQa().probe, locationKeys: ["com.apple.quicktime.location.ISO6709"], deviceKeys: [] }) }));
     expect(r).toEqual({ kind: "failed", uploadId: id, reason: LOCATION_SURVIVED });
     expect(await row(id)).toMatchObject({ status: "failed", error: LOCATION_SURVIVED, media_id: null });
     expect(storage.calls.filter((c) => c === "upload").length).toBe(before);

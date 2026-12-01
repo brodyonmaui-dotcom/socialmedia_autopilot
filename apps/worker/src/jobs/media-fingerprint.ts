@@ -8,9 +8,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fingerprintFromFrames } from "@autopilot/core";
 import { storeFingerprint } from "@autopilot/db";
-import { grabFingerprintFrames, hasBinary } from "@autopilot/media";
+import { grabPosterAndFingerprintFrames, hasBinary, withFfmpeg } from "@autopilot/media";
 import type PgBoss from "pg-boss";
-import type { MediaStorage, Queryable } from "./media-fix.js";
+import type { MediaStorage, Queryable } from "./media-common.js";
 
 export const MEDIA_FINGERPRINT_QUEUE = "media-fingerprint";
 export const FINGERPRINT_PER_TICK = 20;
@@ -18,10 +18,23 @@ export const FINGERPRINT_PER_TICK = 20;
 /** The stored fingerprint text for a local clean file, or null (unreadable / too short / too flat). Never throws. */
 export async function fingerprintFile(path: string, durationS?: number | null): Promise<string | null> {
   try {
-    const g = await grabFingerprintFrames(path, { durationS });
+    const g = await grabPosterAndFingerprintFrames(path, { durationS }); // one ffmpeg process (falls back to one per frame)
     return fingerprintFromFrames(g.durationS, g.frames);
   } catch {
     return null;
+  }
+}
+
+/**
+ * Ingest: the poster JPEG (written to `posterOut`) AND the fingerprint from ONE ffmpeg process. The fingerprint is
+ * byte-identical to `fingerprintFile`'s for the same file. Never throws: no poster = posterOk false, no fingerprint = null.
+ */
+export async function posterAndFingerprintFile(path: string, posterOut: string, durationS?: number | null): Promise<{ posterOk: boolean; fingerprint: string | null }> {
+  try {
+    const g = await grabPosterAndFingerprintFrames(path, { durationS, posterOut });
+    return { posterOk: g.posterOk, fingerprint: fingerprintFromFrames(g.durationS, g.frames) };
+  } catch {
+    return { posterOk: false, fingerprint: null };
   }
 }
 
@@ -84,7 +97,8 @@ export async function runMediaFingerprintOnce(d: MediaFingerprintDeps): Promise<
     try {
       const file = join(tmp, "clip.mp4");
       await d.storage.download(row.r2_key, file);
-      const fp = await (d.fingerprint ?? fingerprintFile)(file, row.duration_s == null ? null : Number(row.duration_s));
+      const dur = row.duration_s == null ? null : Number(row.duration_s);
+      const fp = await withFfmpeg("background", () => (d.fingerprint ?? fingerprintFile)(file, dur));
       await storeFingerprint(d.db, row.id, fp);
       if (fp) s.done++;
       else s.empty++;

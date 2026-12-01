@@ -1,14 +1,13 @@
 /**
- * Pure view logic for the v3 Library (/library) and Touch-up (/library/touch-up) screens. No DB, no React:
+ * Pure view logic for the v3 Library (/library) screen. No DB, no React:
  * pages pass the loaders' rows in (lib/library/data.ts) and render what comes out. Tested in
  * __tests__/screen.test.ts.
  */
-import { localClock12, localDate, weekFolderLabel, type Platform } from "@autopilot/core";
+import { isSchedulable, localClock12, localDate, VIDEO_TYPE_LABELS, weekFolderLabel, type Lifecycle, type MediaRole, type Platform, type VideoType } from "@autopilot/core";
 import { dayLabel } from "../batches/view-model.js";
 import { batchRedirect, mondayOf } from "../calendar/model.js";
 import { PLATFORM_NAME } from "../platforms/view.js";
-import { LIBRARY_SORTS, LIBRARY_STATUSES, type ClipUse, type FixStats, type FixState, type LibraryClip, type LibrarySort, type LibraryStatus, type PlatformMark, type TouchUpClip } from "./data.js";
-import type { FixOp } from "./qa-issues.js";
+import { LIBRARY_SORTS, LIBRARY_STATUSES, type ClipUse, type LibraryClip, type LibrarySort, type LibraryStatus, type PlatformMark } from "./data.js";
 import { tagLabel } from "./qa-issues.js";
 
 type Raw = string | string[] | undefined;
@@ -28,7 +27,7 @@ export interface LibraryParams {
   /** Media id whose Dialog is open. */
   clip: string | null;
   group: LibraryGroup;
-  /** Status chip; "ready" (Ready to schedule) by default. */
+  /** Lifecycle chip; "ready" by default. */
   status: LibraryStatus;
   sort: LibrarySort;
   /** Select mode: checkboxes on the cards and the bottom bar. */
@@ -124,10 +123,10 @@ export function groupOptions(p: LibraryParams, folders = true): FilterOption[] {
 
 // ---------- Status chips, sort, per-platform marks ----------
 
-export const STATUS_LABEL: Record<LibraryStatus, string> = { ready: "Ready to schedule", scheduled: "Scheduled", posted: "Posted", all: "All" };
+export const STATUS_LABEL: Record<LibraryStatus, string> = { unsorted: "Unsorted", ready: "Ready", scheduled: "Scheduled", posted: "Posted", archived: "Archived", raw: "Raw takes", all: "All" };
 export const SORT_LABEL: Record<LibrarySort, string> = { newest: "Newest", oldest: "Oldest", longest: "Longest", shortest: "Shortest" };
 
-/** The four status chips with counts; changing one drops the page cursor and any open dialog (select mode stays). */
+/** The lifecycle chips with counts; changing one drops the page cursor and any open dialog (select mode stays). */
 export function statusChips(p: LibraryParams, counts: Record<LibraryStatus, number>): Array<{ status: LibraryStatus; label: string; count: number; href: string; current: boolean }> {
   const base = { ...p, cursor: null, clip: null, focus: null };
   return LIBRARY_STATUSES.map((status) => ({ status, label: STATUS_LABEL[status], count: counts[status], href: libraryUrl({ ...base, status }), current: p.status === status }));
@@ -149,11 +148,53 @@ export function markText(m: PlatformMark, timeZone: string): string {
 
 /** Empty-state words per status chip. */
 export const EMPTY_BY_STATUS: Record<LibraryStatus, { title: string; body: string }> = {
-  ready: { title: "Nothing ready to schedule", body: "Every clip is already in the calendar. Pick All to see them." },
+  unsorted: { title: "Everything is sorted", body: "New uploads show up here until you file them." },
+  ready: { title: "Nothing marked ready", body: "File clips as Ready to post in Sort your library, or approve an edit." },
   scheduled: { title: "Nothing scheduled", body: "Clips with an upcoming post show up here." },
-  posted: { title: "Nothing posted yet", body: "Clips that went out show up here." },
-  all: { title: "No clips yet", body: "Drop renders into the editor folder. They show up here after the next ingest." },
+  posted: { title: "Nothing posted yet", body: "Clips that went out, or that you filed as Posted already, show up here." },
+  archived: { title: "Nothing archived", body: "Clips you archive are kept here, out of the way." },
+  raw: { title: "No raw takes", body: "Raw takes waiting to be edited show up here." },
+  all: { title: "No clips yet", body: "Upload videos from your phone. They show up here once processing is done." },
 };
+
+// ---------- Lifecycle badges and the calendar lock ----------
+
+/** The word on a card for where the clip is. A raw take says so before anything else. */
+export function lifecycleLabel(c: Pick<LibraryClip, "lifecycle" | "role">): string {
+  if (c.role === "raw") return c.lifecycle === "used" ? "Raw, edited" : "Raw take";
+  const L: Record<Lifecycle, string> = { new: "Unsorted", review: "In review", ready: "Ready", scheduled: "Scheduled", posted: "Posted", archived: "Archived", used: "Used" };
+  return L[c.lifecycle];
+}
+
+export interface ClipBadge {
+  code: string;
+  label: string;
+  tone: "neutral" | "accent";
+}
+
+/** Lifecycle (Ready in the accent) then the video type, for a card's first row. */
+export function clipBadges(c: Pick<LibraryClip, "lifecycle" | "role" | "videoType">): ClipBadge[] {
+  const out: ClipBadge[] = [{ code: "lifecycle", label: lifecycleLabel(c), tone: c.role === "final" && c.lifecycle === "ready" ? "accent" : "neutral" }];
+  if (c.videoType) out.push({ code: "type", label: VIDEO_TYPE_LABELS[c.videoType as VideoType], tone: "neutral" });
+  return out;
+}
+
+/** Why "Add to calendar" is off for this clip (posted, archived, used or a raw take), else null. The database refuses these anyway. */
+export function calendarLockReason(c: Pick<LibraryClip, "lifecycle" | "role">): string | null {
+  if (isSchedulable(c.role as MediaRole, c.lifecycle)) return null;
+  if (c.role === "raw") return "A raw take: edit it first";
+  if (c.lifecycle === "posted") return "Already posted";
+  if (c.lifecycle === "archived") return "Archived";
+  if (c.lifecycle === "review") return "Waiting for your review";
+  return "Not available to schedule";
+}
+
+/** The note under the select bar about the picked clips that can't go on the calendar, or null. */
+export function calendarLockNote(picked: number, locked: number): string | null {
+  if (locked === 0) return null;
+  if (locked === picked) return picked === 1 ? "This clip is posted, archived or a raw take, so it can't go on the calendar." : "These clips are posted, archived or raw takes, so they can't go on the calendar.";
+  return `${locked} of ${picked} are posted, archived or raw takes and will be skipped.`;
+}
 
 export interface ClipSection<T> {
   key: string;
@@ -236,195 +277,39 @@ export function cardTags(c: Pick<LibraryClip, "flagged" | "tags">, max = 2): Arr
 
 /** Accessible name for a library card: label, length, schedule, tags. */
 export function clipAriaLabel(c: LibraryClip): string {
-  const parts = [c.label, durationText(c.durationS), scheduledShort(c.usedIn)?.replace("×", " times"), ...cardTags(c, 9).map((t) => t.label)];
+  const parts = [c.label, lifecycleLabel(c), durationText(c.durationS), scheduledShort(c.usedIn)?.replace("×", " times"), ...cardTags(c, 9).map((t) => t.label)];
   return parts.filter(Boolean).join(", ");
-}
-
-/** Bytes → "18.4 MB" (decimal units, like the phone's Files app). */
-export function sizeText(bytes: number | null | undefined): string | null {
-  if (bytes == null || !Number.isFinite(bytes) || bytes < 0) return null;
-  if (bytes < 1e6) return `${Math.max(1, Math.round(bytes / 1e3))} KB`;
-  if (bytes < 1e9) return `${(bytes / 1e6).toFixed(1)} MB`;
-  return `${(bytes / 1e9).toFixed(2)} GB`;
-}
-
-/** Integrated loudness → "−14.0 LUFS" (true minus sign); null → "No level". */
-export function loudnessText(lufs: number | null | undefined): string {
-  if (lufs == null || !Number.isFinite(lufs)) return "No level";
-  return `${lufs < 0 ? "−" : ""}${Math.abs(lufs).toFixed(1)} LUFS`;
-}
-
-/** The three facts under a before / after thumb. Unknown stats → dashes, never zeros. */
-export function statsFacts(s: FixStats | null): Array<{ label: string; value: string }> {
-  return [
-    { label: "Length", value: (s && durationText(s.durationS)) ?? "–" },
-    { label: "Loudness", value: s ? loudnessText(s.loudnessLufs) : "–" },
-    { label: "Size", value: (s && sizeText(s.sizeBytes)) ?? "–" },
-  ];
-}
-
-// ---------- Touch-up ----------
-
-/** "1 clip needs a touch-up" / "5 clips need a touch-up". */
-export function touchUpHeadline(n: number): string {
-  return n === 1 ? "1 clip needs a touch-up" : `${n} clips need a touch-up`;
-}
-
-/** What each fix step does, in plain words (the Fix all dialog and the card's "Fix it will…"). */
-export const OP_TEXT: Record<FixOp, string> = {
-  trim: "Trim the frozen or black ends",
-  "remove-gaps": "Remove the silent pauses",
-  reencode: "Re-save it in a format every platform takes",
-  pad: "Fill it out to full 9:16",
-  loudness: "Even out the sound level",
-  strip: "Remove location and phone details",
-};
-
-/** Short names for `fix` issues (Fix all counts). */
-const ISSUE_NAME: Record<string, string> = {
-  "frozen-head": "Frozen start",
-  "frozen-tail": "Frozen end",
-  "black-head": "Black start",
-  "black-tail": "Black end",
-  "frozen-middle": "Mostly still",
-  loudness: "Sound level",
-  format: "File format",
-  rotation: "Rotation",
-  aspect: "Not quite 9:16",
-  metadata: "Location or phone details",
-};
-export const issueName = (code: string) => ISSUE_NAME[code] ?? cap(code.replace(/-/g, " "));
-
-/** A clip "Fix all" would queue: something fixable and no open fix (none yet, or the last one failed). */
-export function canQueue(c: Pick<TouchUpClip, "fixOps" | "fix">): boolean {
-  return c.fixOps.length > 0 && (c.fix.state === "none" || c.fix.state === "failed");
-}
-
-export interface FixAllPlan {
-  /** Media ids to send (exactly the clips listed). */
-  ids: string[];
-  /** Per fixable issue: how many of those clips have it. Largest first. */
-  issues: Array<{ code: string; name: string; n: number }>;
-  /** The steps that will run across them, in fix order. */
-  steps: string[];
-}
-
-export function fixAllPlan(clips: readonly TouchUpClip[]): FixAllPlan {
-  const take = clips.filter(canQueue);
-  const counts = new Map<string, number>();
-  const ops = new Set<FixOp>();
-  for (const c of take) {
-    for (const o of c.fixOps) ops.add(o);
-    for (const i of c.issues) if (i.fixable) counts.set(i.code, (counts.get(i.code) ?? 0) + 1);
-  }
-  return {
-    ids: take.map((c) => c.mediaId),
-    issues: [...counts.entries()].map(([code, n]) => ({ code, name: issueName(code), n })).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name)),
-    steps: (Object.keys(OP_TEXT) as FixOp[]).filter((o) => ops.has(o)).map((o) => OP_TEXT[o]),
-  };
-}
-
-export type CardStage = "fix" | "unfixable" | "fixing" | "review" | "failed";
-
-/** Which block a Touch-up card shows. */
-export function cardStage(c: Pick<TouchUpClip, "fixOps" | "fix">): CardStage {
-  switch (c.fix.state) {
-    case "queued":
-    case "running":
-      return "fixing";
-    case "done":
-      return "review";
-    case "failed":
-      return "failed";
-    default:
-      return c.fixOps.length ? "fix" : "unfixable";
-  }
-}
-
-const STAGE_ORDER: Record<CardStage, number> = { review: 0, failed: 1, fix: 2, fixing: 3, unfixable: 4 };
-
-/** Card order: decisions first (a fix to review, a failed fix), then what Fix it can do, then work in progress, then re-exports. Stable within a stage (newest first from the loader). */
-export function touchUpOrder<T extends Pick<TouchUpClip, "fixOps" | "fix">>(clips: readonly T[]): T[] {
-  return clips.map((c, i) => ({ c, i })).sort((a, b) => STAGE_ORDER[cardStage(a.c)] - STAGE_ORDER[cardStage(b.c)] || a.i - b.i).map((x) => x.c);
-}
-
-/** "Fixing…" sub-line: what it is doing, in order. */
-export function fixingText(f: FixState): string {
-  if (f.state !== "queued" && f.state !== "running") return "";
-  const what = f.ops.filter((o) => o !== "strip").map((o) => OP_TEXT[o].toLowerCase());
-  const head = f.state === "queued" ? "Waiting its turn" : "Working on it";
-  return what.length ? `${head}: ${what.join(", ")}.` : `${head}.`;
 }
 
 // ---------- Result notes (after a form action, via the URL) ----------
 
 /** Reasons the actions return; anything else shows a generic line (a URL can't inject text). */
-const REASONS = new Set(["unknown clip", "folder name is empty", "folder name can't contain slashes", "folder name is longer than 60 characters", "folder name has invalid characters", "folder must be text", "no clips selected", "something went wrong", "this fix isn't ready to keep", "unknown fix", "this fix can't be discarded", "unknown clip or issue", "folders need a database update", "no platform chosen", "nothing was added"]);
+const REASONS = new Set(["unknown clip", "folder name is empty", "folder name can't contain slashes", "folder name is longer than 60 characters", "folder name has invalid characters", "folder must be text", "no clips selected", "something went wrong", "folders need a database update", "no platform chosen", "nothing was added"]);
 
 export type NoteParams = Record<string, string | number>;
 
-export function noteParams(r:
-  | { kind: "queued"; queued: number; already: number; skipped: number }
-  | { kind: "kept"; repointed: number; stayed: number }
-  | { kind: "keptall"; kept: number; stayed: number; failed: number; stillFixing?: number; cantFix?: number }
-  | { kind: "original" }
-  | { kind: "dismissed" }
-  | { kind: "moved" }
-  | { kind: "error"; reason: string }): NoteParams {
-  switch (r.kind) {
-    case "queued":
-      return { done: "queued", n: r.queued, already: r.already, skipped: r.skipped };
-    case "kept":
-      return { done: "kept", moved: r.repointed, stayed: r.stayed };
-    case "keptall":
-      return { done: "keptall", n: r.kept, stayed: r.stayed, failed: r.failed, fixing: r.stillFixing ?? 0, cant: r.cantFix ?? 0 };
-    case "error":
-      return { done: "error", reason: r.reason.slice(0, 60) };
-    default:
-      return { done: r.kind };
-  }
+export function noteParams(r: { kind: "moved" } | { kind: "error"; reason: string }): NoteParams {
+  return r.kind === "error" ? { done: "error", reason: r.reason.slice(0, 60) } : { done: r.kind };
 }
 
 /** `back` + the note params (replacing any earlier note). `back` must be a library path. */
 export function withNote(back: string, note: NoteParams): string {
   const url = new URL(safeBack(back), "http://x");
-  for (const k of ["done", "n", "already", "skipped", "moved", "stayed", "failed", "fixing", "cant", "reason"]) url.searchParams.delete(k);
+  for (const k of ["done", "n", "reason"]) url.searchParams.delete(k);
   for (const [k, v] of Object.entries(note)) url.searchParams.set(k, String(v));
   return `${url.pathname}${url.search}`;
 }
 
-/** Only same-app library paths; anything else falls back to Touch-up. */
-export function safeBack(raw: unknown, fallback = "/library/touch-up"): string {
-  return typeof raw === "string" && /^\/library(?:\/touch-up)?(?:[?#]|$)/.test(raw) && !raw.includes("//") ? raw.slice(0, 600) : fallback;
+/** Only same-app library paths; anything else falls back to the Library. */
+export function safeBack(raw: unknown, fallback = "/library"): string {
+  return typeof raw === "string" && /^\/library(?:[?#]|$)/.test(raw) && !raw.includes("//") ? raw.slice(0, 600) : fallback;
 }
-
-const int = (v: Raw) => {
-  const n = Number(first(v));
-  return Number.isInteger(n) && n >= 0 && n < 10_000 ? n : 0;
-};
 
 /** The note line for `?done=…`, or null. */
 export function resultNote(sp: Record<string, Raw>): { tone: "info" | "danger"; text: string } | null {
   switch (first(sp.done)) {
-    case "queued": {
-      const n = int(sp.n);
-      const already = int(sp.already);
-      const skipped = int(sp.skipped);
-      const parts = [n ? `Fixing ${plural(n, "clip")}. Originals are kept.` : "Nothing new to fix."];
-      if (already) parts.push(already === 1 ? "1 was already being fixed." : `${already} were already being fixed.`);
-      if (skipped) parts.push(skipped === 1 ? "1 has nothing Fix it can change." : `${skipped} have nothing Fix it can change.`);
-      return { tone: "info", text: parts.join(" ") };
-    }
-    case "kept":
-      return { tone: "info", text: keepFixNote(int(sp.moved), int(sp.stayed)) };
-    case "keptall":
-      return { tone: int(sp.failed) && !int(sp.n) ? "danger" : "info", text: keepAllNote(int(sp.n), int(sp.stayed), int(sp.failed), int(sp.fixing), int(sp.cant)) };
-    case "original":
-      return { tone: "info", text: "Kept the original. The fixed copy is hidden, not deleted." };
     case "moved":
       return { tone: "info", text: "Moved. The clip's folder is updated." };
-    case "dismissed":
-      return { tone: "info", text: "Dismissed. It won't count as needing a touch-up." };
     case "error": {
       const r = first(sp.reason) ?? "";
       return { tone: "danger", text: `That didn't work: ${REASONS.has(r) ? r : "something went wrong"}. Nothing was changed.` };
@@ -432,34 +317,4 @@ export function resultNote(sp: Record<string, Raw>): { tone: "info" | "danger"; 
     default:
       return null;
   }
-}
-
-/** "Kept the fix. 2 draft posts now use it; 1 approved post stays on the original." */
-export function keepFixNote(moved: number, stayed: number): string {
-  const a = moved === 0 ? "No draft posts used this clip" : moved === 1 ? "1 draft post now uses it" : `${moved} draft posts now use it`;
-  const b = stayed === 0 ? "" : stayed === 1 ? "; 1 approved post stays on the original" : `; ${stayed} approved posts stay on the original`;
-  return `Kept the fix. ${a}${b}.`;
-}
-
-/** "Kept 5 · 2 posts stay on the original (already approved) · 1 couldn't be kept" */
-export function keepAllNote(kept: number, stayed: number, failed: number, stillFixing = 0, cantFix = 0): string {
-  const parts = [kept ? `Kept ${kept}` : "Nothing to keep"];
-  if (stayed) parts.push(`${stayed === 1 ? "1 post stays" : `${stayed} posts stay`} on the original (already approved)`);
-  if (failed) parts.push(`${failed} couldn't be kept`);
-  if (stillFixing) parts.push(`${stillFixing} still fixing`);
-  if (cantFix) parts.push(`${cantFix} can't be fixed automatically`);
-  return parts.join(" · ");
-}
-
-/** "Fixing 3 of 8 · about 1 a minute" (empty when nothing is pending). */
-export function fixProgressText(pending: number, done: number): string {
-  return pending > 0 ? `Fixing ${pending} of ${pending + done} · about 1 a minute` : "";
-}
-
-/** `/touch-up?x=1` → `/library/touch-up?x=1` (old route, query kept). */
-export function touchUpRedirect(sp: Record<string, Raw>): string {
-  const s = new URLSearchParams();
-  for (const [k, v] of Object.entries(sp)) for (const x of Array.isArray(v) ? v : v == null ? [] : [v]) s.append(k, x);
-  const q = s.toString();
-  return q ? `/library/touch-up?${q}` : "/library/touch-up";
 }

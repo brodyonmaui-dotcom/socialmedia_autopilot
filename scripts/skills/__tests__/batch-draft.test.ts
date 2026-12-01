@@ -66,14 +66,18 @@ describe("checkDraft", () => {
 });
 
 describe("createDraftBatch", () => {
-  /** `dups`: "mediaId|platform" pairs the duplicate-clip query reports as already on that platform. */
-  function fakeClient(mediaIds: string[], archived: string[] = [], dups: string[] = []) {
+  /**
+   * `dups`: "mediaId|platform" pairs the duplicate-clip query reports as already on that platform.
+   * `lifecycles`: mediaId → lifecycle for clips that aren't plainly "ready"; `raws`: ids that are raw takes (migration 0019).
+   */
+  function fakeClient(mediaIds: string[], archived: string[] = [], dups: string[] = [], lifecycles: Record<string, string> = {}, raws: string[] = []) {
     const calls: Array<{ sql: string; params?: unknown[] }> = [];
     return {
       calls,
       async query(sql: string, params?: unknown[]) {
         calls.push({ sql, params });
-        if (sql.startsWith("select id, status from media")) return { rows: mediaIds.map((id) => ({ id, status: archived.includes(id) ? "archived" : "ready" })) };
+        if (sql.startsWith("select id, status, role, lifecycle from media"))
+          return { rows: mediaIds.map((id) => ({ id, status: archived.includes(id) ? "archived" : "ready", role: raws.includes(id) ? "raw" : "final", lifecycle: lifecycles[id] ?? "ready" })) };
         if (sql.startsWith("insert into batches")) return { rows: [{ id: "batch-1" }] };
         // F26 A recentVideoUse: the uses query (media ids + platforms as arrays); the media index is empty here.
         if (/from batch_items bi\s+where bi\.media_id = any\(\$1::uuid\[\]\) and bi\.platform = any\(\$2::text\[\]\)/.test(sql)) {
@@ -147,6 +151,17 @@ describe("createDraftBatch", () => {
     const c = fakeClient(ids, [ids[0]!]);
     await expect(createDraftBatch(c, ready(), { now })).rejects.toThrow(/archived/);
     expect(c.calls.some((x) => x.sql.startsWith("insert"))).toBe(false);
+  });
+
+  it("refuses a clip that is already posted (or a raw take) and writes nothing; new, ready and scheduled clips pass", async () => {
+    const ids = sample.items.map((i) => i.mediaId);
+    const posted = fakeClient(ids, [], [], { [ids[0]!]: "posted" });
+    await expect(createDraftBatch(posted, ready(), { now })).rejects.toThrow(/already posted, archived or raw takes/);
+    expect(posted.calls.some((x) => x.sql.startsWith("insert"))).toBe(false);
+    const raw = fakeClient(ids, [], [], {}, [ids[0]!]);
+    await expect(createDraftBatch(raw, ready(), { now })).rejects.toThrow(/already posted, archived or raw takes/);
+    const ok = fakeClient(ids, [], [], { [ids[0]!]: "new", [ids[1]!]: "scheduled" });
+    expect(await createDraftBatch(ok, ready(), { now })).toMatchObject({ items: 4 });
   });
 
   it("rolls back when an insert fails", async () => {

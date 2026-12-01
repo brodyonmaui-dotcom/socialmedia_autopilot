@@ -3,10 +3,13 @@
  * into parts, retry with backoff and the 2-files-at-a-time pool. No DOM, no network: tested in __tests__/upload-queue.test.ts.
  */
 
-export const VIDEO_EXT = ["mp4", "mov", "m4v"] as const;
+import { isVideoType, VIDEO_TYPE_LABELS, type MediaRole, type VideoType } from "@autopilot/core";
+
+export const VIDEO_EXT =["mp4", "mov", "m4v"] as const;
 export const MAX_FILE_BYTES = 2 * 1024 ** 3;
 export const MAX_FILES = 200;
 export const FILE_CONCURRENCY = 2;
+export const TOPIC_MAX = 120;
 export const PART_RETRIES = 3;
 
 export interface PickedFile {
@@ -131,6 +134,8 @@ export interface RowView {
   status: RowStatus;
   /** 0..1 while uploading. */
   progress: number;
+  videoType?: VideoType | null;
+  role?: MediaRole;
 }
 
 /** "Waiting", "Uploading 45%", "Processing", "Done", "Duplicate", "Failed", "Already in your library"… */
@@ -174,3 +179,69 @@ export function rowStatusFromServer(s: string): RowStatus {
 
 /** Rows to check on the 5-second poll: the ones the worker is processing. */
 export const needsPolling = (rows: ReadonlyArray<{ status: RowStatus; uploadId?: string }>): string[] => rows.filter((r) => r.status === "processing" && r.uploadId).map((r) => r.uploadId!);
+
+// ---- "New video" choices (S1.3 UI) ----------------------------------------------------------------------------
+
+export interface UploadChoices {
+  videoType: VideoType | null;
+  role: MediaRole;
+  topic: string;
+}
+
+export const DEFAULT_CHOICES: UploadChoices = { videoType: null, role: "final", topic: "" };
+export const CHOICES_KEY = "ap.upload.choices";
+export const PICK_TYPE_HINT = "Pick a type first";
+export const RAW_HELPER = "Kept as a raw take for auto-edit and Studio. It won't be scheduled as is.";
+export const KEEP_OPEN_HINT = "Keep this screen open until it says Done";
+export const PROXY_NOTICE = "Direct upload isn't set up yet, so this goes through the server (slower)";
+
+/** One line of at most TOPIC_MAX characters (line breaks become spaces). */
+export const cleanTopic = (t: string): string => t.replace(/[\r\n]+/g, " ").slice(0, TOPIC_MAX);
+
+/** What the device remembers: type and role only (never the topic). Bad or missing data gives the defaults. */
+export function parseSavedChoices(raw: string | null | undefined): UploadChoices {
+  try {
+    const v = JSON.parse(raw ?? "null") as { videoType?: unknown; role?: unknown } | null;
+    return { ...DEFAULT_CHOICES, videoType: v && isVideoType(v.videoType) ? v.videoType : null, role: v?.role === "raw" ? "raw" : "final" };
+  } catch {
+    return DEFAULT_CHOICES;
+  }
+}
+export const serializeChoices = (c: UploadChoices): string => JSON.stringify({ videoType: c.videoType, role: c.role });
+
+/** Whether Upload may start, and the hint to show while the type is missing. */
+export function startState(c: UploadChoices, selectedCount: number): { canStart: boolean; hint: string | null } {
+  if (!c.videoType) return { canStart: false, hint: PICK_TYPE_HINT };
+  return { canStart: selectedCount > 0, hint: null };
+}
+
+/** Direct = one file at a time (the engine runs 4 parts in parallel); proxy keeps the 2-file pool. */
+export const concurrencyFor = (proxy: boolean): number => (proxy ? FILE_CONCURRENCY : 1);
+
+/** "In your library as Workout" (+ " · raw take"); null until the row is Done. */
+export function doneNote(r: RowView): string | null {
+  if (r.status !== "done") return null;
+  const t = r.videoType ? VIDEO_TYPE_LABELS[r.videoType] : null;
+  if (!t) return r.role === "raw" ? "In your library · raw take" : "In your library";
+  return `In your library as ${t}${r.role === "raw" ? " · raw take" : ""}`;
+}
+
+export interface OverallRow {
+  status: RowStatus;
+  size: number;
+  progress: number;
+  /** Part of the current upload round. */
+  queued?: boolean;
+}
+
+const FINISHED_UPLOAD: ReadonlySet<RowStatus> = new Set(["processing", "done", "duplicate"]);
+
+/** "2 of 5 · 340 MB of 1.2 GB": files whose bytes are all sent, over the round's files and bytes. null when no round. */
+export function overallProgress(rows: readonly OverallRow[]): { done: number; total: number; fraction: number; text: string } | null {
+  const round = rows.filter((r) => r.queued);
+  if (round.length === 0) return null;
+  const total = round.reduce((n, r) => n + r.size, 0);
+  const sent = round.reduce((n, r) => n + (FINISHED_UPLOAD.has(r.status) ? r.size : r.status === "uploading" || r.status === "paused" ? r.size * r.progress : 0), 0);
+  const done = round.filter((r) => FINISHED_UPLOAD.has(r.status)).length;
+  return { done, total: round.length, fraction: total > 0 ? Math.min(1, sent / total) : 0, text: `${done} of ${round.length} · ${formatBytes(Math.round(sent))} of ${formatBytes(total)}` };
+}

@@ -18,13 +18,13 @@ export function posterAtSeconds(durationS: number): number {
  */
 export function posterArgs(input: string, output: string, atSeconds: number): string[] {
   const at = Number.isFinite(atSeconds) && atSeconds > 0 ? String(Math.round(atSeconds * 1000) / 1000) : "0";
+  return ["-y", "-ss", at, "-i", input, ...posterOutputArgs(output)];
+}
+
+/** The output half of `posterArgs` (everything after the input), so poster + fingerprint can share one ffmpeg process. */
+export function posterOutputArgs(output: string): string[] {
   const side = POSTER_LONG_SIDE;
   return [
-    "-y",
-    "-ss",
-    at,
-    "-i",
-    input,
     "-map_metadata",
     "-1",
     "-map_chapters",

@@ -2,7 +2,8 @@ import type { Pool } from "pg";
 import { addCalendarDays, assignSlots, localDate, localToUtc, PLATFORMS, type CadenceSettings, type Platform } from "@autopilot/core";
 import { loadCadence } from "@autopilot/db";
 import { parseEditorMeta } from "../batches/types.js";
-import { PLATFORM_SHORT } from "./view.js";
+
+const PLATFORM_SHORT: Record<Platform, string> = { instagram: "IG", youtube: "YT", tiktok: "TT", snapchat: "SC" };
 
 /** What re-slotting needs to know about one item (read from the DB, never from the form). */
 export interface SlotItem {

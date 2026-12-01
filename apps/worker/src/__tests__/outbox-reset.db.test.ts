@@ -12,7 +12,9 @@ import { PgOutboxStore, type OutboxPool } from "../jobs/outbox.js";
  * Dev-DB safety: the tick's clock is in 2099, so listDue/listStale would see every approved/publishing
  * row in the dev DB. The pool wrapper below drops every outbox row except this test's fixtures before
  * the engine sees it, and the fake adapter fails the test if it is ever handed another row. Fixtures
- * live in a far-future week (2099-02-09), are reset at the start, rejected at the end; nothing is deleted.
+ * live in a far-future week (2099-02-09), rejected at the end; nothing is deleted. Each row has its own clip (a
+ * clip that went out is posted and takes no new posts, migration 0019) and every run inserts fresh rows (a
+ * rejected item can't be revived), then moves them to approved: the state the creator's reset + re-approve leaves.
  */
 const url = process.env.DATABASE_URL;
 const WEEK = "2099-02-09";
@@ -40,29 +42,27 @@ describe.skipIf(!url)("outbox tick after an F11 reset + re-approve (db)", () => 
 
   beforeAll(async () => {
     pool = new pg.Pool({ connectionString: url, max: 3 });
-    const media = (await pool.query("select id from media where r2_key is not null order by created_at, id limit 1")).rows[0];
-    if (!media) throw new Error("seed the dev DB first (pnpm dev:seed): need media with an r2_key");
     const found = (await pool.query("select id from batches where week_start = $1 order by created_at, id limit 1", [WEEK])).rows[0];
     batchId = found?.id ?? (await pool.query("insert into batches (week_start, status) values ($1, 'draft') returning id", [WEEK])).rows[0].id;
-    await pool.query("update batch_items set status = 'rejected', approved_at = null, approved_session = null where batch_id = $1", [batchId]);
+    // Earlier runs' rows keep no platform ids: the engine excludes ids stored on nearby rows from findExisting (the old fixtures were reset in place).
+    await pool.query("update batch_items set status = 'rejected', approved_at = null, approved_session = null, platform_post_id = null, platform_post_url = null where batch_id = $1", [batchId]);
     await pool.query("update batches set status = 'approved', approved_at = now(), updated_at = now() where id = $1", [batchId]);
 
     // The post-reset-and-re-approved state: approved, attempts 1, no error, no platform id, approved_at set.
     // F26 A: two Instagram posts of the same video 20 minutes apart would (rightly) hold the second, so each row gets its own clip.
+    // A clip a previous run published stays posted; the fixture clips go back to new (their items were rejected above).
     const ownClip = async (tag: string): Promise<string> =>
       (
         await pool.query(
           `insert into media (content_hash, source_path, r2_key, duration_s, width, height, pillar, status) values ($1, $2, $3, 14, 1080, 1920, 'gym', 'archived')
-           on conflict (content_hash) do update set status = 'archived' returning id`,
+           on conflict (content_hash) do update set status = 'archived', lifecycle = 'new' returning id`,
           [`test-f11-${tag}`, `f11-${tag}-fixture.mp4`, `library/test-f11-${tag}.mp4`],
         )
       ).rows[0].id;
-    const fixture = async (caption: string, at: string, mediaId: string = media.id): Promise<string> => {
-      const hit = (await pool.query("select id from batch_items where batch_id = $1 and caption = $2 order by created_at, id limit 1", [batchId, caption])).rows[0];
-      const id: string =
-        hit?.id ??
-        (await pool.query("insert into batch_items (batch_id, media_id, platform, caption, scheduled_for) values ($1, $2, 'instagram', $3, $4) returning id", [batchId, mediaId, caption, at]))
-          .rows[0].id;
+    const fixture = async (caption: string, at: string, mediaId: string): Promise<string> => {
+      const id: string = (
+        await pool.query("insert into batch_items (batch_id, media_id, platform, caption, scheduled_for) values ($1, $2, 'instagram', $3, $4) returning id", [batchId, mediaId, caption, at])
+      ).rows[0].id;
       await pool.query(
         `update batch_items set status = 'approved', scheduled_for = $2, media_id = $3, trial = null, attempts = 1, last_error = null, next_attempt_at = null,
                 platform_post_id = null, platform_post_url = null, approved_at = now(), approved_session = null, updated_at = now() where id = $1`,
@@ -71,7 +71,7 @@ describe.skipIf(!url)("outbox tick after an F11 reset + re-approve (db)", () => 
       return id;
     };
     // Within the F18 missed-slot grace (60 min) of TICK_AT, so the guard doesn't hold them.
-    hitRow = await fixture("f11 outbox fixture: already on IG", "2099-02-12T11:20:00Z");
+    hitRow = await fixture("f11 outbox fixture: already on IG", "2099-02-12T11:20:00Z", await ownClip("hit"));
     missRow = await fixture("f11 outbox fixture: not on IG", "2099-02-12T11:40:00Z", await ownClip("miss"));
   });
 

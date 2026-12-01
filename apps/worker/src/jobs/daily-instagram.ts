@@ -57,11 +57,13 @@ export function dailyReadyMessage(date: string, n: number): string {
 /** Gym pillars first (round-robin among them), then every other non-trading pillar (round-robin) for what's still missing. */
 export function pickDailyClips(rows: readonly LibraryClipRow[], opts: { count: number; recentlyUsed: Iterable<string> }): LibraryClipRow[] {
   const used = [...opts.recentlyUsed];
-  const usable = rows.filter((r) => !SKIP_PILLARS.has(r.pillar ?? ""));
-  const gym = pickClips(usable.filter((r) => GYM_PILLARS.has(r.pillar ?? "")), { count: opts.count, recentlyUsed: used });
+  // Trading needs the creator's own numbers: skip by the chosen type (0019) and, for older clips, by pillar.
+  const usable = rows.filter((r) => r.videoType !== "trading" && !SKIP_PILLARS.has(r.pillar ?? ""));
+  const isGym = (r: LibraryClipRow) => r.videoType === "workout" || r.videoType === "physique" || GYM_PILLARS.has(r.pillar ?? "");
+  const gym = pickClips(usable.filter(isGym), { count: opts.count, recentlyUsed: used });
   if (gym.length >= opts.count) return gym;
   const taken = new Set(gym.map((r) => r.id));
-  const rest = pickClips(usable.filter((r) => !GYM_PILLARS.has(r.pillar ?? "")), { count: opts.count - gym.length, recentlyUsed: [...used, ...taken] });
+  const rest = pickClips(usable.filter((r) => !isGym(r)), { count: opts.count - gym.length, recentlyUsed: [...used, ...taken] });
   return [...gym, ...rest];
 }
 

@@ -7,8 +7,12 @@ export const VIDEO_EXTS = ["mp4", "mov", "m4v"] as const;
 /** 2 GiB per file. */
 export const MAX_UPLOAD_BYTES = 2 * 1024 ** 3;
 export const MAX_BATCH_FILES = 200;
-/** Browser chunk = one S3 part. 8 MiB stays under Next's 10 MB middleware body buffer. */
+/** Browser chunk = one S3 part when it goes THROUGH this server. 8 MiB stays under Next's 10 MB middleware body buffer. */
 export const PART_SIZE = 8 * 1024 ** 2;
+/** S1.3: part size when the phone sends parts straight to R2 (presigned); 4 go in flight at once. */
+export const DIRECT_PART_SIZE = 16 * 1024 ** 2;
+/** Longest creator topic kept at upload (a label, e.g. the yap script's title). */
+export const TOPIC_MAX = 120;
 /** S3/R2: every part but the last must be at least 5 MiB. */
 export const MIN_PART_BYTES = 5 * 1024 ** 2;
 export const MAX_PARTS = 10_000;
@@ -92,4 +96,21 @@ export function checkPartSize(n: number, bytes: number, fileSize: number, partSi
   const expected = n < count ? partSize : fileSize - partSize * (count - 1);
   if (bytes !== expected) return { ok: false, status: 400, error: "The part has the wrong size for this file." };
   return { ok: true };
+}
+
+/** The creator's choices at upload (0019): raw take or finished video, the video type, an optional topic. */
+export interface UploadChoices {
+  role: "raw" | "final";
+  videoType: "yap" | "workout" | "physique" | "trading" | null;
+  topic: string | null;
+}
+
+const VIDEO_TYPE_SET = new Set(["yap", "workout", "physique", "trading"]);
+
+/** Unknown or missing values fall back to a finished video of no type; the topic is one trimmed line, ≤ TOPIC_MAX. */
+export function parseUploadChoices(raw: { role?: unknown; videoType?: unknown; topic?: unknown } | null | undefined): UploadChoices {
+  const role = raw?.role === "raw" ? "raw" : "final";
+  const videoType = typeof raw?.videoType === "string" && VIDEO_TYPE_SET.has(raw.videoType) ? (raw.videoType as UploadChoices["videoType"]) : null;
+  const t = typeof raw?.topic === "string" ? raw.topic.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, TOPIC_MAX).trim() : "";
+  return { role, videoType, topic: t || null };
 }

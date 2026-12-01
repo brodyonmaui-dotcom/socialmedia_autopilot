@@ -83,6 +83,8 @@ Generic pieces added while building the screens:
 - `Textarea`: the `Input` look for multi-line text (16 px so iOS doesn't zoom, vertical resize only, label / helper / error wiring).
 - `ChipLink`: a filter chip that is a link (44 px on phones, 36 px from lg; current = raised well with `aria-current`, optional count).
 - `Chip size="sm"`: a quiet 24 px tag (12 px text) for dense grids such as library cards.
+- `ChipButton`: a choice chip as a toggle button (`aria-pressed`, same look as `ChipLink`) for in-page choices that save at once (the video type on a Sort card; tapping the selected one clears it).
+- `Button size="lg"`: a 56 px one-tap choice whose label may wrap to two lines (Sort your library: Posted already / Ready to post / Archive).
 - `CheckButton`: a submit button that looks like a labelled checkbox (`aria-pressed`), for "tick it and it's saved" rows (Research "Used").
 - `CopyButton`: copies text; the label reads "Copied" (announced) for 2 s; optional `onCopied` server action.
 - `MenuItem.scroll`: `false` on a link item keeps the scroll position (URL-driven dialogs such as `?move=`).
@@ -129,9 +131,16 @@ Tabs as links: Ideas · Hooks · Creators · Already used.
 - Idea card: title in display; "What it's about"; "How to adapt it" ; the reference link ("Watch the reference", opens the platform); source creator; a **Used** checkbox (moves it to Already used; undo there).
 - Creators: add / remove only. Shows when ideas were last refreshed and the next run.
 
-### Library `/library`, `/library/touch-up`
-- Library: search field, filter Dropdown (pillar, status), a responsive grid of `Thumb` cards (2 columns on phone, 6 on desktop) with title, duration and tags (e.g. "No sound yet").
-- Touch-up: `PageHeader` "Touch-up", subtitle "N clips need a touch-up. Originals are always kept." (empty: "Clips with something to fix show up here."). Only clips with a real issue. Each card: Thumb, the issue in plain words, "Fix it" (solid) and "Dismiss"; a "Fix all N" button on top. After a fix: before → after thumbs and durations, "Keep the fix" / "Keep the original". "Find in library" links to `/library?q=<label>` and highlights the clip.
+### Library `/library`
+- Library: search field, filter Dropdowns, lifecycle chips (**Unsorted · Ready · Scheduled · Posted · Archived · Raw takes · All**, each with a count; Posted is the "Posted folder"), a responsive grid of `Thumb` cards (2 columns on phone, 6 on desktop). Each card shows a lifecycle `Chip` (Ready in the accent) and the video type, then the usual marks and tags.
+- A solid "Sort your library (N)" button in the header while N unsorted clips exist (Upload turns outline); the sidebar has a "Sort your library" link with the same count.
+- Select mode's "Add to calendar…" is off when every picked clip is posted, archived or a raw take (a note says so; a mix says how many will be skipped). The clip Dialog shows "Add to calendar: Off" with the reason.
+
+### Sort your library `/library/sort`
+`PageHeader` + a counter ("12 left to sort", announced) + **Select**. One `ds-card` per unsorted clip, oldest first: poster `Thumb` with a play button (tap plays the clip inline), name, "0:42 · Nov 2", folder, a blue hint line when pre-ticked ("Looks posted on Instagram, Nov 20. Open the post", new tab), four `ChipButton` types (Yap · Workout · Physique · Trading), and three `Button size="lg"` buttons; the suggested one (Posted already, when pre-ticked) is solid, the rest outline. A tap files the clip, the card leaves at once, and a fixed notice at the bottom says "Filed 1 clip as Posted already" with **Undo** and a dismiss button (a refusal puts the card back and shows the reason). Select mode: a checkbox per card, "Select all pre-ticked (N)", "Select all on this page", and a sticky bottom bar with the same three buttons. Empty: "Everything is sorted" + "Open the library"; when the page of cards is done but more remain: "Show the next clips".
+
+### Upload `/library/upload`
+New components (import from the file, not the index): `ui/ChoiceChips` (one-of-N radio chips, 44 or 56 px, picked = solid ink fill, hover does not override it) and `ui/ProgressBar` (6 px per file, 8 px overall, blue fill, muted when paused). Library: `NewVideoPanel` (type, raw/finished, topic). Contrast pairs: picked chip `ds-on-invert` on `ds-invert`; "Pick a type first" and Paused chip use `ds-warn` text with the alert icon on `ds-card`; done note `ds-accent-fg` on `ds-card`.
 
 ### Platforms `/platforms/[platform]`
 One page per platform: how posts go out (one sentence), connection and token health, today's count against the daily cap, the next 5 scheduled posts, the engagement mode, links to its analytics and (Snapchat) the share-sheet handoff with the video preview, "Share to Snapchat", "Mark posted", "Skip today".

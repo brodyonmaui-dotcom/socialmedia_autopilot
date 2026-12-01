@@ -29,7 +29,7 @@ Steps marked **[changes state]** are yours to run. An agent asks first.
 | `token/auth errors` | 401/403, `invalid_grant`, an expired token or similar in the worker log | [token-renewal.md](token-renewal.md) for the platform shown |
 | `migrations missing` | The code expects tables or columns the DB doesn't have | [migrations.md](migrations.md) (back up first) |
 | `batch not approved` / `item not approved` / `no approved_at` | The approval gate: the worker only fires items that are approved, have `approved_at` set and sit in an `approved` batch | Approve the items, or Approve all, in the app (batch page) |
-| `media has no r2_key` | The clip has no clean (metadata-stripped) file in storage, so it's never sent | Re-run touch-up / ingest for that clip ([touch-up.md](touch-up.md), [editor-pipeline.md](editor-pipeline.md)) |
+| `media has no r2_key` | The clip has no clean (metadata-stripped) file in storage, so it's never sent | Upload the clip again from the Library (Upload page) so the worker makes a clean copy ([uploads.md](uploads.md)) |
 | `in backoff` | A retry is waiting for `next_attempt_at` | Wait. Read the item's `err=` code/class in section 6 |
 | `post failed` / `post unknown` / `outbox FAILED/UNKNOWN` / `open alerts` | The engine tried and gave up, or can't tell whether the post exists | [failed-or-unknown-post.md](failed-or-unknown-post.md). Look on the platform first, never resend blindly |
 | `in flight (publishing)` | Claimed by a tick that didn't finish. The next tick settles it through the existence check | Wait 10 min (a row stuck over 5 min is settled on the next tick). If it becomes `unknown`, use [failed-or-unknown-post.md](failed-or-unknown-post.md) |

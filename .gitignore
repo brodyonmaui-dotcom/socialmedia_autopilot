@@ -19,3 +19,6 @@ apps/web/tsconfig.tsbuildinfo
 
 # BuildPartner.ai local self-improving state (per machine)
 .buildpartner/
+
+# Agent worktrees (each is its own checkout)
+.claude/worktrees/
