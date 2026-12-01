@@ -43,13 +43,18 @@ describe("auto-approve runner (pure parts)", () => {
  * Real dev DB (DATABASE_URL). Fresh fixture items in a far-future week every run (an item that was ever
  * auto-approved is never auto-approved again, so rows can't be reused); at the end they are rejected, their
  * alerts acknowledged + marked pushed, and the 'editor' setting is put back. Nothing is deleted.
+ * Resets and cleanup touch only rows on this file's own clip (content hash test-auto-approve-clip).
+ * The week is this file's alone: it once shared 2099-03-02 with handoff/store.db.test and both raced in a
+ * parallel run; 2098 is out too, since ingest-agent ready-write.db.test picks a random 2098 week per run.
+ * It also stays after reschedule.db.test's clock (2097-08-12), whose missed-item scan reads every approved batch.
  */
 const url = process.env.DATABASE_URL;
-const WEEK = "2098-06-02"; // a Monday; // unique: handoff store.db.test uses 2099-03-02 (they raced in a parallel run)
+const WEEK = "2097-10-07"; // a Monday
 
 describe.skipIf(!url)("runEditorAutoApprove (db)", () => {
   let pool: pg.Pool;
   let batchId: string;
+  let mediaId: string; // this file's own clip; every fixture item uses it
   let clean: string; // instagram, trade-recaps, approved in the editor, no warnings → auto-approved
   let blocked: string; // youtube, same render, {{placeholder}} caption → stays draft
   let manual: string; // tiktok, source manual → stays draft
@@ -76,9 +81,10 @@ describe.skipIf(!url)("runEditorAutoApprove (db)", () => {
         ["test-auto-approve-clip", "auto-approve-fixture-clip.mp4", "library/test-auto-approve-clip.mp4"],
       )
     ).rows[0];
+    mediaId = media.id;
     const found = (await pool.query("select id from batches where week_start = $1 order by created_at, id limit 1", [WEEK])).rows[0];
     batchId = found?.id ?? (await pool.query("insert into batches (week_start, status) values ($1, 'draft') returning id", [WEEK])).rows[0].id;
-    await pool.query("update batch_items set status = 'rejected', approved_at = null, approved_session = null where batch_id = $1 and status in ('draft', 'approved')", [batchId]);
+    await pool.query("update batch_items set status = 'rejected', approved_at = null, approved_session = null where batch_id = $1 and media_id = $2 and status in ('draft', 'approved')", [batchId, mediaId]);
     await pool.query("update batches set status = 'draft', approved_at = null where id = $1", [batchId]);
 
     const trial = (source: string) => JSON.stringify({ editor: { source, pillar: "trading", when: "this-week", earliest: null, approvedInEditor: new Date(now.getTime() - 60_000).toISOString(), flags: [] } });
@@ -90,15 +96,15 @@ describe.skipIf(!url)("runEditorAutoApprove (db)", () => {
           [batchId, media.id, platform, caption, title, at, trial(source)],
         )
       ).rows[0].id as string;
-    clean = await ins("instagram", "Recap of the session: three setups, one entry.\n\n#trading #daytrading", null, "trade-recaps", "2098-06-03T15:00:00.000Z");
-    blocked = await ins("youtube", "Recap {{fill}}", "Session recap", "trade-recaps", "2098-06-03T16:00:00.000Z");
-    manual = await ins("tiktok", "Recap of the session, short cut. #trading", null, "manual", "2098-06-03T17:00:00.000Z");
+    clean = await ins("instagram", "Recap of the session: three setups, one entry.\n\n#trading #daytrading", null, "trade-recaps", "2097-10-08T15:00:00.000Z");
+    blocked = await ins("youtube", "Recap {{fill}}", "Session recap", "trade-recaps", "2097-10-08T16:00:00.000Z");
+    manual = await ins("tiktok", "Recap of the session, short cut. #trading", null, "manual", "2097-10-08T17:00:00.000Z");
   });
 
   afterAll(async () => {
     if (pool) {
-      if (batchId) {
-        await pool.query("update batch_items set status = 'rejected', approved_at = null, approved_session = null where batch_id = $1 and status in ('draft', 'approved')", [batchId]);
+      if (batchId && mediaId) {
+        await pool.query("update batch_items set status = 'rejected', approved_at = null, approved_session = null where batch_id = $1 and media_id = $2 and status in ('draft', 'approved')", [batchId, mediaId]);
         await pool.query("update batches set status = 'draft', approved_at = null where id = $1", [batchId]);
         await pool.query("update alerts set acknowledged_at = coalesce(acknowledged_at, now()), pushed_at = coalesce(pushed_at, now()) where batch_item_id = any($1::uuid[])", [mine()]);
       }
@@ -173,7 +179,7 @@ describe.skipIf(!url)("runEditorAutoApprove (db)", () => {
     const fresh = (
       await pool.query(
         `insert into batch_items (batch_id, media_id, platform, caption, title, scheduled_for, status, origin, trial, created_at, updated_at)
-         select batch_id, media_id, 'youtube', 'Second recap of the session. #trading', 'Second recap', '2098-06-04T15:00:00.000Z', 'draft', 'editor', trial, now(), now()
+         select batch_id, media_id, 'youtube', 'Second recap of the session. #trading', 'Second recap', '2097-10-09T15:00:00.000Z', 'draft', 'editor', trial, now(), now()
            from batch_items where id = $1 returning id`,
         [clean],
       )
