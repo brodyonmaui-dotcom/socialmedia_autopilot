@@ -60,7 +60,7 @@ export default async function StylesPage({ searchParams }: { searchParams: Searc
           <Card title={`${name} style`} titleId="style" subtitle="The settings every new edit follows." className="lg:col-span-7" key={`form-${type}`}>
             <StyleForm key={`${type}-${JSON.stringify(d.style)}`} style={d.style} sounds={d.sounds} />
           </Card>
-          <div className="flex flex-col gap-3 lg:col-span-5 lg:gap-4">
+          <div className="flex flex-col gap-3 lg:col-span-5 lg:gap-4 [&>section]:h-auto [&>section]:shrink-0">
             <Card title="Learn from examples" titleId="learn" subtitle="Show it videos you like.">
               <LearnPanel key={`learn-${type}`} type={type} learn={d.learn} candidates={d.candidates} />
             </Card>

@@ -31,7 +31,7 @@ The review card fields map like this:
 |---|---|
 | `previewAutoPick(db, { timeZone, limit? = 5 })` | `{ poolSize, edits: AutoPickPreview[] }`, where each preview is `{ sessionKey, day (YYYY-MM-DD), folder, videoType, clips: [{ mediaId, name, durationS, posterUrl }] }`. It shows what "Auto-pick from my gym clips" would make. |
 | `queueAutoPick(db, { timeZone, limit? = 5 })` | Queues those edits and returns `{ queued: [{ id, videoType, sourceIds, sessionKey }], errors }` |
-| `queueAutoEdit(db, { videoType: "workout" \| "physique", sourceIds, origin?, seed?, style? })` | "Pick clips" → Make an edit (1–40 clips that are new or ready). Returns `{ ok, id, existing } \| { ok: false, error }` with the error in plain words. Use `origin: "preview"` for Styles' "Preview with my clips". |
+| `queueAutoEdit(db, { videoType: "workout" \| "physique", sourceIds, origin?, seed?, style? })` | "Pick clips" → Make an edit, 1–40 clips. Each one must be unsorted (`new`) AND either a raw take or a finished clip typed Workout/Physique (`isAutoEditSource`, sessions.js). Returns `{ ok, id, existing } \| { ok: false, error }` with the error in plain words. Use `origin: "preview"` for Styles' "Preview with my clips". |
 
 ## Styles (`/styles`)
 | Function | Returns / does |

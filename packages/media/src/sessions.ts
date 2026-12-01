@@ -12,7 +12,7 @@ export interface AutoEditDb {
 
 export interface PoolClip {
   mediaId: string;
-  /** workout | physique; null = an older clip with pillar 'gym' (treated as workout). */
+  /** workout | physique (the pool only holds typed clips; null is treated as workout by autoPickRequests). */
   videoType: "workout" | "physique" | null;
   /** Recording time (ISO): when the clip was captured, else when it was added. */
   recordedAt: string;
@@ -122,17 +122,29 @@ const HIDDEN_SQL = `(
 )`;
 
 /**
- * The pool (SQL): new/ready clips typed workout/physique, or untyped with pillar 'gym'; a clean file; not an
- * example video; not itself an edit (Studio, reel, auto); and not a source of a non-failed auto edit whose result
- * isn't archived (queued and running edits hold their sources too).
+ * Which clips may be auto-edit footage (pool, explicit "Pick clips", and the job's re-check), SQL and pure mirror:
+ * still unsorted (lifecycle 'new') AND either a raw take, or a finished clip the creator explicitly typed Workout or
+ * Physique. Never a clip filed ready, scheduled, posted, used or archived, and never a pillar-only guess (0019
+ * backfilled every older clip as role 'final', so "final + new + pillar gym" is not enough).
+ */
+export const AUTO_EDIT_SOURCE_SQL = (a = "m") => `(${a}.lifecycle = 'new' and (${a}.role = 'raw' or (${a}.role = 'final' and ${a}.video_type in ('workout','physique'))))`;
+
+export function isAutoEditSource(c: { role: unknown; lifecycle: unknown; videoType: unknown }): boolean {
+  return c.lifecycle === "new" && (c.role === "raw" || (c.role === "final" && (c.videoType === "workout" || c.videoType === "physique")));
+}
+
+/**
+ * The pool (SQL): AUTO_EDIT_SOURCE_SQL clips typed workout/physique (auto-pick never guesses a type); a clean
+ * file; not an example video; not itself an edit (Studio, reel, auto); and not a source of a non-failed auto edit
+ * whose result isn't archived (queued and running edits hold their sources too).
  */
 export const AUTO_EDIT_POOL_SQL = `select m.id, m.video_type, m.pillar, coalesce(m.captured_at, m.created_at) as recorded_at, m.source_path,
        m.folder, m.duration_s, m.poster_key
   from media m
- where m.lifecycle in ('new','ready')
+ where ${AUTO_EDIT_SOURCE_SQL("m")}
+   and m.video_type in ('workout','physique')
    and m.status <> 'archived' and coalesce(m.r2_key, '') <> ''
    and m.example_for is null
-   and (m.video_type in ('workout','physique') or (m.video_type is null and m.pillar = 'gym'))
    and not exists (select 1 from media_edits e where e.result_media_id = m.id)
    and not ${HIDDEN_SQL}
    and not exists (select 1 from auto_edits a left join media r on r.id = a.result_media_id

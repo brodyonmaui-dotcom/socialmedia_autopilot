@@ -53,7 +53,17 @@ export function createFfmpegGate(limit: () => number = () => ffmpegConcurrencyFr
 
 const shared = createFfmpegGate();
 
-/** Run `fn` under the process-wide ffmpeg gate. */
+/** Wraps each gated run with a lock shared by every process on the box (F28: the worker and a one-off CLI container). */
+export type FfmpegCrossProcessLock = <T>(fn: () => Promise<T>) => Promise<T>;
+let crossProcess: FfmpegCrossProcessLock | null = null;
+
+/** Set once at process start (worker: shared, the catch-up CLI: exclusive); null = in-process gate only (tests). */
+export function setFfmpegCrossProcessLock(lock: FfmpegCrossProcessLock | null): void {
+  crossProcess = lock;
+}
+
+/** Run `fn` under the process-wide ffmpeg gate (and, inside its slot, the cross-process lock when one is set). */
 export function withFfmpeg<T>(priority: FfmpegPriority, fn: () => Promise<T>): Promise<T> {
-  return shared.run(priority, fn);
+  const lock = crossProcess;
+  return shared.run(priority, lock ? () => lock(fn) : fn);
 }

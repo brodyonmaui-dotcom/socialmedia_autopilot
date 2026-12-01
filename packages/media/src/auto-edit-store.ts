@@ -8,7 +8,7 @@
  * calendar), Discard archives the result (its sources go back to the pool), Redo asks for a new seed.
  */
 import { parseEdl, type Edl } from "./edl.js";
-import { autoPickRequests, groupSessions, loadAutoEditPool, type AutoPickRequest, type PoolClip, type AutoEditDb } from "./sessions.js";
+import { autoPickRequests, groupSessions, isAutoEditSource, loadAutoEditPool, type AutoPickRequest, type PoolClip, type AutoEditDb } from "./sessions.js";
 import { isStyleType, parseStyle, styleDiff, styleKey, styleOrDefault, type EditStyle, type StyleChange, type StyleType } from "./style.js";
 import type { StyleMeasurement } from "./style-learn.js";
 
@@ -103,9 +103,10 @@ export interface QueueAutoEditInput {
 export type QueueResult = { ok: true; id: string; existing: boolean } | { ok: false; error: string };
 
 /**
- * Queues one auto edit ("Pick clips" → Make an edit, Preview with my clips, auto-pick, Redo). Sources must be
- * library clips that are still new or ready (not posted, used, archived or in review). A second tap with the same
- * clips while the first is still waiting returns the waiting one.
+ * Queues one auto edit ("Pick clips" → Make an edit, Preview with my clips, auto-pick, Redo). Sources must pass
+ * isAutoEditSource: unsorted (new) raw takes, or unsorted finished clips typed Workout/Physique; never a clip filed
+ * ready, scheduled, posted, used or archived. A second tap with the same clips while the first is still waiting
+ * returns the waiting one.
  */
 export async function queueAutoEdit(db: AutoEditDb, input: QueueAutoEditInput): Promise<QueueResult> {
   if (!isStyleType(input.videoType)) return { ok: false, error: "Auto edits are for Workout and Physique videos." };
@@ -113,16 +114,17 @@ export async function queueAutoEdit(db: AutoEditDb, input: QueueAutoEditInput): 
   if (!ids.length) return { ok: false, error: "Pick at least one clip." };
   if (ids.length > AUTO_EDIT_MAX_SOURCES) return { ok: false, error: `Pick at most ${AUTO_EDIT_MAX_SOURCES} clips.` };
   if (!ids.every(isUuid)) return { ok: false, error: "One of those isn't a library clip." };
-  const { rows } = await db.query(
-    `select id, lifecycle, status, r2_key, example_for from media where id = any($1::uuid[])`,
-    [ids],
-  );
+  const { rows } = await db.query(`select id, role, lifecycle, status, r2_key, example_for, video_type from media where id = any($1::uuid[])`, [ids]);
   const byId = new Map((rows as Array<Record<string, unknown>>).map((r) => [String(r.id), r]));
   for (const id of ids) {
     const r = byId.get(id);
     if (!r || r.status === "archived" || !r.r2_key) return { ok: false, error: "A clip you picked isn't in the library any more." };
-    if (r.lifecycle !== "new" && r.lifecycle !== "ready") return { ok: false, error: `A clip you picked is ${String(r.lifecycle)}, so it can't be edited again.` };
     if (r.example_for) return { ok: false, error: "A clip you picked is a style example, not your footage." };
+    if (r.lifecycle === "ready") return { ok: false, error: "A clip you picked is filed Ready to post (a finished video), so it isn't used as footage." };
+    if (r.lifecycle !== "new") return { ok: false, error: `A clip you picked is ${String(r.lifecycle)}, so it can't be edited again.` };
+    if (r.video_type === "yap" || r.video_type === "trading") return { ok: false, error: `A clip you picked is typed ${r.video_type === "yap" ? "Yap" : "Trading"}, not gym footage.` };
+    if (!isAutoEditSource({ role: r.role, lifecycle: r.lifecycle, videoType: r.video_type }))
+      return { ok: false, error: "A clip you picked is a finished video without a Workout or Physique type. Set its type in Sort your library first." };
   }
   const same = await db.query(
     `select id from auto_edits where status in ('queued','running') and video_type = $1

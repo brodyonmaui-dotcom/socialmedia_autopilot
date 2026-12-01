@@ -12,7 +12,7 @@ import { registerResearchRefreshJob, researchEnvFromEnv, researchStartupLine } f
 import { commentCredentialsFromEnv, createInstagramDmSource, credentialsFromEnv, prepareCommentSources } from "@autopilot/adapters";
 import { killEnvFromEnv } from "@autopilot/engagement";
 import { PgEngagementStore } from "./jobs/engagement-store.js";
-import { r2StorageFromEnv } from "@autopilot/media";
+import { r2StorageFromEnv, setFfmpegCrossProcessLock } from "@autopilot/media";
 import { registerMediaFingerprintJob } from "./jobs/media-fingerprint.js";
 import { registerStudioRenderJob } from "./jobs/studio-render.js";
 import { registerMediaIngestJob } from "./jobs/media-ingest.js";
@@ -21,6 +21,7 @@ import { blocklistFromEnv, engagementStartupLine, registerEngagementJobs, triage
 import { registerDailyInstagramJob } from "./jobs/daily-instagram.js";
 import { registerWeeklyDraftJob } from "./jobs/weekly-draft.js";
 import { registerIgCatchupJob } from "./jobs/ig-catchup.js";
+import { pgFfmpegLock } from "./jobs/ffmpeg-lock.js";
 
 if (process.env.NODE_ENV !== "production") {
   const { existsSync } = await import("node:fs");
@@ -90,6 +91,8 @@ await registerDailyInstagramJob(boss, pool, timeZone);
 
 // Own media tables only (nothing is published), so these run in dry-run too.
 const mediaStorage = r2StorageFromEnv(process.env);
+// F28: heavy ffmpeg runs also take a SHARED Postgres lock, so a one-off catch-up CLI container (EXCLUSIVE) never overlaps them.
+setFfmpegCrossProcessLock(pgFfmpegLock(pool, { exclusive: false }));
 // F26 A: duplicate guard v2 fingerprints for clips that have none yet (20 per tick, one ffmpeg at a time).
 await registerMediaFingerprintJob(boss, { db: pool, storage: mediaStorage });
 console.log(`[media] storage=${mediaStorage ? "r2" : "not set (media jobs fail with a config alert)"}`);

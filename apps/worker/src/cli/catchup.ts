@@ -6,7 +6,8 @@
 //                                                      refuses unless settings.ig_catchup_probe_ok = true
 // Never posts, never approves, never stores a media_url. Runbook: docs/runbooks/catchup.md.
 import { createPool } from "@autopilot/db";
-import { r2StorageFromEnv } from "@autopilot/media";
+import { r2StorageFromEnv, setFfmpegCrossProcessLock } from "@autopilot/media";
+import { pgFfmpegLock } from "../jobs/ffmpeg-lock.js";
 import { formatCatchup, runIgCatchup, APPLY_MAX_DEFAULT, type IgCatchupDeps } from "../jobs/ig-catchup.js";
 import { runIgMediaProbe } from "../jobs/ig-catchup-probe.js";
 
@@ -34,7 +35,11 @@ const instagram = process.env.META_ACCESS_TOKEN && process.env.IG_USER_ID ? { ac
 
 async function main(): Promise<number> {
   if (argv[0] === "ig-media") {
-    const r = await runIgMediaProbe({ instagram });
+    // Its one ffmpeg pass waits for the worker's running ffmpeg (exclusive lock) when the database is reachable.
+    const lockPool = process.env.DATABASE_URL ? createPool(process.env.DATABASE_URL) : null;
+    lockPool?.on("error", () => {});
+    if (lockPool) setFfmpegCrossProcessLock(pgFfmpegLock(lockPool, { exclusive: true }));
+    const r = await runIgMediaProbe({ instagram }).finally(() => lockPool?.end());
     for (const l of r.lines) console.log(l);
     return r.ok ? 0 : 1;
   }
@@ -62,6 +67,9 @@ async function main(): Promise<number> {
   }
   const pool = createPool(databaseUrl);
   pool.on("error", () => {});
+  // This container is outside the worker's in-process gate: each ffmpeg step here takes the EXCLUSIVE lock, so it waits
+  // for the worker's running ffmpeg and holds new ones off until it is done.
+  setFfmpegCrossProcessLock(pgFfmpegLock(pool, { exclusive: true }));
   try {
     const deps: IgCatchupDeps = {
       db: pool,

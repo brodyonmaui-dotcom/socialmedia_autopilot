@@ -195,7 +195,8 @@ async function runStudioJob(
       derivedFrom: first.id,
       folder: STUDIO_FOLDER,
     });
-    if (row.inserted) await fingerprintNewMedia(d.db, row.id, out, durationS, { fingerprint: d.fingerprint, log, tag: "studio-render" });
+    // Fingerprinting is an ffmpeg pass too: under the shared gate.
+    if (row.inserted) await withFfmpeg("background", () => fingerprintNewMedia(d.db, row.id, out, durationS, { fingerprint: d.fingerprint, log, tag: "studio-render" }));
     await d.db.query(`update media_edits set status = 'done', finished_at = now(), result_media_id = $2, error = null where id = $1 and status = 'running'`, [job.id, row.id]);
     log(`[studio-render] studio done ${job.id.slice(0, 8)} · ${edl.clips.length} clips · ${r.durationS}s`);
     return { kind: "studio-done", editId: job.id, mediaId: row.id };

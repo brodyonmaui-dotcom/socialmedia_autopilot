@@ -51,17 +51,23 @@ describe.skipIf(!url)("auto-edit store (db)", () => {
     pool = new pg.Pool({ connectionString: url });
     db = await pool.connect();
     await db.query("begin");
-    // Session A (Feb 3, morning): 4 workout clips + 1 physique. Session B (Feb 3, evening, > 3 h later): 2 clips.
-    for (const [i, t] of ["08:00", "08:05", "08:10", "08:20"].entries()) await clip(`a${i}`, { at: `2031-02-03T${t}:00Z`, type: i === 3 ? null : "workout", pillar: "gym" });
+    // Session A (Feb 3, morning): 3 raw workout takes + 1 unsorted finished clip the creator typed Workout, + 1 raw
+    // physique take. Session B (Feb 3, evening, > 3 h later): 2 raw takes.
+    for (const [i, t] of ["08:00", "08:05", "08:10", "08:20"].entries()) await clip(`a${i}`, { at: `2031-02-03T${t}:00Z`, role: i === 3 ? "final" : "raw", pillar: "gym" });
     await clip("aphys", { at: "2031-02-03T08:30:00Z", type: "physique" });
     await clip("b0", { at: "2031-02-03T18:00:00Z" });
     await clip("b1", { at: "2031-02-03T18:05:00Z" });
-    // Never in the pool: trading, a posted clip, an example video, an untyped non-gym clip.
+    // Never in the pool: trading, a posted clip, an example video, an untyped non-gym clip, a pillar-only guess
+    // (final, new, pillar gym, no type: what 0019 made of the old library), a typed clip filed Ready to post, an
+    // untyped raw take (auto-pick never guesses a type).
     await clip("trade", { at: "2031-02-03T08:01:00Z", type: "trading" });
     await clip("posted", { at: "2031-02-03T08:02:00Z", lifecycle: "posted", role: "final" });
     await clip("other", { at: "2031-02-03T08:03:00Z", type: null, pillar: "meal" });
     await clip("example", { at: "2031-02-03T08:04:00Z", role: "final" });
     await db.query(`update media set example_for = 'workout' where id = $1`, [ids.example]);
+    await clip("guess", { at: "2031-02-03T08:06:00Z", role: "final", type: null, pillar: "gym" });
+    await clip("readyc", { at: "2031-02-03T08:07:00Z", role: "final", lifecycle: "ready" });
+    await clip("rawguess", { at: "2031-02-03T08:08:00Z", type: null, pillar: "gym" });
   });
   afterAll(async () => {
     if (db) {
@@ -110,6 +116,9 @@ describe.skipIf(!url)("auto-edit store (db)", () => {
     expect(await queueAutoEdit(db, { videoType: "workout", sourceIds: ["nope"] })).toMatchObject({ ok: false });
     expect(await queueAutoEdit(db, { videoType: "workout", sourceIds: [ids.posted!] })).toMatchObject({ ok: false, error: expect.stringMatching(/posted/) });
     expect(await queueAutoEdit(db, { videoType: "workout", sourceIds: [ids.example!] })).toMatchObject({ ok: false, error: expect.stringMatching(/example/) });
+    expect(await queueAutoEdit(db, { videoType: "workout", sourceIds: [ids.readyc!] })).toMatchObject({ ok: false, error: expect.stringMatching(/Ready to post/) });
+    expect(await queueAutoEdit(db, { videoType: "workout", sourceIds: [ids.guess!] })).toMatchObject({ ok: false, error: expect.stringMatching(/without a Workout or Physique type/) });
+    expect(await queueAutoEdit(db, { videoType: "workout", sourceIds: [ids.trade!] })).toMatchObject({ ok: false, error: expect.stringMatching(/Trading/) });
     expect(await queueAutoEdit(db, { videoType: "workout", sourceIds: [ids.b0!], style: DEFAULT_STYLES.physique })).toMatchObject({ ok: false });
     const a = await queueAutoEdit(db, { videoType: "workout", sourceIds: [ids.b0!, ids.b1!] });
     const b = await queueAutoEdit(db, { videoType: "workout", sourceIds: [ids.b1!, ids.b0!] });

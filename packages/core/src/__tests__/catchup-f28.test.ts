@@ -38,7 +38,7 @@ const reel = (id: string, caption: string, d: number, o: Partial<IgReel> = {}): 
 /** The adapters' captionPrefix (NFC, no hashtags, lower case, 60 chars), restated so core tests stay dependency-free. */
 const prefixOf = (c: string) => c.normalize("NFC").replace(/#[^\s#]+/gu, " ").replace(/\s+/gu, " ").trim().toLowerCase().slice(0, 60).trim();
 const missing = { verdict: "missing" as const, reason: "no posts to compare" };
-const ctx = (o: Partial<ClassifyContext> = {}): ClassifyContext => ({ now: NOW, done: new Set(), excluded: new Set(), appPosted: new Set(), verdicts: { youtube: missing, tiktok: missing }, ...o });
+const ctx = (o: Partial<ClassifyContext> = {}): ClassifyContext => ({ now: NOW, caughtUp: new Map(), excluded: new Set(), appPosted: new Set(), verdicts: { youtube: missing, tiktok: missing }, ...o });
 const series = (n: number) => `Day ${n} of showing you what it takes to pass a 10k prop firm account. Not financial advice.\n\n#daytrading #nasdaq`;
 
 describe("classification (fixtures: original, music, no url)", () => {
@@ -81,7 +81,7 @@ describe("classification (fixtures: original, music, no url)", () => {
     expect(partial.cls).toBe("fetchable");
     expect(partial.platforms.tiktok.plan).toBe("draft");
 
-    expect(classifyReel(reel("7", "x", 20), ctx({ done: new Set(["7"]) })).cls).toBe("skip");
+    expect(classifyReel(reel("7", "x", 20), ctx({ caughtUp: new Map([["7", { mediaId: "m7", schedulable: true, lifecycle: "scheduled", items: { youtube: "draft", tiktok: "published" } }]]) }))).toMatchObject({ cls: "skip", reason: "caught up earlier", mediaId: "m7" });
     expect(classifyReel(reel("8", "x", 20), ctx({ excluded: new Set(["Code8"]) })).reason).toBe("excluded by you");
     expect(classifyReel(reel("9", "x", 20), ctx({ appPosted: new Set(["9"]) })).cls).toBe("skip");
     // Trading older than 30 days is skipped; a trading SERIES episode always stays.
@@ -146,6 +146,45 @@ describe("captions and topic", () => {
     expect(catchupTopic("Pull day with @someone.else #gym\nmore", free)).toBe("Pull day with");
     expect(catchupTopic("Leg day, at Gold's Gym", free)).toBe("Leg day");
     expect(catchupTopic("Central Park run", free)).toBeNull();
+  });
+});
+
+describe("done per platform (a clip made by an earlier run)", () => {
+  const cu = (items: Record<string, string>, o: { schedulable?: boolean; lifecycle?: string } = {}) =>
+    new Map([["r", { mediaId: "m1", schedulable: o.schedulable ?? true, lifecycle: o.lifecycle ?? "scheduled", items }]]);
+  it("the platform it never reached is drafted from the existing clip; a rejected post is his call", () => {
+    const p = classifyReel(reel("r", "Pull day", 20), ctx({ caughtUp: cu({ tiktok: "draft" }) }));
+    expect(p).toMatchObject({ cls: "fetchable", mediaId: "m1" });
+    expect(p.platforms.tiktok.plan).toBe("posted");
+    expect(p.platforms.youtube.plan).toBe("draft");
+    expect(classifyReel(reel("r", "Pull day", 20), ctx({ caughtUp: cu({ tiktok: "draft", youtube: "rejected" }) })).reason).toBe("caught up earlier");
+    // Instagram no longer gives the file: the clip has it already.
+    expect(classifyReel(reel("r", "Pull day", 20, { hasFile: false }), ctx({ caughtUp: cu({ tiktok: "draft" }) })).platforms.youtube.plan).toBe("draft");
+  });
+
+  it("a clip that can't be scheduled any more (0019: posted / archived) → check, never drafted", () => {
+    const p = classifyReel(reel("r", "Pull day", 20), ctx({ caughtUp: cu({ tiktok: "published" }, { schedulable: false, lifecycle: "posted" }) }));
+    expect(p.platforms.youtube).toEqual({ plan: "check", reason: "the clip is posted now: add it to youtube by hand if you still want it" });
+    expect(p.cls).toBe("check");
+  });
+
+  it("series per platform: Day 4 is music (TikTok needs a file), Day 5 was drafted on YouTube only → TikTok waits, then drafts once Day 4 is there", () => {
+    const d4 = reel("d4", series(4), 4, { audioType: "MUSIC" });
+    const d5 = reel("d5", series(5), 5);
+    const caughtUp = new Map([["d5", { mediaId: "m5", schedulable: true, lifecycle: "scheduled", items: { youtube: "draft" } }]]);
+    const run = (tiktokD4: "missing" | "posted") =>
+      holdSeriesGaps([
+        classifyReel(d4, ctx({ caughtUp, verdicts: { youtube: missing, tiktok: tiktokD4 === "posted" ? { verdict: "posted", reason: "m" } : missing } })),
+        classifyReel(d5, ctx({ caughtUp })),
+      ]);
+    const before = run("missing");
+    expect(before[0]!.platforms.tiktok.plan).toBe("needs-file");
+    expect(before[1]!.platforms.tiktok).toEqual({ plan: "hold", reason: "waits for Day 4 on tiktok" });
+    expect(before[1]!.platforms.youtube.plan).toBe("posted"); // drafted earlier
+    expect(before[1]!.cls).not.toBe("skip"); // still open: the next run looks again
+    const after = run("posted"); // he posted Day 4 on TikTok himself
+    expect(after[1]!.platforms.tiktok.plan).toBe("draft");
+    expect(after[1]!.mediaId).toBe("m5");
   });
 });
 

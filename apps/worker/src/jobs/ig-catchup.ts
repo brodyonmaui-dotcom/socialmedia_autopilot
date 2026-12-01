@@ -37,6 +37,7 @@ import {
   verdictElsewhere,
   videoFamily,
   type CatchupClass,
+  type CaughtUp,
   type CatchupExistingPost,
   type CatchupPlanner,
   type CatchupTarget,
@@ -55,7 +56,7 @@ import {
   type OwnReel,
   type OwnReelsResult,
 } from "@autopilot/adapters";
-import { getSetting, isClipLockedError, loadCadence, loadVideoUses, setSetting, storeFingerprint, VIDEO_INDEX_SQL, videoIdentityOf } from "@autopilot/db";
+import { getSetting, isClipLockedError, loadCadence, loadVideoUses, recentVideoUse, SCHEDULABLE_SQL, setSetting, storeFingerprint, VIDEO_INDEX_SQL, videoIdentityOf } from "@autopilot/db";
 import { checkRemuxDuration, FixError, hasBinary, pendingQaResult, sha256File, withFfmpeg, type MediaStorage } from "@autopilot/media";
 import { blocklistFromEnv, lintText } from "@autopilot/research";
 import { QUEUES } from "../queue.js";
@@ -125,7 +126,8 @@ export interface IgCatchupOptions {
   auto?: boolean;
 }
 
-export type RowOutcome = "planned" | "drafted" | "elsewhere" | "failed" | "not-reached" | "none";
+/** "needs-file" = this run found it can't use Instagram's file (no file, music, location survived): handled, listed. */
+export type RowOutcome = "planned" | "drafted" | "elsewhere" | "failed" | "needs-file" | "not-reached" | "none";
 
 export interface CatchupRow {
   plan: ReelPlan;
@@ -168,6 +170,8 @@ interface CatchupState {
   /** Every reel up to this IG timestamp is handled (the daily run starts just before it). */
   through?: string;
   failures?: Record<string, number>;
+  /** Reels whose Instagram file can't be used (location survived the strip, no file, music): never downloaded again. */
+  needsFileIds?: Record<string, string>;
   needsFile?: NeedsFileEntry[];
   counts?: Partial<Record<CatchupClass, number>>;
 }
@@ -207,7 +211,8 @@ export function placeFree(blocklist: string[]) {
 // ---- What is already elsewhere (read-only) -----------------------------------------------------------------------
 
 interface Context {
-  done: Set<string>;
+  /** Reels an earlier run made a clip from, with what is on each platform (done per platform). */
+  caughtUp: Map<string, CaughtUp>;
   appPosted: Set<string>;
   excluded: Set<string>;
   musicInbox: boolean;
@@ -221,7 +226,15 @@ interface Context {
 async function loadContext(d: IgCatchupDeps, fetchImpl: FetchLike): Promise<Context> {
   const db = d.db;
   const notes: string[] = [];
-  const done = new Set(((await db.query(`select ig_media_id from media where ig_media_id is not null`)).rows as Array<{ ig_media_id: string }>).map((r) => String(r.ig_media_id)));
+  const latest = (platform: CatchupTarget) =>
+    `(select bi.status from batch_items bi where bi.media_id = m.id and bi.platform = '${platform}' order by (bi.status = 'rejected'), bi.created_at desc limit 1)`;
+  const caughtUp = new Map(
+    ((await db.query(`select m.id, m.ig_media_id, m.lifecycle, ${SCHEDULABLE_SQL("m")} as schedulable, ${latest("youtube")} as youtube, ${latest("tiktok")} as tiktok
+                          from media m where m.ig_media_id is not null`)).rows as Array<{ id: string; ig_media_id: string; lifecycle: string; schedulable: boolean; youtube: string | null; tiktok: string | null }>).map((r) => [
+      String(r.ig_media_id),
+      { mediaId: String(r.id), lifecycle: String(r.lifecycle), schedulable: r.schedulable === true, items: { ...(r.youtube ? { youtube: r.youtube } : {}), ...(r.tiktok ? { tiktok: r.tiktok } : {}) } },
+    ]),
+  );
   const appPosted = new Set(
     ((await db.query(`select platform_post_id from batch_items where platform = 'instagram' and platform_post_id is not null and coalesce(origin, '') <> $1`, [IG_CATCHUP_ORIGIN])).rows as Array<{ platform_post_id: string }>).map((r) =>
       String(r.platform_post_id),
@@ -272,7 +285,7 @@ async function loadContext(d: IgCatchupDeps, fetchImpl: FetchLike): Promise<Cont
     notes.push("no Zernio keys: TikTok is \"check\" unless our own items match");
   }
   const musicInbox = (await getSetting<unknown>(db, MUSIC_INBOX_KEY)) === true;
-  return { done, appPosted, excluded, musicInbox, youtube, youtubeCoverage, tiktok, tiktokCoverage, notes };
+  return { caughtUp, appPosted, excluded, musicInbox, youtube, youtubeCoverage, tiktok, tiktokCoverage, notes };
 }
 
 const asSource = (r: OwnReel): SourcePost => ({ id: r.id, caption: r.caption, timestamp: r.timestamp, permalink: r.permalink, licensedAudio: !r.hasFile });
@@ -282,7 +295,7 @@ function classifyAll(reels: OwnReel[], ctx: Context, now: Date): ReelPlan[] {
   const plans = ordered.map((reel) =>
     classifyReel(reel, {
       now,
-      done: ctx.done,
+      caughtUp: ctx.caughtUp,
       excluded: ctx.excluded,
       appPosted: ctx.appPosted,
       musicInbox: ctx.musicInbox,
@@ -347,7 +360,9 @@ export interface RecordInput {
   reel: OwnReel;
   platforms: Array<{ platform: CatchupTarget; inboxDraft: boolean }>;
   captions: { youtube: { title: string; caption: string }; tiktok: { caption: string } };
+  /** A new clip from the download, or (existingId) the clip an earlier run made: then only the missing drafts are added. */
   media: {
+    existingId?: undefined;
     contentHash: string;
     r2Key: string;
     posterKey: string | null;
@@ -361,13 +376,13 @@ export interface RecordInput {
     videoType: "trading" | null;
     topic: string | null;
     fingerprint: string | null;
-  };
+  } | { existingId: string };
   now: Date;
   timeZone: string;
 }
 
 export type RecordOutcome =
-  | { kind: "drafted"; mediaId: string; items: Array<{ platform: CatchupTarget; itemId: string; scheduledFor: string; batchId: string }>; igItemId: string; noSlot: CatchupTarget[] }
+  | { kind: "drafted"; mediaId: string; items: Array<{ platform: CatchupTarget; itemId: string; scheduledFor: string; batchId: string }>; igItemId: string | null; noSlot: CatchupTarget[] }
   | { kind: "skipped"; reason: "done" | "in-library" | "no-slot" | "locked" };
 
 export const catchupIngestKey = (igId: string, platform: "instagram" | CatchupTarget) => `ig-catchup:${igId}:${platform}`;
@@ -400,6 +415,14 @@ export async function recordCatchup(pool: ConnectPool, x: RecordInput): Promise<
         return { kind: "skipped", reason: "no-slot" };
       }
       const m = x.media;
+      let mediaId: string | undefined;
+      if (m.existingId !== undefined) {
+        mediaId = (await client.query(`select id from media where id = $1 and ig_media_id = $2`, [m.existingId, x.reel.id])).rows[0]?.id as string | undefined;
+        if (!mediaId) {
+          await client.query("rollback");
+          return { kind: "skipped", reason: "done" };
+        }
+      } else {
       const ins = await client.query(
         `insert into media (content_hash, source_path, r2_key, duration_s, width, height, pillar, status, qa, captured_at, poster_key, qa_checked_at,
                             role, video_type, topic, source, ig_media_id)
@@ -408,13 +431,14 @@ export async function recordCatchup(pool: ConnectPool, x: RecordInput): Promise<
          returning id`,
         [m.contentHash, m.sourcePath, m.r2Key, m.durationS, m.width, m.height, m.pillar, JSON.stringify(m.qa), m.capturedAt, m.posterKey, m.videoType, m.topic, IG_CATCHUP_SOURCE, x.reel.id],
       );
-      const mediaId = ins.rows[0]?.id as string | undefined;
+      mediaId = ins.rows[0]?.id as string | undefined;
       if (!mediaId) {
         const done = (await client.query(`select 1 from media where ig_media_id = $1`, [x.reel.id])).rows.length > 0;
         await client.query("rollback");
         return { kind: "skipped", reason: done ? "done" : "in-library" };
       }
       await storeFingerprint(client, mediaId, m.fingerprint);
+      }
 
       const batches = new Map<string, string>();
       const batchFor = async (week: string): Promise<string> => {
@@ -456,6 +480,13 @@ export async function recordCatchup(pool: ConnectPool, x: RecordInput): Promise<
       if (items.length === 0) {
         await client.query("rollback");
         return { kind: "skipped", reason: "done" };
+      }
+
+      // An earlier run's clip: its Instagram record exists already; only the missing drafts were added.
+      if (m.existingId !== undefined) {
+        for (const b of new Set(items.map((i) => i.batchId))) await client.query(`update batches set updated_at = $2 where id = $1`, [b, x.now]);
+        await client.query("commit");
+        return { kind: "drafted", mediaId, items, igItemId: null, noSlot: picks.filter((p) => !p.at).map((p) => p.platform) };
       }
 
       // 2. THEN the Instagram post, recorded as published (history, never a pending post): the duplicate guard and the
@@ -513,6 +544,74 @@ interface RunCtx {
   log: (l: string) => void;
 }
 
+/** Captions: the IG caption adapted per platform; the judge runs on the result; a place → empty ("needs a caption"). */
+function draftCaptions(rc: RunCtx, reel: OwnReel, platforms: CatchupTarget[], durationS: number | null) {
+  const topic = catchupTopic(reel.caption, rc.isPlaceFree);
+  const captions = catchupCaptions(reel.caption, topic);
+  const judge: Partial<Record<CatchupTarget, number>> = {};
+  const lint = (text: string, kind: "caption" | "title") => lintText({ text, kind, blocklist: rc.blocklist }).issues.filter((i) => i.rule.startsWith("privacy."));
+  for (const p of platforms) {
+    const c = p === "youtube" ? captions.youtube : captions.tiktok;
+    const j = judgePost({ platform: p, caption: c.caption, title: p === "youtube" ? captions.youtube.title : null, durationS, recent: { captions: rc.recent[p] }, lint });
+    if (j.checks.some((x) => x.id === "lint" && x.level === "block")) {
+      if (p === "youtube") captions.youtube = { title: "", caption: "" };
+      else captions.tiktok = { caption: "" };
+      rc.log(`[ig-catchup] ${p} caption left empty for ${reel.id}: the place check flagged it`);
+    }
+    judge[p] = j.score;
+  }
+  return { topic, captions, judge };
+}
+
+/** Map a recordCatchup result to the reel's outcome (shared by a fresh download and an earlier run's clip). */
+function outcomeOf(rec: RecordOutcome, rc: RunCtx, captions: ReturnType<typeof draftCaptions>["captions"], found: Partial<Record<CatchupTarget, { plan: "posted" | "check"; reason: string }>>, judge: Partial<Record<CatchupTarget, number>>, left: CatchupTarget[]): ReelOutcome {
+  // No slot in the horizon: not handled, so the next run tries again (bounded like a failed download).
+  if (rec.kind === "skipped" && rec.reason === "no-slot") return { kind: "failed", reason: "no free slot in the next 180 days", needsFile: false };
+  // The 0019 guard refused (the clip turned posted / archived meanwhile): Check, never drafted.
+  if (rec.kind === "skipped" && rec.reason === "locked") return { kind: "elsewhere", reasons: { ...found, ...Object.fromEntries(left.map((p) => [p, { plan: "check" as const, reason: "the clip can't be scheduled any more (posted or archived): add it by hand if you still want it" }])) } };
+  if (rec.kind === "skipped") return { kind: "skipped", reason: rec.reason === "done" ? "caught up meanwhile" : "this exact file is already in the library" };
+  for (const i of rec.items) rc.recent[i.platform].unshift(i.platform === "youtube" ? captions.youtube.caption : captions.tiktok.caption);
+  const at: Partial<Record<CatchupTarget, string>> = {};
+  for (const i of rec.items) at[i.platform] = i.scheduledFor;
+  const elsewhere: Partial<Record<CatchupTarget, string>> = {};
+  for (const [p, v] of Object.entries(found)) elsewhere[p as CatchupTarget] = `${v!.plan}: ${v!.reason}`;
+  return { kind: "drafted", at, elsewhere, noSlot: rec.noSlot, judge };
+}
+
+/**
+ * A platform an earlier run didn't reach (the reel waited for an earlier episode, or had no slot): draft it from the
+ * clip that run made. No download. Same checks: YouTube length, the same video already on the platform (F26 guard).
+ */
+async function draftExisting(rc: RunCtx, plan: ReelPlan, platforms: CatchupTarget[]): Promise<ReelOutcome> {
+  const reel = plan.reel as OwnReel;
+  const m = (await rc.d.db.query(`select id, duration_s from media where id = $1`, [plan.mediaId])).rows[0] as { id: string; duration_s: string | number | null } | undefined;
+  if (!m) return { kind: "skipped", reason: "the clip is gone from the library" };
+  const durationS = m.duration_s == null ? null : Number(m.duration_s);
+  const found: Partial<Record<CatchupTarget, { plan: "posted" | "check"; reason: string }>> = {};
+  for (const p of platforms) {
+    if (p === "youtube" && durationS != null) {
+      const v = verdictElsewhere(asSource(reel), rc.ctx.youtube, { prefixOf: captionPrefix, coverageFrom: rc.ctx.youtubeCoverage, durationS });
+      if (v.verdict !== "missing") found.youtube = { plan: v.verdict === "posted" ? "posted" : "check", reason: v.reason };
+    }
+    if (found[p]) continue;
+    const use = await recentVideoUse(rc.d.db, { mediaId: m.id, platform: p, now: rc.now });
+    if (use.hits.some((h) => h.relation === "same")) found[p] = { plan: "posted", reason: `the same video is already on ${p} (library clip)` };
+    else if (use.hits.length) found[p] = { plan: "check", reason: `footage of it is already on ${p} (an edit): check by hand` };
+  }
+  const left = platforms.filter((p) => !found[p]);
+  if (left.length === 0) return { kind: "elsewhere", reasons: found };
+  const { captions, judge } = draftCaptions(rc, reel, left, durationS);
+  const rec = await recordCatchup(rc.d.db, {
+    reel,
+    platforms: left.map((p) => ({ platform: p, inboxDraft: p === "tiktok" && plan.platforms.tiktok.plan === "inbox-draft" })),
+    captions,
+    media: { existingId: m.id },
+    now: rc.now,
+    timeZone: rc.timeZone,
+  });
+  return outcomeOf(rec, rc, captions, found, judge, left);
+}
+
 async function processReel(rc: RunCtx, plan: ReelPlan, platforms: CatchupTarget[]): Promise<ReelOutcome> {
   const { d, runner } = rc;
   const reel = plan.reel as OwnReel;
@@ -554,21 +653,7 @@ async function processReel(rc: RunCtx, plan: ReelPlan, platforms: CatchupTarget[
     const left = platforms.filter((p) => !found[p]);
     if (left.length === 0) return { kind: "elsewhere", reasons: found };
 
-    // Captions: the IG caption adapted per platform; the judge runs on the result; a place → empty ("needs a caption").
-    const topic = catchupTopic(reel.caption, rc.isPlaceFree);
-    const captions = catchupCaptions(reel.caption, topic);
-    const judge: Partial<Record<CatchupTarget, number>> = {};
-    const lint = (text: string, kind: "caption" | "title") => lintText({ text, kind, blocklist: rc.blocklist }).issues.filter((i) => i.rule.startsWith("privacy."));
-    for (const p of left) {
-      const c = p === "youtube" ? captions.youtube : captions.tiktok;
-      const j = judgePost({ platform: p, caption: c.caption, title: p === "youtube" ? captions.youtube.title : null, durationS, recent: { captions: rc.recent[p] }, lint });
-      if (j.checks.some((x) => x.id === "lint" && x.level === "block")) {
-        if (p === "youtube") captions.youtube = { title: "", caption: "" };
-        else captions.tiktok = { caption: "" };
-        rc.log(`[ig-catchup] ${p} caption left empty for ${reel.id}: the place check flagged it`);
-      }
-      judge[p] = j.score;
-    }
+    const { topic, captions, judge } = draftCaptions(rc, reel, left, durationS);
 
     // Upload the clean file + poster (idempotent keys), then the one transaction.
     const r2Key = `library/${hash}.mp4`;
@@ -603,15 +688,7 @@ async function processReel(rc: RunCtx, plan: ReelPlan, platforms: CatchupTarget[
       now: rc.now,
       timeZone: rc.timeZone,
     });
-    // No slot in the horizon: not handled, so the next run tries again (bounded like a failed download).
-    if (rec.kind === "skipped" && rec.reason === "no-slot") return { kind: "failed", reason: "no free slot in the next 180 days", needsFile: false };
-    if (rec.kind === "skipped") return { kind: "skipped", reason: rec.reason === "locked" ? "the clip is locked" : rec.reason === "done" ? "caught up meanwhile" : "this exact file is already in the library" };
-    for (const i of rec.items) rc.recent[i.platform].unshift(i.platform === "youtube" ? captions.youtube.caption : captions.tiktok.caption);
-    const at: Partial<Record<CatchupTarget, string>> = {};
-    for (const i of rec.items) at[i.platform] = i.scheduledFor;
-    const elsewhere: Partial<Record<CatchupTarget, string>> = {};
-    for (const [p, v] of Object.entries(found)) elsewhere[p as CatchupTarget] = `${v!.plan}: ${v!.reason}`;
-    return { kind: "drafted", at, elsewhere, noSlot: rec.noSlot, judge };
+    return outcomeOf(rec, rc, captions, found, judge, left);
   } catch (err) {
     const reason = err instanceof FixError ? err.message : `processing failed (${(err as Error)?.name ?? "error"})`;
     return { kind: "failed", reason: reason.slice(0, 160), needsFile: err instanceof FixError && /Location/.test(err.message) };
@@ -669,12 +746,15 @@ async function runLocked(d: IgCatchupDeps, o: IgCatchupOptions, res: IgCatchupRe
   const isPlaceFree = placeFree(blocklist);
   const plans = classifyAll(listing.reels, ctx, now);
   const failures: Record<string, number> = { ...(state.failures ?? {}) };
-  // A reel whose download failed in MAX_FAILED_RUNS runs goes to "Needs your file" (bounded: never retried forever).
+  const needsFileIds: Record<string, string> = { ...(state.needsFileIds ?? {}) };
+  // Never downloaded again (bounded): a reel whose Instagram file a run found unusable (location survived, no file,
+  // music), or whose download failed in MAX_FAILED_RUNS runs, goes to "Needs your file". A clip already made is not affected.
   for (const p of plans) {
-    if ((failures[p.reel.id] ?? 0) >= MAX_FAILED_RUNS && draftPlatforms(p).length) {
-      for (const t of draftPlatforms(p)) p.platforms[t] = { plan: "needs-file", reason: `download failed in ${MAX_FAILED_RUNS} runs` };
-      p.cls = classOf(p.file, p.platforms);
-    }
+    if (p.mediaId || !draftPlatforms(p).length) continue;
+    const why = needsFileIds[p.reel.id] ?? ((failures[p.reel.id] ?? 0) >= MAX_FAILED_RUNS ? `download failed in ${MAX_FAILED_RUNS} runs` : null);
+    if (!why) continue;
+    for (const t of draftPlatforms(p)) p.platforms[t] = { plan: "needs-file", reason: why };
+    p.cls = classOf(p.file, p.platforms);
   }
   holdSeriesGaps(plans);
   const rows: CatchupRow[] = plans.map((plan) => ({ plan, topic: catchupTopic(plan.reel.caption, isPlaceFree), at: {}, outcome: "none", note: "" }));
@@ -707,14 +787,16 @@ async function runLocked(d: IgCatchupDeps, o: IgCatchupOptions, res: IgCatchupRe
       plan.cls = classOf(plan.file, plan.platforms);
       const ps = draftPlatforms(plan);
       if (!ps.length) continue;
-      if (res.processed >= max) {
+      // An earlier run's clip (no download, not counted against --max); else a fresh download, at most `max` per run.
+      const existing = !!plan.mediaId;
+      if (!existing && res.processed >= max) {
         row.outcome = "not-reached";
         res.notReached++;
         for (const t of ps) if (plan.series && !held[t].has(plan.series.key)) held[t].set(plan.series.key, plan.series.day);
         continue;
       }
-      res.processed++;
-      const out = await processReel(rc, plan, ps);
+      if (!existing) res.processed++;
+      const out = existing ? await draftExisting(rc, plan, ps) : await processReel(rc, plan, ps);
       const stop = (t: CatchupTarget) => {
         if (plan.series && !held[t].has(plan.series.key)) held[t].set(plan.series.key, plan.series.day);
       };
@@ -746,13 +828,17 @@ async function runLocked(d: IgCatchupDeps, o: IgCatchupOptions, res: IgCatchupRe
         for (const t of ps) plan.platforms[t] = { plan: "skip", reason: out.reason };
         row.note = out.reason;
       } else {
-        row.outcome = "failed";
+        // needs-file is handled (listed, never downloaded again); a plain failure is retried next run (bounded).
+        row.outcome = out.needsFile ? "needs-file" : "failed";
         res.failed++;
         for (const t of ps) {
           plan.platforms[t] = { plan: out.needsFile ? "needs-file" : "failed", reason: out.reason };
           stop(t);
         }
-        if (!out.needsFile) failures[plan.reel.id] = (failures[plan.reel.id] ?? 0) + 1;
+        if (out.needsFile) {
+          needsFileIds[plan.reel.id] = out.reason;
+          delete failures[plan.reel.id];
+        } else failures[plan.reel.id] = (failures[plan.reel.id] ?? 0) + 1;
         row.note = out.reason;
         log(`[ig-catchup] ${plan.reel.id}: ${out.reason}`);
       }
@@ -774,21 +860,28 @@ async function runLocked(d: IgCatchupDeps, o: IgCatchupOptions, res: IgCatchupRe
     }));
 
   if (o.mode === "apply") {
-    // "Through": the newest IG time such that every reel at or before it is handled (drafted, already there, skipped,
-    // check, needs your file). A failed / not-reached reel stops it, so the daily run picks it up again.
-    const byTime = [...rows].sort((a, b) => Date.parse(a.plan.reel.timestamp) - Date.parse(b.plan.reel.timestamp));
-    let through = listing.stoppedBy ? state.through : new Date(Date.parse(res.since!)).toISOString();
-    if (!listing.stoppedBy) {
-      for (const r of byTime) {
-        // A failed or not-reached reel, or a series episode waiting for an earlier one, is not handled yet.
-        if (r.outcome === "failed" || r.outcome === "not-reached" || CATCHUP_TARGETS.some((t) => r.plan.platforms[t].plan === "hold")) break;
-        through = r.plan.reel.timestamp;
-      }
-    }
-    const next: CatchupState = { lastRunAt: now.toISOString(), ...(through ? { through } : {}), failures, needsFile: res.needsFile.slice(0, 200), counts: res.counts };
+    const through = nextThrough({ prev: state.through, since: sinceMs, floor, now, stoppedEarly: !!listing.stoppedBy, rows });
+    if (sinceMs > (state.through ? Math.max(Date.parse(state.through), floor) : floor)) res.notes.push("the daily watermark was not moved: --since left a gap before the reels this run read");
+    const next: CatchupState = { lastRunAt: now.toISOString(), ...(through ? { through } : {}), failures, needsFileIds, needsFile: res.needsFile.slice(0, 200), counts: res.counts };
     await setSetting(d.db, STATE_KEY, next);
   }
   return res;
+}
+
+/**
+ * The daily run's watermark: every reel up to `through` is handled (drafted, already there, skipped, check, needs your
+ * file). It only moves over a range this run read without a gap: from `since`, which must reach back to the previous
+ * watermark (or the 120-day floor when there is none / it is older). Then it stops just before the first reel that is
+ * still open (failed, not reached, a series episode waiting) or, with none open, at this run's start. A listing that
+ * stopped early, or a `--since` that leaves a gap, keeps the previous watermark.
+ */
+export function nextThrough(x: { prev: string | undefined; since: number; floor: number; now: Date; stoppedEarly: boolean; rows: readonly CatchupRow[] }): string | undefined {
+  const boundary = x.prev ? Math.max(Date.parse(x.prev), x.floor) : x.floor;
+  if (x.stoppedEarly || x.since > boundary) return x.prev;
+  const open = [...x.rows]
+    .sort((a, b) => Date.parse(a.plan.reel.timestamp) - Date.parse(b.plan.reel.timestamp))
+    .find((r) => r.outcome === "failed" || r.outcome === "not-reached" || CATCHUP_TARGETS.some((t) => r.plan.platforms[t].plan === "hold"));
+  return open ? new Date(Date.parse(open.plan.reel.timestamp) - 1).toISOString() : x.now.toISOString();
 }
 
 // ---- Output ----------------------------------------------------------------------------------------------------------

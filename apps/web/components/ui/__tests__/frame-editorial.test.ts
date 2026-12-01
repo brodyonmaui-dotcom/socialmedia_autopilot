@@ -71,9 +71,9 @@ describe("Sidebar (server markup)", () => {
     const html = render("/platforms/youtube", ["platforms"]);
     expect(count(html, 'aria-current="page"')).toBe(1);
     expect(html).toMatch(/aria-current="page"[^>]*href="[^"]*\/platforms\/youtube"/);
-    // Platforms group open, Library group closed.
+    // Platforms group open, Library and Studio groups closed.
     expect(html).toMatch(/aria-expanded="true"[^>]*>.*?Platforms/);
-    expect(count(html, 'aria-expanded="false"')).toBe(1 + 1); // menu button + Library
+    expect(count(html, 'aria-expanded="false"')).toBe(1 + 2); // menu button + Library + Studio
   });
 
   it("shows the inbox count", () => {

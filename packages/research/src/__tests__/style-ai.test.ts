@@ -42,12 +42,13 @@ const flat = (o: Record<string, unknown> = {}) => ({
   ...o,
 });
 type Call = { model: string; system: string; messages: Array<{ content: string }> };
+/** Fake messages.create: `reply` is sent as the JSON text (a string is sent as is, to test bad JSON). */
 const fakeClient = (reply: unknown, calls: Call[] = [], stop = "end_turn", usage = { input_tokens: 600, output_tokens: 80 }) =>
   ({
     messages: {
-      parse: async (body: Call) => {
+      create: async (body: Call) => {
         calls.push(body);
-        return { stop_reason: stop, parsed_output: reply, usage };
+        return { stop_reason: stop, content: [{ type: "text", text: typeof reply === "string" ? reply : JSON.stringify(reply) }], usage };
       },
     },
   }) as never;
@@ -75,7 +76,8 @@ describe("refineStyle (fake client)", () => {
       fakeClient(flat({ lengthMinS: 40, lengthMaxS: 20 })),
       fakeClient(null),
       fakeClient(flat(), [], "refusal"),
-      { messages: { parse: async () => { throw new Error("boom"); } } } as never,
+      fakeClient("{not json"),
+      { messages: { create: async () => { throw new Error("boom"); } } } as never,
     ]) {
       const r = await refineStyle(W, "make it longer", { apiKey: "k", db: fakeDb(), now: NOW, client });
       expect(r).toMatchObject({ style: W, changed: false, source: "unchanged" });
@@ -83,9 +85,21 @@ describe("refineStyle (fake client)", () => {
     }
   });
 
+  it("a reply that doesn't parse or fit the bounds still counts its tokens in the monthly cap", async () => {
+    for (const reply of ["{not json", flat({ shotMinS: 0.1 }), { nope: 1 }]) {
+      const db = fakeDb();
+      const r = await refineStyle(W, "shorter", { apiKey: "k", db, now: NOW, client: fakeClient(reply) });
+      expect(r.source).toBe("unchanged");
+      expect(db.data[spendKey(NOW)]).toBeGreaterThan(0);
+    }
+    const db = fakeDb();
+    expect(await describeLearnedStyle({ examples: 1 } as never, W, { apiKey: "k", db, now: NOW, client: fakeClient("{bad") })).toBeNull();
+    expect(db.data[spendKey(NOW)]).toBeGreaterThan(0);
+  });
+
   it("no key, an empty instruction or an exhausted monthly cap: no call, unchanged", async () => {
     let called = false;
-    const client = { messages: { parse: async () => { called = true; return {}; } } } as never;
+    const client = { messages: { create: async () => { called = true; return {}; } } } as never;
     expect((await refineStyle(W, "shorter", { db: fakeDb(), client })).source).toBe("unchanged");
     expect((await refineStyle(W, "   ", { apiKey: "k", db: fakeDb(), client })).source).toBe("unchanged");
     const full = fakeDb({ [spendKey(NOW)]: 500 });

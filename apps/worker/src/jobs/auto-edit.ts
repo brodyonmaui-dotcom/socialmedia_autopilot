@@ -16,6 +16,7 @@ import {
   analyzeSoundBeats,
   asBeatGrid,
   asMotionProfile,
+  AUTO_EDIT_SOURCE_SQL,
   AutoEditPlanError,
   claimStyleLearn,
   FFMPEG_MISSING_MESSAGE,
@@ -105,6 +106,8 @@ export interface AutoEditDeps {
   blocklist?: string[];
   /** ANTHROPIC_API_KEY: the learned style's one-paragraph description (optional). */
   anthropicKey?: string;
+  /** Tests only: called inside the final transaction after each step (throw to test the rollback). */
+  onStep?: (step: "media-row" | "media-edit") => Promise<void> | void;
   /** Tests: the AI client for the description. */
   aiClient?: StyleAiDeps["client"];
 }
@@ -174,6 +177,39 @@ async function resolveSound(db: Queryable, style: EditStyle, seed: number): Prom
   return rows[Math.floor(seededRandom(seed ^ 0x5eed)() * rows.length)]!;
 }
 
+type TxDb = Queryable & { connect?: () => Promise<Queryable & { release(): void }>; release?: () => void };
+
+/**
+ * Runs `fn` in one transaction: on a pool, a checked-out client with begin/commit; on a client that's already
+ * checked out (the db tests' outer transaction), a savepoint. Rolls back and rethrows on any error.
+ */
+export async function inTransaction<T>(db: Queryable, fn: (q: Queryable) => Promise<T>): Promise<T> {
+  const d = db as TxDb;
+  if (typeof d.release === "function" || typeof d.connect !== "function") {
+    await db.query("savepoint auto_edit_tx");
+    try {
+      const r = await fn(db);
+      await db.query("release savepoint auto_edit_tx");
+      return r;
+    } catch (err) {
+      await db.query("rollback to savepoint auto_edit_tx").catch(() => {});
+      throw err;
+    }
+  }
+  const c = await d.connect();
+  try {
+    await c.query("begin");
+    const r = await fn(c);
+    await c.query("commit");
+    return r;
+  } catch (err) {
+    await c.query("rollback").catch(() => {});
+    throw err;
+  } finally {
+    c.release();
+  }
+}
+
 /** Claims and makes one queued auto edit. */
 export async function runAutoEditOnce(d: AutoEditDeps): Promise<AutoEditOutcome> {
   const only = d.onlyIds ?? null;
@@ -227,7 +263,7 @@ async function makeEdit(
   const rows = (
     await d.db.query(
       `select id, r2_key, duration_s, source_path, coalesce(captured_at, created_at) as recorded_at, pillar, captured_at
-         from media where id = any($1::uuid[]) and status <> 'archived' and coalesce(r2_key, '') <> '' and lifecycle in ('new','ready')`,
+         from media m where id = any($1::uuid[]) and status <> 'archived' and coalesce(r2_key, '') <> '' and ${AUTO_EDIT_SOURCE_SQL("m")}`,
       [ids],
     )
   ).rows as Source[];
@@ -318,43 +354,51 @@ async function makeEdit(
       posterKey = null;
     }
 
-    // 7. The media row: finished, in Review, typed; derived from the first source.
-    const row = await insertMediaRow(d.db, {
-      contentHash: hash,
-      sourcePath: `${job.video_type}-auto-${job.id.slice(0, 8)}.mp4`,
-      r2Key: key,
-      durationS,
-      width: qa.probe?.width ?? r.after.width,
-      height: qa.probe?.height ?? r.after.height,
-      pillar: first.pillar ?? "gym",
-      qa,
-      capturedAt: first.captured_at ? new Date(first.captured_at).toISOString() : null,
-      posterKey,
-      derivedFrom: first.id,
-      folder: AUTO_EDIT_FOLDER,
-      role: "final",
-      videoType: job.video_type,
-      lifecycle: "review",
-    });
-    if (row.inserted) await fingerprintNewMedia(d.db, row.id, out, durationS, { fingerprint: d.fingerprint, log, tag: "auto-edit" });
-    // The same bytes again (an identical earlier edit that was discarded): back to Review.
-    else await d.db.query(`update media set lifecycle = 'review', lifecycle_at = now(), updated_at = now() where id = $1 and lifecycle = 'archived'`, [row.id]);
-
-    // 8. Studio + lifecycle link: a media_edits row with the EDL.
-    await d.db.query(
-      `insert into media_edits (kind, source_media_id, sound_id, params, status, result_media_id, requested_at, started_at, finished_at)
-       values ('auto', $1, $2, $3::jsonb, 'done', $4, now(), now(), now())`,
-      [first.id, edl.sound?.soundId ?? null, JSON.stringify(edl), row.id],
-    );
-    await d.db.query(`update auto_edits set status = 'done', finished_at = now(), result_media_id = $2, error = null where id = $1 and status = 'running'`, [job.id, row.id]);
-    if (job.replaces) {
-      // Redo: the video it replaces leaves Review (archived, never deleted) now that the new one is there.
-      await d.db.query(
-        `update media set lifecycle = 'archived', lifecycle_at = now(), updated_at = now()
-          where id = (select result_media_id from auto_edits where id = $1) and id <> $2 and lifecycle = 'review'`,
-        [job.replaces, row.id],
+    // 7–8. ONE transaction: the media row (finished, in Review, typed, derived from the first source), the
+    // media_edits link (kind 'auto', the EDL: Studio opens it, the lifecycle marks the sources used once posted),
+    // auto_edits 'done', and (Redo) the replaced video archived. A failure leaves no orphan Review video.
+    const row = await inTransaction(d.db, async (q) => {
+      const m = await insertMediaRow(q, {
+        contentHash: hash,
+        sourcePath: `${job.video_type}-auto-${job.id.slice(0, 8)}.mp4`,
+        r2Key: key,
+        durationS,
+        width: qa.probe?.width ?? r.after.width,
+        height: qa.probe?.height ?? r.after.height,
+        pillar: first.pillar ?? "gym",
+        qa,
+        capturedAt: first.captured_at ? new Date(first.captured_at).toISOString() : null,
+        posterKey,
+        derivedFrom: first.id,
+        folder: AUTO_EDIT_FOLDER,
+        role: "final",
+        videoType: job.video_type,
+        lifecycle: "review",
+      });
+      // The same bytes again (an identical earlier edit that was discarded): back to Review.
+      if (!m.inserted) await q.query(`update media set lifecycle = 'review', lifecycle_at = now(), updated_at = now() where id = $1 and lifecycle = 'archived'`, [m.id]);
+      await d.onStep?.("media-row");
+      await q.query(
+        `insert into media_edits (kind, source_media_id, sound_id, params, status, result_media_id, requested_at, started_at, finished_at)
+         values ('auto', $1, $2, $3::jsonb, 'done', $4, now(), now(), now())`,
+        [first.id, edl.sound?.soundId ?? null, JSON.stringify(edl), m.id],
       );
-    }
+      await d.onStep?.("media-edit");
+      const done = await q.query(`update auto_edits set status = 'done', finished_at = now(), result_media_id = $2, error = null where id = $1 and status = 'running' returning id`, [job.id, m.id]);
+      if (done.rows.length !== 1) throw new Error("auto edit no longer running");
+      if (job.replaces) {
+        // Redo: the video it replaces leaves Review (archived, never deleted) now that the new one is there.
+        await q.query(
+          `update media set lifecycle = 'archived', lifecycle_at = now(), updated_at = now()
+            where id = (select result_media_id from auto_edits where id = $1) and id <> $2 and lifecycle = 'review'`,
+          [job.replaces, m.id],
+        );
+      }
+      return m;
+    });
+    // After the commit, under the gate (best effort; the backfill tick retries).
+    if (row.inserted) await withFfmpeg("background", () => fingerprintNewMedia(d.db, row.id, out, durationS, { fingerprint: d.fingerprint, log, tag: "auto-edit" }));
+
     log(`[auto-edit] done ${job.id.slice(0, 8)} · ${job.video_type} · ${used.length} clips · ${edl.clips.length} shots · ${r.durationS}s${beats ? " · beat-cut" : ""}`);
     return { kind: "done", id: job.id, mediaId: row.id, edl };
   } finally {

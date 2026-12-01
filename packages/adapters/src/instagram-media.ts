@@ -136,7 +136,7 @@ export async function listOwnReels(cfg: OwnReelsConfig): Promise<OwnReelsResult>
   try {
     let after: string | null = null;
     let fields = IG_CATCHUP_FIELDS;
-    pages: for (let page = 0; ; page++) {
+    for (let page = 0; ; page++) {
       const url: string = `${base}/${cfg.igUserId}/media?fields=${fields}&limit=${IG_CATCHUP_PAGE_SIZE}${after ? `&after=${encodeURIComponent(after)}` : ""}`;
       const r = await get(url);
       if (r.status !== 200) {
@@ -153,16 +153,20 @@ export async function listOwnReels(cfg: OwnReelsConfig): Promise<OwnReelsResult>
       }
       const body = isObj(r.body) ? r.body : {};
       const data: unknown[] = Array.isArray(body.data) ? body.data : [];
+      // Newest first, but not strictly (a pinned reel sits on top whatever its age): read the whole page, keep what is
+      // new enough, and stop only after a page where nothing was (bounded by the request cap either way).
+      let newer = 0;
       for (const raw of data) {
         const t = isObj(raw) && typeof raw.timestamp === "string" ? Date.parse(raw.timestamp) : NaN;
-        if (Number.isFinite(t) && t < cutoff) break pages; // newest first: the rest is older
+        if (!Number.isFinite(t) || t < cutoff) continue;
+        newer++;
         const reel = parseOwnReel(raw);
         if (reel) out.reels.push(reel);
       }
       const paging = isObj(body.paging) ? body.paging : {};
       const cursors = isObj(paging.cursors) ? paging.cursors : {};
       const next = typeof cursors.after === "string" && cursors.after && typeof paging.next === "string" ? cursors.after : null;
-      if (!next || data.length === 0) break;
+      if (!next || data.length === 0 || newer === 0) break;
       after = next;
     }
   } catch (err) {

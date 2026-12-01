@@ -311,6 +311,18 @@ export interface ReelPlan {
   platforms: Record<CatchupTarget, { plan: PlatformPlan; reason: string; matchedId?: string }>;
   /** Why the whole reel is skipped / done (skip class only). */
   reason: string;
+  /** The library clip an earlier run made from this reel: a missing platform is drafted from it (no new download). */
+  mediaId?: string;
+}
+
+/** A reel an earlier run already turned into a library clip (media.ig_media_id), as the next run sees it. */
+export interface CaughtUp {
+  mediaId: string;
+  /** 0019: the clip may still get a new pending post (role final, lifecycle new / ready / scheduled). */
+  schedulable: boolean;
+  lifecycle: string;
+  /** Status of the clip's post on each platform (absent = never drafted there: e.g. it was waiting for an earlier episode). */
+  items: Partial<Record<CatchupTarget, string>>;
 }
 
 /** fetchable = media_url + ORIGINAL_SOUND; music-url = media_url + MUSIC (or no audio type); no-file = no media_url. */
@@ -324,8 +336,8 @@ export const CATCHUP_TRADING_MAX_AGE_DAYS = 30;
 
 export interface ClassifyContext {
   now: Date;
-  /** Reels already caught up (a media row has this ig_media_id). */
-  done: ReadonlySet<string>;
+  /** Reels an earlier run made a clip from (by IG id), with what is already on each platform. Done PER PLATFORM. */
+  caughtUp: ReadonlyMap<string, CaughtUp>;
   /** Reels the creator excluded (settings.ig_catchup_exclude: ids or permalink shortcodes). */
   excluded: ReadonlySet<string>;
   /** Reels the app itself published (their clip is in the library already: Add to calendar). */
@@ -352,19 +364,26 @@ export function classifyReel(reel: IgReel, ctx: ClassifyContext): ReelPlan {
   const none = (plan: PlatformPlan, reason: string) => ({ youtube: { plan, reason }, tiktok: { plan, reason } });
   const skip = (reason: string): ReelPlan => ({ reel, cls: "skip", file, series, videoType, platforms: none("skip", reason), reason });
   const code = igShortcode(reel.permalink);
-  if (ctx.done.has(reel.id)) return skip("caught up earlier");
+  const cu = ctx.caughtUp.get(reel.id);
   if (ctx.excluded.has(reel.id) || (code && ctx.excluded.has(code))) return skip("excluded by you");
   if (ctx.appPosted.has(reel.id)) return skip("posted by the app: the clip is in your library (use Add to calendar)");
   const ageDays = (ctx.now.getTime() - Date.parse(reel.timestamp)) / CATCHUP_DAY_MS;
   if (videoType === "trading" && !series && ageDays > CATCHUP_TRADING_MAX_AGE_DAYS) return skip(`trading, older than ${CATCHUP_TRADING_MAX_AGE_DAYS} days`);
 
   const platforms = {} as ReelPlan["platforms"];
+  // A clip made earlier has its file already; only the audio rule still applies to it.
+  const fileNow: CatchupFileClass = cu && file === "no-file" ? (reel.audioType === "ORIGINAL_SOUND" ? "fetchable" : "music-url") : file;
   for (const t of CATCHUP_TARGETS) {
     const v = ctx.verdicts[t];
-    if (v.verdict === "posted") platforms[t] = { plan: "posted", reason: v.reason, ...(v.id ? { matchedId: v.id } : {}) };
+    const had = cu?.items[t];
+    // Done per platform: a post of the clip exists there (drafted earlier, or added by hand). A rejected one = his call.
+    if (had) platforms[t] = had === "rejected" ? { plan: "skip", reason: "you rejected its post" } : { plan: "posted", reason: "drafted earlier" };
+    else if (v.verdict === "posted") platforms[t] = { plan: "posted", reason: v.reason, ...(v.id ? { matchedId: v.id } : {}) };
     else if (v.verdict === "check") platforms[t] = { plan: "check", reason: v.reason, ...(v.id ? { matchedId: v.id } : {}) };
-    else if (file === "no-file") platforms[t] = { plan: "needs-file", reason: "Instagram gives no file for it (licensed audio or flagged)" };
-    else if (file === "music-url")
+    // Never drafted here yet (it was waiting, or had no slot): only while the clip can still be scheduled (0019).
+    else if (cu && !cu.schedulable) platforms[t] = { plan: "check", reason: `the clip is ${cu.lifecycle} now: add it to ${t} by hand if you still want it` };
+    else if (fileNow === "no-file") platforms[t] = { plan: "needs-file", reason: "Instagram gives no file for it (licensed audio or flagged)" };
+    else if (fileNow === "music-url")
       platforms[t] =
         t === "youtube"
           ? { plan: "skip", reason: "music: not uploaded to YouTube (Content ID)" }
@@ -372,6 +391,11 @@ export function classifyReel(reel: IgReel, ctx: ClassifyContext): ReelPlan {
             ? { plan: "inbox-draft", reason: "music: TikTok inbox draft, add the sound in the app" }
             : { plan: "needs-file", reason: "music: only original-sound reels are downloaded; upload your export (TikTok inbox draft)" };
     else platforms[t] = { plan: "draft", reason: v.reason };
+  }
+  if (cu) {
+    const open = CATCHUP_TARGETS.some((t) => ["draft", "inbox-draft", "check", "needs-file"].includes(platforms[t].plan));
+    if (!open) return { ...skip("caught up earlier"), file: fileNow, mediaId: cu.mediaId };
+    return { reel, cls: classOf(fileNow, platforms), file: fileNow, series, videoType, platforms, reason: "", mediaId: cu.mediaId };
   }
   return { reel, cls: classOf(file, platforms), file, series, videoType, platforms, reason: "" };
 }

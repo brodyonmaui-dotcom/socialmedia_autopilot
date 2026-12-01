@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { autoPickRequests, groupSessions, localDay, type PoolClip } from "../sessions.js";
+import { AUTO_EDIT_SOURCE_SQL, autoPickRequests, groupSessions, isAutoEditSource, localDay, type PoolClip } from "../sessions.js";
 
 const c = (n: number, at: string, o: Partial<PoolClip> = {}): PoolClip => ({
   mediaId: `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
@@ -70,5 +70,20 @@ describe("autoPickRequests", () => {
     ]);
     expect(autoPickRequests(sessions, { workoutMaxClips: 8, limit: 2 })).toHaveLength(2);
     expect(autoPickRequests(sessions, { workoutMaxClips: 8, limit: 0 })).toEqual([]);
+  });
+});
+
+describe("isAutoEditSource (which clips are footage)", () => {
+  it("unsorted raw takes, or unsorted finished clips typed Workout/Physique; never filed/scheduled/posted/used/archived or pillar-only", () => {
+    expect(isAutoEditSource({ role: "raw", lifecycle: "new", videoType: null })).toBe(true);
+    expect(isAutoEditSource({ role: "final", lifecycle: "new", videoType: "workout" })).toBe(true);
+    expect(isAutoEditSource({ role: "final", lifecycle: "new", videoType: "physique" })).toBe(true);
+    expect(isAutoEditSource({ role: "final", lifecycle: "new", videoType: null })).toBe(false); // 0019's old library: pillar only
+    expect(isAutoEditSource({ role: "final", lifecycle: "new", videoType: "yap" })).toBe(false);
+    for (const l of ["ready", "review", "scheduled", "posted", "used", "archived"]) {
+      expect(isAutoEditSource({ role: "final", lifecycle: l, videoType: "workout" })).toBe(false);
+      expect(isAutoEditSource({ role: "raw", lifecycle: l, videoType: "workout" })).toBe(false);
+    }
+    expect(AUTO_EDIT_SOURCE_SQL("x")).toBe("(x.lifecycle = 'new' and (x.role = 'raw' or (x.role = 'final' and x.video_type in ('workout','physique'))))");
   });
 });

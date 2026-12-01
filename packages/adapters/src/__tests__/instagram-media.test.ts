@@ -36,11 +36,25 @@ describe("listOwnReels", () => {
     expect(r.reels[2]!.mediaUrl).toBeNull();
   });
 
-  it("stops at `since` (newest first)", async () => {
-    const f: FetchLike = async () => json(fixture("ig-catchup-media"));
+  it("keeps what is newer than `since` and stops after a page where nothing is (one older item doesn't stop it)", async () => {
+    const page = (ids: Array<[string, string]>, more: boolean) =>
+      json({
+        data: ids.map(([id, ts]) => ({ ...fixture("ig-catchup-media").data[0], id, timestamp: ts })),
+        ...(more ? { paging: { cursors: { after: `c${ids[0]![0]}` }, next: "https://graph.facebook.com/next" } } : {}),
+      });
+    let n = 0;
+    const f: FetchLike = async () => {
+      n++;
+      // Page 1: a pinned OLD reel on top, then new ones. Page 2: one new, one old. Page 3: all old. Page 4: never read.
+      if (n === 1) return page([["101", "2026-10-01T00:00:00Z"], ["102", "2026-11-28T00:00:00Z"], ["103", "2026-11-27T00:00:00Z"]], true);
+      if (n === 2) return page([["104", "2026-11-20T00:00:00Z"], ["105", "2026-11-10T00:00:00Z"]], true);
+      if (n === 3) return page([["106", "2026-11-09T00:00:00Z"], ["107", "2026-11-05T00:00:00Z"]], true);
+      return page([["108", "2026-11-30T00:00:00Z"]], false);
+    };
     const r = await listOwnReels(cfg(f, { since: new Date("2026-11-15T00:00:00Z") }));
-    expect(r.reels.map((x) => x.id)).toEqual(["17900000000000003", "17900000000000002"]);
-    expect(r.requests).toBe(1);
+    expect(r.reels.map((x) => x.id)).toEqual(["102", "103", "104"]);
+    expect(r.requests).toBe(3);
+    expect(r.stoppedBy).toBeNull();
   });
 
   it("throttling codes end the listing with what was read; the request cap too", async () => {

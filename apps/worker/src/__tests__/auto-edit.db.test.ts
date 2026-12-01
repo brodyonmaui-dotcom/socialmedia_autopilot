@@ -207,6 +207,55 @@ describe.skipIf(!url)("auto-edit job (db, fake storage, real ffmpeg when present
     expect((await db.query(`select lifecycle from media where id = $1`, [r.mediaId])).rows[0].lifecycle).toBe("posted");
   }, 120_000);
 
+  const freshClip = async (tag: string, role: "raw" | "final", type: string | null = "workout") =>
+    (
+      await db.query(
+        `insert into media (content_hash, source_path, r2_key, duration_s, status, role, lifecycle, video_type, pillar) values ($1, $2, $3, 8, 'ready', $4, 'new', $5, 'gym') returning id`,
+        [`dbt-ae-${tag}-${run}`, `${tag}.MOV`, `library/dbt-ae-0-${run}.mp4`, role, type],
+      )
+    ).rows[0].id as string;
+
+  it("the finish is ONE transaction: a failure between its steps leaves no Review video, the request failed, the sources free", async () => {
+    const a = await freshClip("tx-a", "raw");
+    const b = await freshClip("tx-b", "raw");
+    const q = await queueAutoEdit(db, { videoType: "workout", sourceIds: [a, b], style: { ...style, music: { mode: "none" } }, seed: 77 });
+    if (!q.ok) throw new Error(q.error);
+    const steps: string[] = [];
+    const r = await runAutoEditOnce({
+      ...deps(fakeRunner, [q.id]),
+      onStep: (step) => {
+        steps.push(step);
+        if (step === "media-edit") throw new Error("injected failure");
+      },
+    });
+    expect(steps).toEqual(["media-row", "media-edit"]);
+    expect(r).toMatchObject({ kind: "failed" });
+    expect((await db.query(`select status, result_media_id from auto_edits where id = $1`, [q.id])).rows[0]).toEqual({ status: "failed", result_media_id: null });
+    expect((await db.query(`select count(*)::int as n from media where source_path = $1`, [`workout-auto-${q.id.slice(0, 8)}.mp4`])).rows[0].n).toBe(0);
+    expect((await db.query(`select count(*)::int as n from media_edits where kind = 'auto' and source_media_id = any($1::uuid[])`, [[a, b]])).rows[0].n).toBe(0);
+    expect((await loadAutoEditPool(db, { onlyIds: [a, b] })).map((c) => c.mediaId).sort()).toEqual([a, b].sort());
+  }, 60_000);
+
+  it("an unsorted FINISHED clip typed Workout: once its auto edit is posted it is 'used' and can't be scheduled", async () => {
+    const src = await freshClip("final-src", "final");
+    const other = await freshClip("final-src2", "raw");
+    expect((await loadAutoEditPool(db, { onlyIds: [src] })).length).toBe(1);
+    const q = await queueAutoEdit(db, { videoType: "workout", sourceIds: [src, other], style: { ...style, music: { mode: "none" } }, seed: 78 });
+    if (!q.ok) throw new Error(q.error);
+    const r = await runAutoEditOnce(deps(fakeRunner, [q.id]));
+    if (r.kind !== "done") throw new Error(JSON.stringify(r));
+    expect(r.edl.clips.some((c) => c.mediaId === src)).toBe(true);
+    await db.query(`update media set lifecycle = 'ready' where id = $1`, [r.mediaId]); // Approve
+    const batch = (await db.query(`insert into batches (week_start, status) values ('2031-02-17', 'draft') returning id`)).rows[0].id;
+    const item = (await db.query(`insert into batch_items (batch_id, media_id, platform, scheduled_for, status) values ($1, $2, 'tiktok', now(), 'draft') returning id`, [batch, r.mediaId])).rows[0].id;
+    await db.query(`update batch_items set status = 'published' where id = $1`, [item]);
+    expect((await db.query(`select role, lifecycle from media where id = $1`, [src])).rows[0]).toEqual({ role: "final", lifecycle: "used" });
+    await db.query("savepoint s2");
+    await expect(db.query(`insert into batch_items (batch_id, media_id, platform, scheduled_for, status) values ($1, $2, 'instagram', now(), 'draft')`, [batch, src])).rejects.toMatchObject({ code: "AP001" });
+    await db.query("rollback to savepoint s2");
+    expect(await queueAutoEdit(db, { videoType: "workout", sourceIds: [src] })).toMatchObject({ ok: false, error: expect.stringMatching(/used/) });
+  }, 60_000);
+
   it("fails in plain words when the sources were used meanwhile, and when ffmpeg is missing", async () => {
     const q = await queueAutoEdit(db, { videoType: "physique", sourceIds: [sources[0]!], seed: 5 });
     // sources[0] may be 'used' now (previous test); queueAutoEdit refuses those: use a fresh clip instead.
