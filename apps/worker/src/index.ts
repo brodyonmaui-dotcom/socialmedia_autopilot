@@ -16,9 +16,11 @@ import { r2StorageFromEnv } from "@autopilot/media";
 import { registerMediaFingerprintJob } from "./jobs/media-fingerprint.js";
 import { registerStudioRenderJob } from "./jobs/studio-render.js";
 import { registerMediaIngestJob } from "./jobs/media-ingest.js";
+import { registerAutoEditJobs } from "./jobs/auto-edit.js";
 import { blocklistFromEnv, engagementStartupLine, registerEngagementJobs, triageClientFromEnv } from "./jobs/register-engagement.js";
 import { registerDailyInstagramJob } from "./jobs/daily-instagram.js";
 import { registerWeeklyDraftJob } from "./jobs/weekly-draft.js";
+import { registerIgCatchupJob } from "./jobs/ig-catchup.js";
 
 if (process.env.NODE_ENV !== "production") {
   const { existsSync } = await import("node:fs");
@@ -98,6 +100,22 @@ await registerStudioRenderJob(boss, { db: pool, storage: mediaStorage });
 // Browser upload (F23): an 'uploaded' file → metadata stripped, location re-checked → a Library clip; the raw
 // incoming/ object is deleted afterwards. Own tables only, nothing is published, so it runs in dry-run too.
 await registerMediaIngestJob(boss, { db: pool, storage: mediaStorage, connectionString: databaseUrl });
+
+// F27 auto-edit: queued auto edits → finished videos in REVIEW (never scheduled or approved), one at a time under the
+// ffmpeg gate; 03:30 creator-local top-up while Review + Ready is short (settings.auto_edit_min_queue, 0 = off).
+// Own tables + R2 only, so it runs in dry-run too. No zone → the top-up is not scheduled (the tick still runs).
+await registerAutoEditJobs(boss, { db: pool, storage: mediaStorage, blocklist: blocklistFromEnv(process.env), anthropicKey: process.env.ANTHROPIC_API_KEY?.trim() || undefined }, timeZone);
+
+// F28 Instagram catch-up: daily 04:10 creator-local, OFF unless settings.ig_catchup_auto = true AND the probe flag
+// settings.ig_catchup_probe_ok = true. New Instagram reels → TikTok / YouTube DRAFTS only (never Instagram, never
+// approved); own tables + R2 + read-only platform calls, so it runs in dry-run too. No zone → not scheduled.
+await registerIgCatchupJob(boss, {
+  db: pool,
+  storage: mediaStorage,
+  instagram: credentials.instagram ? { accessToken: credentials.instagram.accessToken, igUserId: credentials.instagram.igUserId, graphVersion: credentials.instagram.graphVersion } : null,
+  zernio: credentials.tiktok ? { apiKey: credentials.tiktok.apiKey, accountId: credentials.tiktok.accountId } : null,
+  timeZone,
+});
 
 // Engagement (F3): same run mode as the outbox.
 const commentCreds = commentCredentialsFromEnv(process.env);

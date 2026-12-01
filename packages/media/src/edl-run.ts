@@ -1,6 +1,6 @@
-import { existsSync, rmSync, statSync } from "node:fs";
-import { resolve } from "node:path";
-import { edlArgs, edlLoudnessArgs, EDL_LIMITS, outputDuration, type Edl, type EdlInputs } from "./edl.js";
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { edlArgs, edlLoudnessArgs, edlPieceArgs, EDL_LIMITS, outputDuration, type Edl, type EdlInputs } from "./edl.js";
 import { run, runChecked } from "./exec.js";
 import { FFMPEG_MISSING_MESSAGE, FIX_LIMITS, FixError, fileStats, type FixStats } from "./fix.js";
 import { parseLoudnormMeasurement } from "./parse.js";
@@ -58,12 +58,12 @@ export async function runEdl(edl: Edl, inputs: RunEdlInputs, opts: { timeoutMs?:
       const pr = probes.get(inputs.clipPaths[i]!)!;
       if (pr.durationS > 0 && c.outS > pr.durationS + 0.05) throw new FixError(`Clip ${i + 1}'s out point is past the end of the clip.`, "refused");
     });
-    const full: EdlInputs = { ...inputs, clipHasAudio: inputs.clipPaths.map((p) => probes.get(p)!.hasAudio) };
-    const pass1 = await ffmpeg(edlLoudnessArgs(edl, full), timeoutMs);
-    const m = parseLoudnormMeasurement(pass1.stderr);
-    const measured = m && Number.isFinite(m.inputIntegrated) ? m : null; // silence → loudness left as it is
-    const r = await ffmpeg(edlArgs(edl, full, { measured }), timeoutMs);
-    if (r.code !== 0 || !existsSync(out) || statSync(out).size === 0) throw new FixError("ffmpeg couldn't make this video.");
+    const hasAudio = inputs.clipPaths.map((p) => probes.get(p)!.hasAudio);
+    if (edl.clips.length > EDL_LIMITS.singlePassMaxClips) {
+      await renderPiecewise(edl, { ...inputs, outPath: out }, hasAudio, timeoutMs);
+    } else {
+      await renderSinglePass(edl, { ...inputs, outPath: out, clipHasAudio: hasAudio }, timeoutMs);
+    }
     const after = await fileStats(out, timeoutMs);
     if (Math.abs(after.durationS - expected) > 0.5) throw new FixError("The video came out the wrong length, so it was not kept.");
     if (after.width !== FIX_LIMITS.padWidth || after.height !== FIX_LIMITS.padHeight) throw new FixError("The video came out the wrong size, so it was not kept.");
@@ -72,6 +72,46 @@ export async function runEdl(edl: Edl, inputs: RunEdlInputs, opts: { timeoutMs?:
   } catch (err) {
     rmSync(out, { force: true }); // only the file this run wrote
     throw err instanceof FixError ? err : new FixError(`The Studio export failed: ${String((err as Error)?.message ?? err).split("\n")[0]!.slice(0, 120)}`);
+  }
+}
+
+/** Loudness pass 1 + the encode (one decoder per clip, all open at once: small edits only). */
+async function renderSinglePass(edl: Edl, full: EdlInputs, timeoutMs: number): Promise<void> {
+  const pass1 = await ffmpeg(edlLoudnessArgs(edl, full), timeoutMs);
+  const m = parseLoudnormMeasurement(pass1.stderr);
+  const measured = m && Number.isFinite(m.inputIntegrated) ? m : null; // silence → loudness left as it is
+  const r = await ffmpeg(edlArgs(edl, full, { measured }), timeoutMs);
+  if (r.code !== 0 || !existsSync(full.outPath) || statSync(full.outPath).size === 0) throw new FixError("ffmpeg couldn't make this video.");
+}
+
+const concatLine = (p: string) => `file '${p.replace(/'/g, "'\\''")}'`;
+
+/**
+ * Many clips (F27): each piece cut on its own (input seeking, one decoder at a time), the pieces joined without
+ * re-encoding (concat demuxer, PCM audio so the joins are sample-exact), then the single pass over the joined file
+ * as ONE clip adds the texts, the sound, the original volume and loudness. Same timeline as the single pass.
+ * Pieces live in a temp folder next to the output and are removed afterwards.
+ */
+async function renderPiecewise(edl: Edl, inputs: RunEdlInputs, hasAudio: boolean[], timeoutMs: number): Promise<void> {
+  const dir = mkdtempSync(join(dirname(inputs.outPath), ".edl-pieces-"));
+  try {
+    const pieces: string[] = [];
+    for (const [i, c] of edl.clips.entries()) {
+      const piece = join(dir, `piece-${i}.mkv`);
+      const r = await ffmpeg(edlPieceArgs(c, edl.fit, inputs.clipPaths[i]!, piece, hasAudio[i] !== false), timeoutMs);
+      if (r.code !== 0 || !existsSync(piece) || statSync(piece).size === 0) throw new FixError(`ffmpeg couldn't cut clip ${i + 1} of this video.`);
+      pieces.push(piece);
+    }
+    const list = join(dir, "pieces.txt");
+    writeFileSync(list, `${pieces.map(concatLine).join("\n")}\n`);
+    const joined = join(dir, "joined.mkv");
+    const j = await ffmpeg(["-hide_banner", "-nostats", "-f", "concat", "-safe", "0", "-i", list, "-map", "0:v:0", "-map", "0:a:0", "-c", "copy", "-y", joined], timeoutMs);
+    if (j.code !== 0 || !existsSync(joined)) throw new FixError("ffmpeg couldn't join the pieces of this video.");
+    const D = outputDuration(edl);
+    const one: Edl = { ...edl, fit: "fill", clips: [{ mediaId: edl.clips[0]!.mediaId, inS: 0, outS: D, speed: 1 }] };
+    await renderSinglePass(one, { ...inputs, clipPaths: [joined], clipHasAudio: [true] }, timeoutMs);
+  } finally {
+    rmSync(dir, { recursive: true, force: true }); // this render's own pieces only
   }
 }
 

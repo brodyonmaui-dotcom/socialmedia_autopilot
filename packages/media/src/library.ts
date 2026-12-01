@@ -23,6 +23,8 @@ export interface NewMediaRow {
   role?: "raw" | "final" | null;
   videoType?: "yap" | "workout" | "physique" | "trading" | null;
   topic?: string | null;
+  /** F27 auto edits land in 'review' (never 'new', so nothing can put them on the calendar before Approve). Absent = the default ('new'). */
+  lifecycle?: "review" | null;
   /** True = store `qa_checked_at` as null (the QA in `qa` is a placeholder; the background QA step fills it in). */
   qaPending?: boolean;
 }
@@ -81,6 +83,10 @@ export async function insertMediaRow(db: Queryable, r: NewMediaRow): Promise<{ i
   if (r.topic) {
     extraCols.push("topic");
     extra.push(r.topic);
+  }
+  if (r.lifecycle) {
+    extraCols.push("lifecycle", "lifecycle_at");
+    extra.push(r.lifecycle, new Date().toISOString());
   }
   const ins =
     !r.qaPending && extraCols.length === 0

@@ -16,6 +16,12 @@ export const QUEUES = {
   studioRender: "media-reel-tick",
   /** F23 browser upload: one 'uploaded' uploads row per minute → strip → Library. */
   mediaIngest: "media-ingest-tick",
+  /** F28 Instagram catch-up: daily 04:10 creator-local (off unless settings.ig_catchup_auto); TikTok/YouTube drafts only. */
+  igCatchup: "ig-catchup",
+  /** F27 auto-edit: every minute, queued auto_edits one at a time (+ one "Learn from examples" request). */
+  autoEdit: "auto-edit",
+  /** F27 daily top-up: 03:30 creator-local, queues auto-pick edits while Review + Ready is short (settings.auto_edit_min_queue). */
+  autoEditPlan: "auto-edit-plan",
 } as const;
 
 export function createQueue(databaseUrl: string): PgBoss {

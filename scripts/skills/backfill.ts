@@ -13,6 +13,7 @@ import { DEFAULT_CADENCE, generateCatchUpSlots } from "../../packages/core/src/i
 import { arg, loadEnv, writeLog } from "./lib/io.js";
 import { buildQueue, diff, formatReport, summarize, type Pace, type Snapshot, type SourcePost, type TargetPost } from "./lib/backfill.js";
 import { draftFromQueue } from "./lib/backfill-draft.js";
+import { fetchZernioTikTokHistory } from "../../packages/adapters/src/zernio-history.js";
 
 loadEnv();
 const argv = process.argv.slice(2);
@@ -92,48 +93,9 @@ async function fetchTikTok(): Promise<{ posts: TargetPost[]; coverageFrom?: stri
   const key = process.env.ZERNIO_API_KEY;
   const accountId = process.env.ZERNIO_TIKTOK_ACCOUNT_ID;
   if (!key || !accountId) throw new Error("ZERNIO_API_KEY and ZERNIO_TIKTOK_ACCOUNT_ID are needed");
-  const base = "https://zernio.com/api/v1";
-  const auth = { Authorization: `Bearer ${key}` };
-  const posts: TargetPost[] = [];
-  const notes: string[] = [];
-  const pick = (p: any) => p.platforms?.find((x: any) => x.platform === "tiktok") ?? p.platforms?.[0] ?? {};
-
-  // 1. Synced history: posts made outside Zernio too (TikTok app), ~12 months (docs: GET /v1/posts source=external).
-  let externalOk = true;
-  for (let page = 1; page <= 20; page++) {
-    const r = await get(`${base}/posts?source=external&accountId=${encodeURIComponent(accountId)}&page=${page}&limit=50`, auth);
-    if (r.status !== 200) { externalOk = false; notes.push(`external history: ${why(r)}`); break; }
-    const rows: any[] = r.body?.posts ?? [];
-    for (const p of rows) posts.push({ id: pick(p).platformPostId ?? p._id, text: p.content ?? "", timestamp: pick(p).publishedAt ?? p.createdAt, via: "platform" });
-    if (rows.length < 50) break;
-  }
-  // 2. Live: the 25 most recent posts straight from TikTok (catches anything the sync hasn't picked up).
-  const live = await get(`${base}/accounts/${encodeURIComponent(accountId)}/posts`, auth);
-  if (live.status === 200) {
-    const rows: any[] = live.body?.posts ?? [];
-    for (const p of rows) posts.push({ id: p.id, text: p.message ?? "", timestamp: p.createdTime, via: "platform" });
-    if (!externalOk && rows.length >= 25) {
-      const oldest = rows.map((p) => p.createdTime).sort()[0];
-      notes.push(`only the 25 most recent TikToks were listed; IG reels before ${String(oldest).slice(0, 10)} are "check"`);
-      return { posts: await withQueue(), coverageFrom: oldest, notes };
-    }
-  } else notes.push(`live list: ${why(live)}`);
-  return { posts: await withQueue(), notes };
-
-  // 3. Zernio's own queue: scheduled / held / draft posts not on TikTok yet.
-  async function withQueue(): Promise<TargetPost[]> {
-    for (let page = 1; page <= 20; page++) {
-      const r = await get(`${base}/posts?accountId=${encodeURIComponent(accountId!)}&page=${page}&limit=50&view=summary`, auth);
-      if (r.status !== 200) { notes.push(`zernio queue: ${why(r)}`); break; }
-      const rows: any[] = r.body?.posts ?? [];
-      for (const p of rows) {
-        if (p.status === "failed" || pick(p).status === "failed") continue;
-        posts.push({ id: p._id, text: p.content ?? "", timestamp: p.scheduledFor ?? p.createdAt, via: "zernio-queue" });
-      }
-      if (rows.length < 50) break;
-    }
-    return posts;
-  }
+  // Synced history + the live 25 + Zernio's own queue (shared with the worker's Instagram catch-up, F28).
+  const h = await fetchZernioTikTokHistory({ apiKey: key, accountId, fetch: (url, init) => fetch(url, init) });
+  return { posts: h.posts, ...(h.coverageFrom ? { coverageFrom: h.coverageFrom } : {}), notes: h.notes };
 }
 
 async function fetchOutbox(): Promise<{ youtube: TargetPost[]; tiktok: TargetPost[] } | null> {

@@ -2,6 +2,8 @@
 
 Instagram is ahead of YouTube Shorts and TikTok. One example is the "what it takes to pass a 10K prop firm" series: about day 13–14 on IG, and day 8–9 or earlier on the other two. This page sets how fast we can post on each platform without hitting limits. The `cross-post-backfill` skill (`pnpm skill:backfill`) finds the gap and drafts the catch-up batch.
 
+**Since 2026-12-01 (F28) the catch-up is automatic:** the worker's Instagram catch-up takes your own reels straight from Instagram and drafts them for TikTok and YouTube, no manual download. Runbook: [runbooks/catchup.md](runbooks/catchup.md). The skill below stays for reading the gap and for reels the catch-up can't fetch.
+
 Facts checked 2026-11-15. Sources are inline; older ones are in `docs/research.md`.
 
 ## The ceilings
@@ -46,7 +48,12 @@ Why these numbers:
 ## Quality floor (volume first)
 - The backfill only reposts reels already published on IG, so the quality bar is "would you still post it today". The skill's quality pass drops dated or IG-only-context clips. Series episodes always stay.
 - Captions are re-tailored per platform from your IG caption (voice.md): YouTube title ≤ 60 characters, 3 hashtags on YouTube, ≤ 5 on TikTok, "Not financial advice." on trading.
-- Use the original masters from your library, never re-downloads from IG. Re-downloads are re-encoded, and reels with licensed audio have no download at all.
+- Use the original masters from your library where you have them. **The one exception (creator-requested 2026-12-01):** the Instagram catch-up (F28) downloads from Instagram, but **only `ORIGINAL_SOUND` reels that have a `media_url`, and only after the probe gate** (`./infra/probe.sh ig-media`, then `settings.ig_catchup_probe_ok = true`). The link is used once in the same run and never stored; the file is stripped of all metadata like an upload. Reels with licensed audio (including the IG audio library) have no download at all, and music reels are not downloaded unless you turn `ig_catchup_music_inbox` on: those need your own export ("Needs your file").
+
+## Automatic catch-up pace (F28)
+- **TikTok ≤ 2 catch-up posts a day** (F29: a small account stalls at high volume; the TikTok cap default is 2), **YouTube ≤ 3 a day**, **TikTok inbox drafts ≤ 3 a day** (TikTok allows 5 pending per 24 h). The cadence caps above still hold for everything.
+- Oldest first; a series strictly in day order; an episode that can't be drafted holds the later ones on that platform.
+- Next open slots after a 2 h lead, per platform, with the cadence's caps and minimum gap. Everything lands as a **draft**; you approve on the phone.
 
 ## How this relates to the old `scripts/schedule-catchup.mjs` (removed in S1.5)
 That earlier one-off guessed the backlog from library folder names (`Full Logs`, `Short Reels`) and a hardcoded "already posted" list. The skill replaces the guess with what's actually on each platform. If a batch from the old script exists, the snapshot's outbox check counts its rows as already scheduled, so nothing gets doubled.

@@ -21,5 +21,6 @@ Short, step-by-step procedures built from facts already in the repo (`CLAUDE.md`
 | [analytics.md](analytics.md) | A `metrics-health` alert (account-ingest), re-running the metrics probes |
 | [alerts-push.md](alerts-push.md) | The `/alerts` page, turning on phone notifications (VAPID keys, Home-Screen install), which kinds push |
 | [first-real-post.md](first-real-post.md) | Going live: the first IG reel and YT upload, preflight, run-mode switch, switch back |
+| [catchup.md](catchup.md) | TikTok/YouTube behind Instagram: probe → probe flag → plan → apply (drafts only) → approve; the daily auto toggle; the "Needs your file" list |
 
 Conventions: `ssh autopilot` is the server alias (the IP is never in git). The repo lives in `/opt/autopilot` and tracks `main`. Secrets live in `.env` only.
