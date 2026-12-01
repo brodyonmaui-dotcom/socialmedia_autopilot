@@ -162,7 +162,7 @@ describe.skipIf(!url)("PgBatchStore (db)", () => {
   });
 
   it("listBatches includes the batch with counts; listLibraryMedia lists clips", async () => {
-    const list = await store.listBatches(100);
+    const list = await store.listBatches(5000); // other DB tests leave far-future weeks behind; read past them
     const mine = list.find((x) => x.id === batchId);
     expect(mine).toMatchObject({ weekStart: "2099-01-05", status: "draft" });
     expect(mine!.counts.draft).toBe(3);
