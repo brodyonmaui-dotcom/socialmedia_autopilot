@@ -46,7 +46,8 @@ export interface CadenceSettings {
  * Defaults, each traceable to docs:
  *  - windows: the 0002_settings.sql seed.
  *  - slotsPerDay 4: decisions.md §5 (3 trials + 1 regular reel a day).
- *  - dailyCaps Instagram 6, YouTube 10, TikTok 7: the creator's choice (run 4); a stored cadence row
+ *  - dailyCaps Instagram 6, YouTube 10, TikTok 2 (F29: a small account stalls at high volume; Zernio itself plans 1-2/day;
+ *    was 7), the creator's choice otherwise (run 4); a stored cadence row
  *    overrides this (F15). All within the platform limits in CAP_LIMITS (YouTube sits at its limit).
  *    Weekly items still use only the 4 grid slots; posts beyond that come from editor (sameDay) items
  *    on the flex grid.
@@ -62,7 +63,7 @@ export const DEFAULT_CADENCE: CadenceSettings = {
     { start: "20:00", end: "21:00" },
   ],
   slotsPerDay: 4,
-  dailyCaps: { instagram: 6, youtube: 10, tiktok: 7, snapchat: 1 }, // the creator's choice; a stored cadence row overrides this
+  dailyCaps: { instagram: 6, youtube: 10, tiktok: 2, snapchat: 1 }, // the creator's choice; a stored cadence row overrides this
   stagger: {
     instagram: { days: 0, slots: 0 },
     youtube: { days: 0, slots: 1 },

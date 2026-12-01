@@ -54,7 +54,7 @@ describe("diagnose-week.sh (static)", () => {
     expect(weekly).toContain("r.status !== \"archived\" && !!r.r2Key");
     expect(src("apps/worker/src/jobs/daily-instagram.ts")).toContain('new Set(["trade-recap", "trading"])');
     expect(blocks.get("SQL_LIBRARY")).toContain("('trade-recap', 'trading')");
-    expect(src("packages/core/src/cadence.ts")).toContain("dailyCaps: { instagram: 6, youtube: 10, tiktok: 7, snapchat: 1 }");
+    expect(src("packages/core/src/cadence.ts")).toContain("dailyCaps: { instagram: 6, youtube: 10, tiktok: 2, snapchat: 1 }");
     expect(blocks.get("SQL_CADENCE")).toContain("when 'instagram' then 6 when 'youtube' then 10 when 'tiktok' then 7 else 1");
     expect(src("packages/core/src/daily-min.ts")).toContain("INSTAGRAM_DAILY_MIN_DEFAULT = 2");
   });

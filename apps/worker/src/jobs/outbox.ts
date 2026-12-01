@@ -80,13 +80,18 @@ interface Row {
   /** 0019 lifecycle of the clip (absent in fakes / before the migration). */
   role?: string | null;
   lifecycle?: string | null;
+  /** F29: Studio cover frame (media_edits.params.coverS) of the clip, seconds. */
+  cover_s?: string | number | null;
 }
 
 const iso = (v: string | Date | null | undefined): string | undefined => (v == null ? undefined : new Date(v).toISOString());
 
 const SELECT = `select bi.id, bi.idempotency_key, bi.media_id, bi.platform, bi.caption, bi.title, bi.trial, bi.scheduled_for, bi.status,
   bi.attempts, bi.next_attempt_at, bi.last_error, bi.platform_post_id, bi.platform_post_url, bi.updated_at, m.r2_key,
-  m.role, m.lifecycle
+  m.role, m.lifecycle,
+  (select (e.params->>'coverS')::numeric from media_edits e
+    where e.result_media_id = m.id and jsonb_typeof(e.params) = 'object' and e.params->>'coverS' ~ '^[0-9]+(\\.[0-9]+)?$'
+    order by e.requested_at desc limit 1) as cover_s
   from batch_items bi join media m on m.id = bi.media_id`;
 
 /**
@@ -136,6 +141,7 @@ export class PgOutboxStore implements OutboxStore {
       platformPostUrl: r.platform_post_url ?? undefined,
       mediaId: r.media_id,
       tiktokDraft: r.trial?.tiktokDraft === true,
+      coverS: r.cover_s != null && Number.isFinite(Number(r.cover_s)) ? Number(r.cover_s) : undefined,
       trial: r.platform === "instagram" && (r.trial?.graduationStrategy ?? r.trial?.graduation_strategy) ? { graduationStrategy: (r.trial.graduationStrategy ?? r.trial.graduation_strategy)! } : undefined,
     };
   }

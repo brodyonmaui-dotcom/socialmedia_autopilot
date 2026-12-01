@@ -35,7 +35,7 @@ import { IgTrialReelsSwitch } from "../../components/settings/IgTrialReels.js";
 import { getIgTrialReels } from "../../lib/settings/ig-trial.js";
 import { DAILY_MIN_LIMITS, getInstagramDailyMin } from "../../lib/settings/daily-min.js";
 import { aiNotesLine, lastRunLine, PING_LABEL, PINGS, REPLY_PLATFORMS, shortDate, zoneNotice } from "../../lib/settings/replies.js";
-import { capHelper } from "../../lib/settings/view.js";
+import { capHelper, TIKTOK_CAP_NOTE } from "../../lib/settings/view.js";
 import { EnablePush } from "../../components/notifications/EnablePush.js";
 import { isVapidPublicKey } from "../../components/notifications/push-client.js";
 import { addPromoAccountAction, logoutEverywhereAction, removePromoAccountAction, saveCapsAction, setPingsAction } from "./actions.js";
@@ -108,6 +108,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Sea
                   <span className="min-w-0 flex-1">
                     <span className="block text-[15px] font-semibold text-ds-text">{PLATFORM_NAME[p]}</span>
                     <span className="block text-[13px] text-ds-muted">{capHelper(p, caps)}</span>
+                    {p === "tiktok" ? <span className="block text-[13px] text-ds-muted">{TIKTOK_CAP_NOTE}</span> : null}
                   </span>
                   <Stepper label={`${PLATFORM_NAME[p]} posts a day`} name={`cap-${p}`} min={0} max={caps.limits[p]} defaultValue={caps.effective[p]} />
                 </li>

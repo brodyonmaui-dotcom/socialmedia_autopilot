@@ -16,6 +16,7 @@ Short, step-by-step procedures built from facts already in the repo (`CLAUDE.md`
 | [dashboard-password.md](dashboard-password.md) | Set or change the /app basic-auth password (first layer) |
 | [login.md](login.md) | Add a device (passkey), lost phone, how batch approval gates the worker |
 | [snapchat-handoff.md](snapchat-handoff.md) | Sharing the day's Snapchat clip from the phone (assisted route), Skip vs Drop |
+| [tiktok-reach.md](tiktok-reach.md) | TikTok posts stuck at a few views: Reach check card, Account check, same-video repeats, `infra/diagnose-tiktok.sh` |
 | [engagement.md](engagement.md) | Comment replies / DM drafts: shadow vs live modes, kill switch, inbox, limits |
 | [analytics.md](analytics.md) | A `metrics-health` alert (account-ingest), re-running the metrics probes |
 | [alerts-push.md](alerts-push.md) | The `/alerts` page, turning on phone notifications (VAPID keys, Home-Screen install), which kinds push |

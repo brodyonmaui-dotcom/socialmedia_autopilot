@@ -195,8 +195,8 @@ describe("A8: store failure after a successful publish", () => {
 
 describe("A9: overlapping ticks on one store", () => {
   it("two concurrent runOutboxTick calls → one publish per post", async () => {
-    const { store, fake, cfg } = setup({}, "tiktok");
-    for (let i = 0; i < 3; i++) store.add(makePost({ id: `o${i}`, platform: "tiktok", scheduledFor: T0 }));
+    const { store, fake, cfg } = setup({}, "instagram"); // not tiktok: its default cap is 2 a day (F29), this test sends 3
+    for (let i = 0; i < 3; i++) store.add(makePost({ id: `o${i}`, platform: "instagram", scheduledFor: T0 }));
     const [a, b] = await Promise.all([runOutboxTick(store, cfg), runOutboxTick(store, cfg)]);
     expect(a.published + b.published).toBe(3);
     expect(fake.calls).toHaveLength(3);

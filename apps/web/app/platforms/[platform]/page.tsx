@@ -41,6 +41,7 @@ import {
   todayView,
   type Tone,
 } from "../../../lib/platforms/view.js";
+import { ACCOUNT_CHECK_PATH, fmtForYou, loadReachCheck, type ReachRow } from "../../../lib/platforms/reach.js";
 import { zoneNotice } from "../../../lib/settings/replies.js";
 
 export const dynamic = "force-dynamic";
@@ -151,6 +152,46 @@ function Tiles({ d, sharedToday }: { d: PlatformPageData; sharedToday?: number }
   );
 }
 
+function ReachCard({ rows, anyReported, timeZone }: { rows: ReachRow[]; anyReported: boolean; timeZone: string }) {
+  const when = (iso: string) => {
+    try {
+      return new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone }).format(new Date(iso));
+    } catch {
+      return iso.slice(0, 16).replace("T", " ") + " UTC";
+    }
+  };
+  return (
+    <Card
+      title="Reach check"
+      titleId="reach"
+      subtitle="Your last 20 posts: views and how much of them came from the For You feed"
+      className="mt-3 lg:mt-4"
+    >
+      {rows.length === 0 ? (
+        <EmptyState icon="eye" title="No TikTok posts yet" body="Published posts show up here once TikTok reports on them." className="py-2" />
+      ) : (
+        <>
+          {!anyReported ? (
+            <p className="mb-3 text-[13px] leading-snug text-ds-muted">
+              TikTok hasn&apos;t reported For You numbers for these posts. They need the TikTok for Business connection and arrive 1 to 2 days after posting.
+            </p>
+          ) : null}
+          <DataList label="TikTok reach by post">
+            {rows.map((r) => (
+              <DataRow
+                key={r.id}
+                title={`${fmtCount(r.views) ?? "No"} views`}
+                meta={`${when(r.postedAt)} · For You ${fmtForYou(r.forYouShare)}`}
+                trailing={r.noForYou ? <Badge tone="warn">No For You reach</Badge> : undefined}
+              />
+            ))}
+          </DataList>
+        </>
+      )}
+    </Card>
+  );
+}
+
 async function SnapchatToday({ d, list, zone, now }: { d: PlatformPageData; list: HandoffList | null; zone: string | null; now: Date }) {
   if (!zone || !list) {
     return (
@@ -246,6 +287,7 @@ export default async function PlatformPage({ params }: { params: Params }) {
   );
 
   if (platform !== "snapchat") {
+    const reach = platform === "tiktok" ? await loadReachCheck(pool, now) : null;
     return (
       <AppFrame active={`platforms/${platform}`}>
         {header}
@@ -254,11 +296,17 @@ export default async function PlatformPage({ params }: { params: Params }) {
             {tzNote}
           </InlineNotice>
         ) : null}
+        {reach?.banner ? (
+          <InlineNotice tone="warn" className="mb-3 lg:mb-4">
+            TikTok may be limiting your account. Run Account check in the TikTok app: {ACCOUNT_CHECK_PATH}.
+          </InlineNotice>
+        ) : null}
         <Tiles d={d} />
         <div className="mt-3 grid grid-cols-1 gap-3 lg:mt-4 lg:grid-cols-12 lg:gap-4">
           <UpcomingCard d={d} className="lg:col-span-8" />
           <StatusCard d={d} className="lg:col-span-4" />
         </div>
+        {reach ? <ReachCard rows={reach.rows} anyReported={reach.anyReported} timeZone={d.timeZone} /> : null}
       </AppFrame>
     );
   }

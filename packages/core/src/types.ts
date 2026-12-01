@@ -44,6 +44,8 @@ export interface OutboxPost {
   mediaId?: string;
   /** TikTok only: send to the Creator Inbox as a draft (sound-dependent posts). */
   tiktokDraft?: boolean;
+  /** TikTok only: chosen cover frame in seconds (Studio/auto-edit coverS), when known. */
+  coverS?: number;
   /** Instagram only: post as a trial reel (decisions.md §5). Absent = plain reel. */
   trial?: { graduationStrategy: "MANUAL" | "SS_PERFORMANCE" };
 }

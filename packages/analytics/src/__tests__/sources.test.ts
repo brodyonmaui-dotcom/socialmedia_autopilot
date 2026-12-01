@@ -4,6 +4,7 @@ import {
   createInstagramMetricsSource,
   createYouTubeMetricsSource,
   createZernioTikTokMetricsSource,
+  tiktokReach,
   type FetchLike,
 } from "../sources.js";
 
@@ -125,5 +126,25 @@ describe("createZernioTikTokMetricsSource", () => {
     await expect(createZernioTikTokMetricsSource({ apiKey: "k", fetch: pending.fetch }).fetch("p1")).rejects.toThrow(/syncing/);
     const paywall = fakeFetch(() => ({ status: 402, body: fx("zernio-402.json") }));
     await expect(createZernioTikTokMetricsSource({ apiKey: "k", fetch: paywall.fetch }).fetch("p1")).rejects.toThrow(/402 Analytics add-on required/);
+  });
+});
+
+describe("F29 TikTok reach fields", () => {
+  it("reads the For You share and the mean retention from Business-app analytics", async () => {
+    const body = {
+      platformAnalytics: [{ platform: "tiktok", analytics: { views: 500, likes: 5, comments: 0, shares: 1, impressionSources: { forYou: 0.04, follow: 0.9, search: 0.06 }, retentionCurve: { "0": 1, "1": 0.5, "2": 0.3 } } }],
+    };
+    const { fetch } = fakeFetch(() => ({ status: 200, body }));
+    const m = await createZernioTikTokMetricsSource({ apiKey: "k", fetch }).fetch("p1");
+    expect(m.forYouShare).toBe(0.04);
+    expect(m.retentionAvg).toBe(0.6);
+  });
+
+  it("empty or all-zero maps (fresh post, developer-app connection) are null, never 0 %", () => {
+    expect(tiktokReach({})).toEqual({});
+    expect(tiktokReach({ impressionSources: {}, retentionCurve: {} })).toEqual({});
+    expect(tiktokReach({ impressionSources: { forYou: 0, follow: 0 }, retentionCurve: { "0": 0 } })).toEqual({});
+    expect(tiktokReach({ impressionSources: { follow: 1 } }).forYouShare).toBeUndefined();
+    expect(tiktokReach({ impressionSources: { forYou: 0, follow: 1 } }).forYouShare).toBe(0);
   });
 });
