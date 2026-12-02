@@ -5,11 +5,10 @@ import { FRAME_COUNT_SQL } from "../frame-counts.js";
 describe("sidebarNav", () => {
   it("is the v3 sidebar in order with basePath-free hrefs", () => {
     const nav = sidebarNav();
-    expect(nav.map((n) => n.label)).toEqual(["Home", "Calendar", "Inbox", "Analytics", "Research", "Library", "Studio", "Platforms", "Settings"]);
+    expect(nav.map((n) => n.label)).toEqual(["Home", "Calendar", "Inbox", "Research", "Library", "Review", "Studio", "Platforms", "Settings"]);
     const hrefs = nav.flatMap((n) => [n.href, ...(n.children ?? []).map((c) => c.href)]);
     for (const h of hrefs) expect(h.startsWith("/app")).toBe(false);
-    expect(nav.find((n) => n.id === "analytics")!.children!.map((c) => c.label)).toEqual(["Overview", "Instagram", "YouTube", "TikTok", "Snapchat"]);
-    expect(nav.find((n) => n.id === "library")!.children!.map((c) => c.href)).toEqual(["/library", "/library/upload", "/library/touch-up"]);
+    expect(nav.find((n) => n.id === "library")!.children!.map((c) => c.href)).toEqual(["/library", "/library/sort", "/library/upload"]);
     expect(nav.find((n) => n.id === "platforms")!.children!.map((c) => c.href)).toEqual([
       "/platforms/instagram",
       "/platforms/youtube",
@@ -18,16 +17,6 @@ describe("sidebarNav", () => {
     ]);
     expect(nav.find((n) => n.id === "studio")).toMatchObject({ href: "/studio", icon: "film" });
     expect(nav.every((n) => n.badge === undefined)).toBe(true);
-  });
-
-  it("Touch-up badge = clips with open touch-up issues; zero or unknown shows none", () => {
-    const touch = (c: Parameters<typeof sidebarNav>[0]) => sidebarNav(c).find((n) => n.id === "library")!.children!.find((c) => c.id === "library/touch-up")!.badge;
-    expect(touch({ touchUp: 4 })).toBe(4);
-    expect(touch({ touchUp: 0 })).toBeUndefined();
-    expect(touch({})).toBeUndefined();
-    expect(FRAME_COUNT_SQL.touchUp).toContain("@.severity == \"fix\"");
-    expect(FRAME_COUNT_SQL.touchUp).toContain("td.undone_at is null");
-    expect(FRAME_COUNT_SQL.touchUp).toContain("k.status in ('kept','discarded')");
   });
 
   it("never says 'batch' or 'More'", () => {
@@ -42,20 +31,27 @@ describe("sidebarNav", () => {
     expect(b.inbox).toBe(3);
     expect(b.home).toBeUndefined();
   });
+
+  it("Review shows the count of edits waiting; Edit styles hangs under Studio", () => {
+    const nav = sidebarNav({ review: 3 });
+    expect(nav.find((n) => n.id === "review")).toMatchObject({ href: "/review", badge: 3 });
+    expect(sidebarNav({ review: 0 }).find((n) => n.id === "review")!.badge).toBeUndefined();
+    expect(nav.find((n) => n.id === "studio")!.children!.map((c) => c.href)).toEqual(["/studio", "/styles"]);
+    expect(activeState(nav, "styles")).toEqual({ entryId: "studio", linkHref: "/styles", openGroups: ["studio"] });
+  });
 });
 
 describe("activeState", () => {
   const nav = sidebarNav();
   it("marks one link and opens the group that holds it", () => {
-    expect(activeState(nav, "analytics/youtube")).toEqual({ entryId: "analytics", linkHref: "/analytics/youtube", openGroups: ["analytics"] });
-    expect(activeState(nav, "analytics")).toEqual({ entryId: "analytics", linkHref: "/analytics", openGroups: ["analytics"] });
+    expect(activeState(nav, "platforms/youtube")).toEqual({ entryId: "platforms", linkHref: "/platforms/youtube", openGroups: ["platforms"] });
+    expect(activeState(nav, "library")).toEqual({ entryId: "library", linkHref: "/library", openGroups: ["library"] });
     expect(activeState(nav, "home")).toEqual({ entryId: "home", linkHref: "/", openGroups: [] });
   });
   it("maps the v2 ids pages still pass", () => {
     expect(navId("batches")).toBe("calendar");
     expect(activeState(nav, "batches").linkHref).toBe("/calendar");
     expect(activeState(nav, "handoff")).toMatchObject({ linkHref: "/platforms/snapchat", openGroups: ["platforms"] });
-    expect(activeState(nav, "touch-up")).toMatchObject({ linkHref: "/library/touch-up", openGroups: ["library"] });
     expect(activeState(nav, "more").linkHref).toBe("/settings");
   });
   it("lights nothing for pages outside the sidebar", () => {
@@ -85,7 +81,7 @@ describe("pageLinks (search Pages group)", () => {
     const hrefs = links.map((l) => l.href);
     expect(new Set(hrefs).size).toBe(hrefs.length);
     expect(hrefs).toContain("/notifications");
-    expect(links.find((l) => l.href === "/analytics/tiktok")!.label).toBe("Analytics · TikTok");
+    expect(links.find((l) => l.href === "/platforms/tiktok")!.label).toBe("Platforms · TikTok");
     expect(links.find((l) => l.href === "/library")!.label).toBe("Library");
   });
 });

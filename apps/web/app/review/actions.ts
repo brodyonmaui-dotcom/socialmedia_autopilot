@@ -1,0 +1,144 @@
+"use server";
+
+import { applyCreatorLifecycle } from "@autopilot/db";
+import { autoEditStatus, discardAutoEdit, listReviewItems, previewAutoPick, queueAutoEdit, queueAutoPick, redoAutoEdit, type AutoEditJob, type AutoPickPreview } from "@autopilot/media/src/auto-edit-store.js";
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { requireSession } from "../../lib/auth/require.js";
+import { creatorZone } from "../../lib/calendar/load.js";
+import { getPool } from "../../lib/db.js";
+import type { ClipText } from "../../lib/library/add-to-calendar.js";
+import { approveAndSchedule, scheduleNote } from "../../lib/library/approve-and-schedule.js";
+import { isUuid } from "../../lib/library/data.js";
+import { judgeCaption } from "../../lib/review/load.js";
+import { parseApproveInput } from "../../lib/review/view.js";
+
+/**
+ * /review actions (F27 A2). Every one needs a session. Nothing here publishes: "Approve & schedule" is the library's
+ * normal approve path (review → ready, then drafts at the next open slots, then planApproveSome: a block warning keeps
+ * that post a draft). Redo and Discard only queue a new edit / archive the video (never delete); sources are freed.
+ */
+
+export type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string };
+const FAILED = "Something went wrong. Nothing was changed. Try again.";
+
+const refresh = () => {
+  revalidatePath("/review");
+  revalidatePath("/calendar");
+  revalidatePath("/library");
+  revalidatePath("/", "layout");
+};
+
+export async function approveReviewAction(fd: FormData): Promise<Result<{ note: string }>> {
+  const session = await requireSession();
+  const input = parseApproveInput(fd);
+  if (!isUuid(input.mediaId)) return { ok: false, error: "That video wasn't found." };
+  if (input.platforms.length === 0) return { ok: false, error: "Pick at least one platform." };
+  try {
+    const pool = getPool();
+    const [item] = await listReviewItems(pool, { mediaIds: [input.mediaId], limit: 1 });
+    if (!item) return { ok: false, error: "That video isn't waiting in Review any more." };
+    const moved = (await applyCreatorLifecycle(pool, [input.mediaId], { kind: "approve" }))[0];
+    if (!moved?.ok) return { ok: false, error: moved?.reason ?? "It couldn't be approved." };
+    const overrides: Record<string, ClipText> = { [input.mediaId]: { caption: input.caption, title: input.title } };
+    const r = await approveAndSchedule(pool, {
+      mediaIds: [input.mediaId],
+      platforms: input.platforms,
+      overrides,
+      now: new Date(),
+      timeZone: creatorZone().timeZone,
+      sessionId: session.id,
+      approve: true,
+      tiktokInbox: item.tiktokAsDraft ? [input.mediaId] : [],
+    });
+    refresh();
+    return { ok: true, note: scheduleNote(r, true) };
+  } catch (err) {
+    console.error(`review approve failed: ${(err as Error).name}`);
+    return { ok: false, error: FAILED };
+  }
+}
+
+export async function redoReviewAction(mediaId: string): Promise<Result<{ id: string }>> {
+  await requireSession();
+  if (!isUuid(mediaId)) return { ok: false, error: "That video wasn't found." };
+  try {
+    const r = await redoAutoEdit(getPool(), mediaId);
+    refresh();
+    return r.ok ? { ok: true, id: r.id } : { ok: false, error: r.error };
+  } catch (err) {
+    console.error(`review redo failed: ${(err as Error).name}`);
+    return { ok: false, error: FAILED };
+  }
+}
+
+export async function discardReviewAction(mediaId: string): Promise<Result> {
+  await requireSession();
+  if (!isUuid(mediaId)) return { ok: false, error: "That video wasn't found." };
+  try {
+    const r = await discardAutoEdit(getPool(), mediaId);
+    refresh();
+    return r.ok ? { ok: true } : { ok: false, error: r.error };
+  } catch (err) {
+    console.error(`review discard failed: ${(err as Error).name}`);
+    return { ok: false, error: FAILED };
+  }
+}
+
+/** Poll for queued/running edits (≤ 50 ids). */
+export async function pollEditsAction(ids: string[]): Promise<AutoEditJob[]> {
+  await requireSession();
+  try {
+    return await autoEditStatus(getPool(), ids.filter(isUuid).slice(0, 50));
+  } catch {
+    return [];
+  }
+}
+
+/** The judge chip for an edited caption. */
+export async function judgeCaptionAction(caption: string): Promise<{ label: string; tone: "ok" | "warn" }> {
+  await requireSession();
+  return judgeCaption(String(caption ?? "").slice(0, 2200));
+}
+
+/** "Auto-pick from my gym clips": what it would make right now (read-only). */
+export async function previewAutoPickAction(): Promise<Result<{ poolSize: number; edits: AutoPickPreview[] }>> {
+  await requireSession();
+  try {
+    const r = await previewAutoPick(getPool(), { timeZone: creatorZone().timeZone });
+    return { ok: true, ...r };
+  } catch (err) {
+    console.error(`review preview-auto-pick failed: ${(err as Error).name}`);
+    return { ok: false, error: "Couldn't look through your clips. Try again." };
+  }
+}
+
+/** "Make N edits": queues them (nothing is approved or scheduled). */
+export async function queueAutoPickAction(): Promise<Result<{ ids: string[]; errors: string[] }>> {
+  await requireSession();
+  try {
+    const r = await queueAutoPick(getPool(), { timeZone: creatorZone().timeZone });
+    refresh();
+    return { ok: true, ids: r.queued.map((q) => q.id), errors: r.errors };
+  } catch (err) {
+    console.error(`review queue-auto-pick failed: ${(err as Error).name}`);
+    return { ok: false, error: "Couldn't start the edits. Try again." };
+  }
+}
+
+/** Library select mode → "Make an edit…" (fields: mediaId repeated, videoType). Redirects to /review with a note. */
+export async function makeEditFromPicksForm(fd: FormData): Promise<void> {
+  await requireSession();
+  const ids = [...new Set(fd.getAll("mediaId").map(String).filter(isUuid))];
+  const videoType = String(fd.get("videoType") ?? "") === "physique" ? "physique" : "workout";
+  let q: string;
+  try {
+    const r = await queueAutoEdit(getPool(), { videoType, sourceIds: ids, origin: "manual" });
+    q = r.ok ? `note=${encodeURIComponent(r.existing ? "That edit is already being made." : "Making your edit. It shows up here in a few minutes.")}` : `error=${encodeURIComponent(r.error)}`;
+  } catch (err) {
+    console.error(`review make-edit failed: ${(err as Error).name}`);
+    q = `error=${encodeURIComponent(FAILED)}`;
+  }
+  refresh();
+  redirect(`/review?${q}`);
+}

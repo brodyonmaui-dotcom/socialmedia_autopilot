@@ -45,3 +45,23 @@ export function SecField({ label, value, onChange, min = 0, max, className }: { 
     </div>
   );
 }
+
+/**
+ * The Studio's play / pause control: a 48 px round ink button (a CTA pill, so round is allowed), icon + accessible name.
+ * Lives here, not in ui/, because the Icon set has no pause glyph yet; same 24-unit grid and 1.5 stroke as Icon.
+ */
+export function PlayButton({ playing, disabled, onClick }: { playing: boolean; disabled?: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      aria-label={playing ? "Pause" : "Play"}
+      className={cx("grid size-12 place-items-center rounded-full bg-ds-invert text-ds-on-invert transition-colors duration-[var(--ds-dur)] ease-ds hover:bg-ds-invert/85 disabled:cursor-not-allowed disabled:opacity-50", FOCUS)}
+    >
+      <svg width={22} height={22} viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" strokeWidth={1.5} strokeLinejoin="round" aria-hidden="true" focusable="false">
+        {playing ? <path d="M7 5h3v14H7zM14 5h3v14h-3z" /> : <path d="M8 5v14l11-7z" />}
+      </svg>
+    </button>
+  );
+}

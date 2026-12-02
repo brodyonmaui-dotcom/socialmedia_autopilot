@@ -4,40 +4,13 @@
 // and IG re-encodes everything), so a human or the skill matches it before `weekly-batch check` passes.
 import type { BatchDraft, DraftItem } from "./batch-draft.js";
 import type { QueueEntry, Target } from "./backfill.js";
+import { catchupTags, firstCaptionLine, guessPillar, ytTitle } from "../../../packages/core/src/catchup.js";
 
-const HASHTAG_RE = /#[\p{L}\p{N}_]+/gu;
-
-export function guessPillar(caption: string): string {
-  if (/p\/l|\btrad(e|es|ing)\b|prop firm|nasdaq|\bict\b|#daytrading|liquidity|\bbos\b|\bsmt\b/i.test(caption)) return "trading";
-  if (/meal|protein|full day of eating|macros/i.test(caption)) return "meal";
-  if (/\brun(ning)?\b|blister|miles?\b/i.test(caption)) return "running";
-  return "gym";
-}
-
-const DEFAULT_TAGS: Record<string, string[]> = {
-  trading: ["#daytrading", "#nasdaq", "#ict", "#discipline", "#trading"],
-  meal: ["#mealprep", "#highproteinmeals", "#fulldayofeating"],
-  running: ["#running", "#discipline", "#collegefitness"],
-  gym: ["#gym", "#gymbro", "#physique", "#hypertrophy"],
-};
-
+// The caption rules moved to @autopilot/core (catchup.ts, F28: the worker's Instagram catch-up uses them too).
+export { guessPillar, ytTitle };
 /** First non-empty line, hashtags and "Not financial advice." removed. */
-export function hookLine(caption: string): string {
-  const line = caption.split("\n").map((l) => l.replace(HASHTAG_RE, "").replace(/not financial advice\.?/i, "").trim()).find((l) => l.length > 0) ?? "";
-  return line.replace(/\s+/g, " ");
-}
-
-function tagsFor(caption: string, pillar: string, n: number): string {
-  const own = [...new Set(caption.match(HASHTAG_RE) ?? [])].map((t) => t.toLowerCase());
-  return [...new Set([...own, ...(DEFAULT_TAGS[pillar] ?? DEFAULT_TAGS.gym!)])].slice(0, n).join(" ");
-}
-
-/** YouTube titles are ≤ 60 chars; cut on a word boundary and keep his trailing "…". */
-export function ytTitle(line: string): string {
-  if (line.length <= 60) return line;
-  const cut = line.slice(0, 59);
-  return `${cut.slice(0, cut.lastIndexOf(" ") > 30 ? cut.lastIndexOf(" ") : 59).trimEnd()}…`;
-}
+export const hookLine = firstCaptionLine;
+const tagsFor = catchupTags;
 
 export interface DraftOptions {
   weekStart: string;

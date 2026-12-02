@@ -109,7 +109,8 @@ describe.skipIf(!url)("diagnose-content.sh SQL (scratch DB, read-only / rolled b
       expect(usage.some((l) => /^MULTI_PLATFORM [1-9]/.test(l))).toBe(true);
 
       const up = (await lines("SQL_UPCOMING")).filter((l) => l.startsWith("ITEM "));
-      const ig = up.find((l) => l.includes(" instagram draft "))!;
+      // Pick OUR draft by its clip name: a dev database can hold other upcoming Instagram drafts (seed data) that sort earlier.
+      const ig = up.find((l) => l.includes(" instagram draft ") && l.includes("gym-one.mp4"))!;
       expect(ig).toContain("job=daily/daily");
       expect(ig).toContain("elsewhere=");
       expect(ig.split('cap="')[1]!.length).toBeLessThanOrEqual(52);

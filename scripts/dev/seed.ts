@@ -40,6 +40,8 @@ async function seedDraftBatch(client: PoolClient, seededWeek: string): Promise<n
   const media = (await client.query("select id, content_hash from media where content_hash like $1 order by content_hash limit 6", [`${DEMO_HASH_PREFIX}%`])).rows as Array<{ id: string; content_hash: string }>;
   if (media.length < 6) throw new Error(`need 6 demo clips for the draft batch, found ${media.length}`);
   for (const m of media) await client.query("update media set r2_key = $2 where id = $1", [m.id, `demo/${m.content_hash}.mp4`]);
+  // 0019: the demo clips went out (lifecycle posted) and a posted clip takes no new draft; reopen these six first.
+  await client.query("update media set lifecycle = 'new', lifecycle_at = now() where id = any($1::uuid[]) and lifecycle in ('posted','archived')", [media.map((m) => m.id)]);
 
   // Future slots: the draft week itself, or from tomorrow if --week put it in the past.
   const now = Date.now();
@@ -81,6 +83,7 @@ async function seedSnapchatToday(client: PoolClient, seededWeek: string): Promis
     | undefined;
   if (!m) return 0;
   await client.query("update media set r2_key = coalesce(r2_key, $2) where id = $1", [m.id, `demo/${m.content_hash}.mp4`]);
+  await client.query("update media set lifecycle = 'new', lifecycle_at = now() where id = $1 and lifecycle in ('posted','archived')", [m.id]); // 0019: a posted clip takes no new item
   await client.query("update batches set approved_at = coalesce(approved_at, now()) where id = $1", [batch]);
   await client.query(
     `insert into batch_items (batch_id, media_id, platform, caption, scheduled_for, status, approved_at)
@@ -148,14 +151,19 @@ try {
         );
         mediaIds.set(m.hash, r.rows[0].id);
       }
+      // 0019: a clip whose first item is published is 'posted' and takes no more items, so insert every item pending
+      // ('approved'), then publish them all.
+      const itemIds: string[] = [];
       for (const it of rows.items) {
         const r = await client.query(
           `insert into batch_items (batch_id, media_id, platform, caption, scheduled_for, trial, status, platform_post_id, approved_at)
-           values ($1, $2, $3, $4, $5, $6, 'published', 'demo', $5::timestamptz - interval '1 day') returning id`,
+           values ($1, $2, $3, $4, $5, $6, 'approved', 'demo', $5::timestamptz - interval '1 day') returning id`,
           [batch, mediaIds.get(it.hash), it.platform, it.caption, it.scheduledFor, it.trial ? JSON.stringify(it.trial) : null],
         );
-        await client.query("insert into post_metrics (batch_item_id, age_hours, metrics) values ($1, 168, $2)", [r.rows[0].id, JSON.stringify(it.metrics)]);
+        itemIds.push(r.rows[0].id as string);
       }
+      await client.query("update batch_items set status = 'published' where id = any($1::uuid[])", [itemIds]);
+      for (const [i, it] of rows.items.entries()) await client.query("insert into post_metrics (batch_item_id, age_hours, metrics) values ($1, 168, $2)", [itemIds[i], JSON.stringify(it.metrics)]);
       for (const c of rows.creators) {
         await client.query(
           "insert into creators (platform, handle, pillar, notes, followers) values ($1, $2, $3, $4, $5) on conflict (platform, handle) do nothing",

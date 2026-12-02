@@ -4,7 +4,6 @@
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadFollowerTotals, loadOverview } from "../overview.js";
-import { loadPlatform } from "../platform.js";
 
 const url = process.env.DATABASE_URL;
 const NOW = new Date("2026-11-16T12:00:00Z");
@@ -71,15 +70,6 @@ describe.skipIf(!url)("analytics loaders (db)", () => {
       [40, true, null],
     ]);
     expect(o.topPosts[2]!.title).toBe("Full push day");
-  });
-
-  it("loadPlatform: instagram series + posts; tiktok not collected", async () => {
-    const v = await loadPlatform(client, "instagram", { days: 7, timeZone: TZ, now: NOW });
-    if (!v.collected) throw new Error("expected collected");
-    expect(v.posts.map((p) => p.pillar)).toEqual(["gym", "trading"]); // by hand → caption rule; matched → clip pillar
-    expect(v.followers.find((f) => f.date === "2026-11-16")!.followers).toBe(1020);
-    expect(v.card).toMatchObject({ followers: 1020, followersDelta: 20, posts: 2 });
-    expect(await loadPlatform(client, "tiktok", { days: 7, timeZone: TZ, now: NOW })).toMatchObject({ collected: false, platform: "tiktok" });
   });
 
   it("on the dev seed (when present): non-zero KPIs, 30+ days of views, by-hand top posts, 3+ real findings", async (ctx) => {

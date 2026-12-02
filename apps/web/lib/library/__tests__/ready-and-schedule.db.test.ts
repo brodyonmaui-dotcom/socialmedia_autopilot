@@ -42,7 +42,7 @@ describe.skipIf(!url)("Ready to post, add-to-calendar overrides, approve & sched
   const media = async (key: string, o: { status?: string } = {}) => {
     id[key] = (
       await db.query(
-        `insert into media (content_hash, source_path, r2_key, duration_s, pillar, status, poster_key, created_at) values ($1, $2, $3, 12, 'gym', $4, 'posters/x.jpg', $5) returning id`,
+        `insert into media (content_hash, source_path, r2_key, duration_s, pillar, video_type, status, poster_key, created_at) values ($1, $2, $3, 12, 'gym', 'workout', $4, 'posters/x.jpg', $5) returning id`,
         [`dbt-ready-${run}-${key}`, `/clips/zz${run}-${key}.mp4`, `library/dbt-ready-${run}-${key}.mp4`, o.status ?? "ready", NOW.toISOString()],
       )
     ).rows[0].id;

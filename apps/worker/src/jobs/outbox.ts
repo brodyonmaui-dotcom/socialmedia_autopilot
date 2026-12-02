@@ -1,4 +1,6 @@
 import {
+  isLifecycle,
+  isLockedLifecycle,
   knownIdsWindow,
   videoUseMessage,
   runOutboxTick,
@@ -75,12 +77,21 @@ interface Row {
   platform_post_url: string | null;
   updated_at: string | Date;
   r2_key: string | null;
+  /** 0019 lifecycle of the clip (absent in fakes / before the migration). */
+  role?: string | null;
+  lifecycle?: string | null;
+  /** F29: Studio cover frame (media_edits.params.coverS) of the clip, seconds. */
+  cover_s?: string | number | null;
 }
 
 const iso = (v: string | Date | null | undefined): string | undefined => (v == null ? undefined : new Date(v).toISOString());
 
 const SELECT = `select bi.id, bi.idempotency_key, bi.media_id, bi.platform, bi.caption, bi.title, bi.trial, bi.scheduled_for, bi.status,
-  bi.attempts, bi.next_attempt_at, bi.last_error, bi.platform_post_id, bi.platform_post_url, bi.updated_at, m.r2_key
+  bi.attempts, bi.next_attempt_at, bi.last_error, bi.platform_post_id, bi.platform_post_url, bi.updated_at, m.r2_key,
+  m.role, m.lifecycle,
+  (select (e.params->>'coverS')::numeric from media_edits e
+    where e.result_media_id = m.id and jsonb_typeof(e.params) = 'object' and e.params->>'coverS' ~ '^[0-9]+(\\.[0-9]+)?$'
+    order by e.requested_at desc limit 1) as cover_s
   from batch_items bi join media m on m.id = bi.media_id`;
 
 /**
@@ -130,9 +141,13 @@ export class PgOutboxStore implements OutboxStore {
       platformPostUrl: r.platform_post_url ?? undefined,
       mediaId: r.media_id,
       tiktokDraft: r.trial?.tiktokDraft === true,
+      coverS: r.cover_s != null && Number.isFinite(Number(r.cover_s)) ? Number(r.cover_s) : undefined,
       trial: r.platform === "instagram" && (r.trial?.graduationStrategy ?? r.trial?.graduation_strategy) ? { graduationStrategy: (r.trial.graduationStrategy ?? r.trial.graduation_strategy)! } : undefined,
     };
   }
+
+  /** 0019: due posts whose clip is locked (raw / posted / used / archived) → the hold reason. Refilled by listDue. */
+  private readonly lockedClip = new Map<string, string>();
 
   /** F20-F: post ids that got the Settings default trial this tick; markPublished records it so analytics sees a trial. */
   private readonly defaultTrial = new Map<string, "MANUAL">();
@@ -148,6 +163,13 @@ export class PgOutboxStore implements OutboxStore {
       [now.toISOString()],
     );
     const posts = (rows as Row[]).map((r) => this.toDuePost(r)).filter((p): p is OutboxPost => p !== null);
+    // Lifecycle (0019), belt and braces: the database never lets a pending post exist for a posted / used / archived
+    // clip or a raw take, so this only fires after a hand edit; duplicateHold then holds the post with an alert.
+    this.lockedClip.clear();
+    for (const r of rows as Row[]) {
+      if (r.role && r.role !== "final") this.lockedClip.set(r.id, "this clip is a raw take, so it isn't posted as is");
+      else if (r.lifecycle && isLifecycle(r.lifecycle) && isLockedLifecycle(r.lifecycle)) this.lockedClip.set(r.id, `this clip is filed as ${r.lifecycle}, so it isn't posted again`);
+    }
     if (dflt) {
       for (const p of posts) {
         const own = (rows as Row[]).find((r) => r.id === p.id)?.trial;
@@ -200,6 +222,8 @@ export class PgOutboxStore implements OutboxStore {
    */
   async duplicateHold(post: OutboxPost, now: Date): Promise<string | null> {
     if (!post.mediaId) return "the post has no media id, so the duplicate check can't run";
+    const locked = this.lockedClip.get(post.id);
+    if (locked) return locked;
     const use = await recentVideoUse(this.pool, { mediaId: post.mediaId, platform: post.platform, at: post.scheduledFor, now, excludeItemId: post.id, wentOutOnly: true });
     return use.level === "block" ? videoUseMessage(use, this.timeZone) : null;
   }

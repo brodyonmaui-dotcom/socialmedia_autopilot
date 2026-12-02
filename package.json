@@ -15,10 +15,8 @@
     "skill:research-brief": "tsx scripts/skills/research-brief.ts",
     "skill:weekly-batch": "tsx scripts/skills/weekly-batch.ts",
     "skill:platform-check": "tsx scripts/skills/platform-check.ts",
-    "skill:weekly-report": "tsx scripts/skills/weekly-report.ts",
     "skill:backfill": "tsx scripts/skills/backfill.ts",
     "skill:recaption": "tsx scripts/skills/recaption.ts",
-    "skill:post-ready": "pnpm --filter @autopilot/ingest-agent post-ready",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p apps/web/tsconfig.json",
     "auth:enroll": "pnpm --filter @autopilot/worker auth:enroll",
     "auth:revoke-all": "pnpm --filter @autopilot/worker auth:revoke-all",
@@ -27,10 +25,7 @@
     "dev:session": "tsx scripts/dev/dev-session.ts",
     "simulate-week": "tsx scripts/simulate-week.ts",
     "simulate-engagement": "tsx scripts/simulate-engagement.ts",
-    "schedule-batch": "tsx scripts/schedule-batch.ts",
-    "preflight": "tsx scripts/preflight.ts",
-    "ingest:ready": "pnpm --filter @autopilot/ingest-agent ready",
-    "ingest:posters": "pnpm --filter @autopilot/ingest-agent posters"
+    "preflight": "tsx scripts/preflight.ts"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

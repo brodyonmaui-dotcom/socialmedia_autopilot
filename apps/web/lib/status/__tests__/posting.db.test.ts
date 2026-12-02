@@ -4,13 +4,15 @@ import { loadPostingStatus } from "../posting.js";
 
 /**
  * F18 posting status against the scratch DB (DATABASE_URL). Fixtures sit in 1999 and `now` is set there,
- * so nothing else in the dev DB is late enough to count. Items are upserted by ingest_key and rejected at
- * the end (never deleted); the heartbeat goes to an isolated settings key (removed at the end), so a
+ * so nothing else in the dev DB is late enough to count. Items are inserted fresh each run (a rejected item
+ * can't be revived, migration 0019; the keys carry a run id) on two dedicated clips (the published row sits on
+ * its own, since a posted clip takes no pending posts) and rejected at the end (never deleted); the heartbeat goes to an isolated settings key (removed at the end), so a
  * running worker's real `worker_status` row is never touched.
  */
 const url = process.env.DATABASE_URL;
 const KEY = "test-f18-worker_status";
 const NOW = new Date("1999-03-10T12:00:00.000Z");
+const RUN = `${Date.now()}`;
 const ago = (min: number) => new Date(NOW.getTime() - min * 60_000);
 
 describe.skipIf(!url)("loadPostingStatus (db)", () => {
@@ -20,8 +22,14 @@ describe.skipIf(!url)("loadPostingStatus (db)", () => {
 
   beforeAll(async () => {
     pool = new pg.Pool({ connectionString: url, max: 2 });
-    const media = (await pool.query("select id from media order by created_at, id limit 1")).rows[0];
-    if (!media) throw new Error("seed the dev DB first (pnpm dev:seed): need a media row");
+    const clip = async (hash: string): Promise<string> => {
+      await pool.query("insert into media (content_hash, source_path, status, role) values ($1, $2, 'ready', 'final') on conflict (content_hash) do nothing", [hash, `/clips/${hash}.mp4`]);
+      return (await pool.query("select id from media where content_hash = $1", [hash])).rows[0].id;
+    };
+    const media = { id: await clip("test-f18-clip") };
+    const postedMedia = { id: await clip("test-f18-posted") };
+    await pool.query("update batch_items set status = 'rejected', approved_at = null where ingest_key like 'test-f18-i2:%'");
+    await pool.query("update media set lifecycle = 'new' where id = any($1) and lifecycle <> 'new'", [[media.id, postedMedia.id]]); // heal a crashed earlier run
     const batch = async (week: string, status: string) => {
       const found = (await pool.query("select id from batches where week_start = $1 order by created_at, id limit 1", [week])).rows[0];
       const id = found?.id ?? (await pool.query("insert into batches (week_start, status) values ($1, $2) returning id", [week, status])).rows[0].id;
@@ -34,10 +42,8 @@ describe.skipIf(!url)("loadPostingStatus (db)", () => {
       pool.query(
         `insert into batch_items (batch_id, media_id, platform, caption, scheduled_for, status, ingest_key, approved_at)
          values ($1, $2, $3, 'F18 fixture.', $4, $5, $6, case when $5 = 'approved' then now() end)
-         on conflict (ingest_key) where ingest_key is not null do update
-           set batch_id = excluded.batch_id, platform = excluded.platform, scheduled_for = excluded.scheduled_for,
-               status = excluded.status, approved_at = excluded.approved_at`,
-        [batchId, media.id, platform, at, status, `test-f18-i2:${key}`],
+`,
+        [batchId, status === "published" ? postedMedia.id : media.id, platform, at, status, `test-f18-i2:${RUN}:${key}`],
       );
     // Counted: two approved posts more than an hour late (the oldest is 3 h late).
     await fixture("yt", approvedBatch, "youtube", "approved", ago(180));

@@ -9,6 +9,5 @@ export function capHelper(p: Platform, caps: Pick<CapsView, "stored" | "defaults
   return `Saved · default ${caps.defaults[p]} · ${max}`;
 }
 
-/** The "Editor approval counts" confirm sheet text (shown before turning it on). */
-export const EDITOR_APPROVAL_CONFIRM =
-  "Renders you approve in your editing chats (trade recaps, workout assembly) will be scheduled automatically — no second tap here. Only when the render has your editor approval and zero warnings. You'll get a push 'Scheduled: … at …' and can pull it back from the calendar. Captions Claude drafts for renders without a sidecar still need your tap.";
+/** Why TikTok's default is low (F29): shown under the TikTok daily limit. Pure. */
+export const TIKTOK_CAP_NOTE = "Kept low on purpose: small accounts reach more people with 1 or 2 fresh posts a day than with many.";

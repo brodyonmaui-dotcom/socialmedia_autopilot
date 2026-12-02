@@ -62,8 +62,8 @@ beforeEach(() => {
 describe("settings actions without a session", () => {
   it("exports the expected actions", () => {
     expect(exported.map(([n]) => n).sort()).toEqual(
-      ["addPromoAccountAction", "logoutEverywhereAction", "removePromoAccountAction", "saveCapsAction", "setDmDraftsAction", "setEditorApprovalAction",
-      "setIgTrialReelsAction", "setPauseAction", "setPingsAction", "setReplyModeAction", "setTouchupAutofixAction"].sort(),
+      ["addPromoAccountAction", "logoutEverywhereAction", "removePromoAccountAction", "saveCapsAction", "setAutoDraftsAction", "setDmDraftsAction", 
+      "setIgTrialReelsAction", "setPauseAction", "setPingsAction", "setReplyModeAction"].sort(),
     );
   });
 
@@ -108,6 +108,19 @@ describe("settings actions with a session (fake pool)", () => {
     expect(JSON.parse(upd.params[1] as string).mode.instagram).toBe("live");
     expect(fp.calls.some((c) => /insert into alerts/.test(c.sql) && c.params[0] === "engagement-mode")).toBe(true);
     expect(fp.calls.some((c) => /'settings-change'/.test(c.sql))).toBe(true);
+  });
+
+  it("automatic drafts: off by default, turning on writes settings.auto_drafts = true plus the audit row; junk is refused", async () => {
+    const fp = fakePool();
+    db.getPool.mockReturnValue(fp.pool);
+    const url = await redirected(actions.setAutoDraftsAction(form({ on: "on" })));
+    expect(url.startsWith("/settings?note=")).toBe(true);
+    expect(url.endsWith("#auto-drafts")).toBe(true);
+    const w = fp.calls.find((c) => /insert into settings/i.test(c.sql) || /update settings set value/.test(c.sql))!;
+    expect(String(w.params[0])).toBe("auto_drafts");
+    expect(fp.calls.some((c) => /'settings-change'/.test(c.sql))).toBe(true);
+    const bad = await redirected(actions.setAutoDraftsAction(form({ on: "maybe" })));
+    expect(decodeURIComponent(bad)).toBe("/settings?error=unknown setting#auto-drafts");
   });
 
   it("Snapchat has no reply mode", async () => {

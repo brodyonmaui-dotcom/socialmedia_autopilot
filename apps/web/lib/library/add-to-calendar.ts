@@ -6,8 +6,8 @@
  * draft batch), the duplicate-clip guard, `ingest_key` + on conflict do nothing, an 'add' event per item.
  * No delete statement in this file.
  */
-import { captionGroupFor, composeTemplateCaption, hashtagSetsOf, localDate, localClock12, VIDEO_REPEAT, type Platform } from "@autopilot/core";
-import { loadVideoIndex, recentVideoUse } from "@autopilot/db";
+import { captionGroupForClip, composeTemplateCaption, hashtagSetsOf, localDate, localClock12, VIDEO_REPEAT, type Platform } from "@autopilot/core";
+import { CLIP_LOCKED_MESSAGE, isClipLockedError, loadVideoIndex, recentVideoUse, SCHEDULABLE_SQL } from "@autopilot/db";
 import type { Pool } from "pg";
 import { mediaLabel } from "../batches/pg-store.js";
 import { dayLabel } from "../batches/view-model.js";
@@ -33,7 +33,8 @@ export interface PlanLine {
   when: string;
 }
 
-export type SkipReason = "duplicate" | "no-slot" | "unavailable";
+/** "locked": the clip is posted, archived, used or a raw take (0019 lifecycle): nothing may schedule it. */
+export type SkipReason = "duplicate" | "no-slot" | "unavailable" | "locked";
 export interface PlanSkip {
   mediaId: string;
   label: string;
@@ -57,16 +58,21 @@ interface ClipInfo {
   pillar: string | null;
 }
 
-/** Selected clips that can be scheduled: they exist, have a clean file, are not archived and not hidden by a touch-up fix. */
-async function loadClips(db: Db, ids: string[]): Promise<Map<string, ClipInfo>> {
+/**
+ * Selected clips that can be scheduled: they exist, have a clean file, are not archived and not hidden by a touch-up
+ * fix, and their lifecycle allows a new post (finished; new, ready or scheduled: 0019). `locked` = the ids that exist
+ * but are posted / used / archived / raw.
+ */
+async function loadClips(db: Db, ids: string[]): Promise<{ ok: Map<string, ClipInfo>; locked: Set<string> }> {
   const { rows } = (await db.query(
-    `select m.id, m.source_path, m.pillar from media m
+    `select m.id, m.source_path, m.pillar, ${SCHEDULABLE_SQL("m")} as schedulable from media m
       where m.id = any($1::uuid[]) and m.status <> 'archived' and coalesce(m.r2_key, '') <> ''
         and not (exists (select 1 from media_fixes hf where hf.fixed_media_id = m.id and hf.status in ('queued','running','done','discarded','failed'))
               or exists (select 1 from media_fixes hk where hk.media_id = m.id and hk.status = 'kept'))`,
     [ids],
-  )) as { rows: Array<{ id: string; source_path: string | null; pillar: string | null }> };
-  return new Map(rows.map((r) => [r.id, { id: r.id, label: mediaLabel(r.source_path, r.id), pillar: r.pillar }]));
+  )) as { rows: Array<{ id: string; source_path: string | null; pillar: string | null; schedulable: boolean }> };
+  const locked = new Set(((await db.query(`select id from media where id = any($1::uuid[]) and not ${SCHEDULABLE_SQL("media")}`, [ids])).rows as Array<{ id: string }>).map((r) => String(r.id)));
+  return { ok: new Map(rows.filter((r) => r.schedulable === true).map((r) => [r.id, { id: r.id, label: mediaLabel(r.source_path, r.id), pillar: r.pillar }])), locked };
 }
 
 /**
@@ -79,14 +85,14 @@ export async function planAddToCalendar(db: Db, o: { mediaIds: readonly string[]
   const platforms = ADD_PLATFORMS.filter((p) => o.platforms.includes(p));
   const plan: AddPlan = { lines: [], skipped: [] };
   if (ids.length === 0 || platforms.length === 0) return plan;
-  const clips = await loadClips(db, ids);
+  const { ok: clips, locked } = await loadClips(db, ids);
   const names = new Map(((await db.query(`select id, source_path from media where id = any($1::uuid[])`, [ids])).rows as Array<{ id: string; source_path: string | null }>).map((r) => [r.id, mediaLabel(r.source_path, r.id)]));
   const picker = await createSlotPicker(db as Pool, o.now, o.timeZone);
   const videoIndex = await loadVideoIndex(db as Pool);
   for (const id of ids) {
     const clip = clips.get(id);
     if (!clip) {
-      plan.skipped.push({ mediaId: id, label: names.get(id) ?? id.slice(0, 8), platform: null, reason: "unavailable" });
+      plan.skipped.push({ mediaId: id, label: names.get(id) ?? id.slice(0, 8), platform: null, reason: locked.has(id) ? "locked" : "unavailable" });
       continue;
     }
     for (const platform of platforms) {
@@ -164,8 +170,8 @@ export async function addToCalendar(
 
     const pillar = new Map<string, string | null>();
     if (plan.lines.length) {
-      const { rows } = await client.query(`select id, pillar from media where id = any($1::uuid[])`, [[...new Set(plan.lines.map((l) => l.mediaId))]]);
-      for (const r of rows as Array<{ id: string; pillar: string | null }>) pillar.set(r.id, r.pillar);
+      const { rows } = await client.query(`select id, video_type from media where id = any($1::uuid[])`, [[...new Set(plan.lines.map((l) => l.mediaId))]]);
+      for (const r of rows as Array<{ id: string; video_type: string | null }>) pillar.set(r.id, r.video_type); // creator-set type (the legacy pillar is unreliable)
     }
     const since = new Date(o.now.getTime() - CAPTION_REPEAT_DAYS * 86_400_000);
     const avoid = new Set<string>(
@@ -191,7 +197,7 @@ export async function addToCalendar(
       const key = libraryIngestKey(l.mediaId, l.platform, localDate(new Date(l.scheduledFor), o.timeZone));
       const over = o.overrides?.[l.mediaId];
       const typed = over?.caption === undefined ? undefined : over.caption.trim();
-      const caption = typed !== undefined ? typed : l.platform === "instagram" ? (composeTemplateCaption({ group: captionGroupFor(pillar.get(l.mediaId)), platform: "instagram", clipContext: l.label, recentCaptions: avoid, recentHashtagSets: hashtagSetsOf([...avoid].slice(-5).reverse()), seed: key }) ?? "") : "";
+      const caption = typed !== undefined ? typed : l.platform === "instagram" && captionGroupForClip(pillar.get(l.mediaId)) ? (composeTemplateCaption({ group: captionGroupForClip(pillar.get(l.mediaId))!, platform: "instagram", clipContext: l.label, recentCaptions: avoid, recentHashtagSets: hashtagSetsOf([...avoid].slice(-5).reverse()), seed: key }) ?? "") : "";
       const title = l.platform === "youtube" ? (over?.title?.trim() ?? "") : null;
       const ins = await client.query(
         `insert into batch_items (batch_id, media_id, platform, caption, title, scheduled_for, status, origin, ingest_key, trial, created_at, updated_at)
@@ -209,7 +215,7 @@ export async function addToCalendar(
       result.created.push({ itemId: id, batchId, mediaId: l.mediaId, platform: l.platform });
       await client.query(
         `insert into batch_item_events (batch_item_id, kind, from_status, to_status, detail, session_id, at) values ($1, 'add', null, 'draft', $2::jsonb, $3, $4)`,
-        [id, JSON.stringify({ origin: "library", group: captionGroupFor(pillar.get(l.mediaId)) }), o.sessionId && isUuid(o.sessionId) ? o.sessionId : null, o.now],
+        [id, JSON.stringify({ origin: "library", group: captionGroupForClip(pillar.get(l.mediaId)) }), o.sessionId && isUuid(o.sessionId) ? o.sessionId : null, o.now],
       );
       touched.add(batchId);
       result.added++;
@@ -223,6 +229,8 @@ export async function addToCalendar(
     return result;
   } catch (err) {
     await client.query("rollback").catch(() => {});
+    // The database guard (0019) refused: a clip turned posted / archived between the plan and the insert.
+    if (isClipLockedError(err)) throw new Error(CLIP_LOCKED_MESSAGE);
     throw err;
   } finally {
     client.release();

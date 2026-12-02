@@ -1,0 +1,122 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const NO_SESSION = new Error("NO_SESSION");
+const SESSION = { id: "5e5510e0-0000-4000-8000-000000000001" };
+const ID = "c0000000-0000-4000-8000-000000000001";
+const m = vi.hoisted(() => ({
+  requireSession: vi.fn(),
+  getPool: vi.fn(),
+  applyCreatorLifecycle: vi.fn(),
+  listReviewItems: vi.fn(),
+  redoAutoEdit: vi.fn(),
+  discardAutoEdit: vi.fn(),
+  queueAutoEdit: vi.fn(),
+  approveAndSchedule: vi.fn(),
+  redirect: vi.fn(),
+}));
+
+vi.mock("../../../lib/auth/require.js", () => ({ requireSession: m.requireSession }));
+vi.mock("../../../lib/db.js", () => ({ getPool: m.getPool }));
+vi.mock("next/navigation", () => ({ redirect: m.redirect }));
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+vi.mock("@autopilot/db", () => ({ applyCreatorLifecycle: m.applyCreatorLifecycle }));
+vi.mock("@autopilot/media/src/auto-edit-store.js", () => ({
+  listReviewItems: m.listReviewItems,
+  redoAutoEdit: m.redoAutoEdit,
+  discardAutoEdit: m.discardAutoEdit,
+  queueAutoEdit: m.queueAutoEdit,
+  autoEditStatus: vi.fn(async () => []),
+  previewAutoPick: vi.fn(),
+  queueAutoPick: vi.fn(),
+}));
+vi.mock("../../../lib/library/approve-and-schedule.js", () => ({ approveAndSchedule: m.approveAndSchedule, scheduleNote: () => "Scheduled 3 posts" }));
+vi.mock("../../../lib/review/load.js", () => ({ judgeCaption: () => ({ label: "Caption looks fine", tone: "ok" }) }));
+
+const actions = await import("../actions.js");
+const form = (o: Record<string, string | string[]>) => {
+  const fd = new FormData();
+  for (const [k, v] of Object.entries(o)) for (const x of Array.isArray(v) ? v : [v]) fd.append(k, x);
+  return fd;
+};
+
+describe("review actions", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    m.getPool.mockReturnValue({ query: vi.fn() });
+    m.requireSession.mockResolvedValue(SESSION);
+  });
+
+  it("every action needs a session and touches nothing without one", async () => {
+    m.requireSession.mockRejectedValue(NO_SESSION);
+    const calls = [
+      actions.approveReviewAction(form({ mediaId: ID, platform: "instagram" })),
+      actions.redoReviewAction(ID),
+      actions.discardReviewAction(ID),
+      actions.pollEditsAction([ID]),
+      actions.judgeCaptionAction("x"),
+      actions.previewAutoPickAction(),
+      actions.queueAutoPickAction(),
+      actions.makeEditFromPicksForm(form({ mediaId: ID })),
+    ];
+    for (const c of calls) await expect(c).rejects.toBe(NO_SESSION);
+    expect(m.getPool).not.toHaveBeenCalled();
+    expect(m.approveAndSchedule).not.toHaveBeenCalled();
+  });
+
+  it("approve: moves review → ready first, then the normal approve-and-schedule path with the typed caption", async () => {
+    m.listReviewItems.mockResolvedValue([{ mediaId: ID, tiktokAsDraft: false }]);
+    m.applyCreatorLifecycle.mockResolvedValue([{ mediaId: ID, ok: true, from: "review", to: "ready", changed: true }]);
+    m.approveAndSchedule.mockResolvedValue({ scheduled: 3, stayed: [], skipped: 0 });
+    const r = await actions.approveReviewAction(form({ mediaId: ID, platform: ["instagram", "tiktok", "youtube"], caption: "Slow reps.", title: "Slow reps" }));
+    expect(r).toEqual({ ok: true, note: "Scheduled 3 posts" });
+    expect(m.applyCreatorLifecycle).toHaveBeenCalledWith(expect.anything(), [ID], { kind: "approve" });
+    expect(m.applyCreatorLifecycle.mock.invocationCallOrder[0]).toBeLessThan(m.approveAndSchedule.mock.invocationCallOrder[0]!);
+    expect(m.approveAndSchedule.mock.calls[0]![1]).toMatchObject({ mediaIds: [ID], platforms: ["instagram", "tiktok", "youtube"], overrides: { [ID]: { caption: "Slow reps.", title: "Slow reps" } }, approve: true, tiktokInbox: [] });
+  });
+
+  it("approve: an in-app-music edit sends its TikTok post to the inbox as a draft", async () => {
+    m.listReviewItems.mockResolvedValue([{ mediaId: ID, tiktokAsDraft: true }]);
+    m.applyCreatorLifecycle.mockResolvedValue([{ mediaId: ID, ok: true, from: "review", to: "ready", changed: true }]);
+    m.approveAndSchedule.mockResolvedValue({ scheduled: 1, stayed: [], skipped: 0 });
+    await actions.approveReviewAction(form({ mediaId: ID, platform: "tiktok", caption: "x" }));
+    expect(m.approveAndSchedule.mock.calls[0]![1]).toMatchObject({ tiktokInbox: [ID] });
+  });
+
+  it("approve: refuses bad input and videos that left Review, scheduling nothing", async () => {
+    expect(await actions.approveReviewAction(form({ mediaId: "nope", platform: "instagram" }))).toMatchObject({ ok: false });
+    expect(await actions.approveReviewAction(form({ mediaId: ID }))).toEqual({ ok: false, error: "Pick at least one platform." });
+    m.listReviewItems.mockResolvedValue([]);
+    expect(await actions.approveReviewAction(form({ mediaId: ID, platform: "instagram" }))).toMatchObject({ ok: false });
+    m.listReviewItems.mockResolvedValue([{ mediaId: ID, tiktokAsDraft: false }]);
+    m.applyCreatorLifecycle.mockResolvedValue([{ mediaId: ID, ok: false, reason: "It changed meanwhile." }]);
+    expect(await actions.approveReviewAction(form({ mediaId: ID, platform: "instagram" }))).toEqual({ ok: false, error: "It changed meanwhile." });
+    expect(m.approveAndSchedule).not.toHaveBeenCalled();
+  });
+
+  it("approve: a failure inside the pipeline is a fixed message, never the raw error", async () => {
+    m.listReviewItems.mockResolvedValue([{ mediaId: ID, tiktokAsDraft: false }]);
+    m.applyCreatorLifecycle.mockRejectedValue(new Error("password=hunter2"));
+    const r = await actions.approveReviewAction(form({ mediaId: ID, platform: "instagram" }));
+    expect(r).toMatchObject({ ok: false });
+    expect(JSON.stringify(r)).not.toContain("hunter2");
+  });
+
+  it("redo and discard pass the engine's plain-words answer through", async () => {
+    m.redoAutoEdit.mockResolvedValue({ ok: true, id: "j1", existing: false });
+    expect(await actions.redoReviewAction(ID)).toEqual({ ok: true, id: "j1" });
+    m.discardAutoEdit.mockResolvedValue({ ok: false, error: "Already gone." });
+    expect(await actions.discardReviewAction(ID)).toEqual({ ok: false, error: "Already gone." });
+    expect(await actions.redoReviewAction("bad")).toMatchObject({ ok: false });
+  });
+
+  it("Library 'Make an edit': queues manual origin with the chosen type and redirects to Review with a note", async () => {
+    m.queueAutoEdit.mockResolvedValue({ ok: true, id: "j1", existing: false });
+    await actions.makeEditFromPicksForm(form({ mediaId: [ID, ID, "junk"], videoType: "physique" }));
+    expect(m.queueAutoEdit).toHaveBeenCalledWith(expect.anything(), { videoType: "physique", sourceIds: [ID], origin: "manual" });
+    expect(m.redirect.mock.calls[0]![0]).toMatch(/^\/review\?note=/);
+    m.queueAutoEdit.mockResolvedValue({ ok: false, error: "Pick at most 40 clips." });
+    await actions.makeEditFromPicksForm(form({ mediaId: ID, videoType: "bogus" }));
+    expect(m.queueAutoEdit.mock.calls[1]![1].videoType).toBe("workout");
+    expect(decodeURIComponent(String(m.redirect.mock.calls[1]![0]))).toBe("/review?error=Pick at most 40 clips.");
+  });
+});

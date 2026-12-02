@@ -33,7 +33,7 @@ Finish the work. Keep going until every item you took is done and green. When yo
 Usage awareness: checkpoint after each finished item and about every 45 minutes:
 1. Commit and push your branch.
 2. Update docs/fable-week.json and docs/night-logs/{{DATE}}.json (shape of docs/night-logs/_example.json).
-3. Run `node scripts/night/report.mjs --log docs/night-logs/{{DATE}}.json` and commit the log + report.
+3. Commit the log. (The `scripts/night/report.mjs` HTML report was removed in S1.5.)
 A usage limit can stop you at any moment; your last checkpoint is what survives. Prefer finishing one item fully over starting two.
 
 What you may do freely, without asking: create, change, refactor or delete any code, tests, docs, migrations (as files) and scripts in the repo; add dev dependencies; run any local command, test, build or dev server; push to your branch `{{BRANCH}}` (and only that branch); open a PR to main at the end.

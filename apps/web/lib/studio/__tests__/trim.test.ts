@@ -31,3 +31,22 @@ describe("trim maths", () => {
     expect(frameCount(900)).toBe(10);
   });
 });
+
+describe("trim confirm", () => {
+  it("pending until Trim; Reset for a cut clip; Cancel only on top of an earlier cut", async () => {
+    const { isPending, isCut, trimButtons, trimStatus, wholeClip } = await import("../trim.js");
+    const full = { inS: 0, outS: 8 };
+    expect(isPending({ inS: 1, outS: 8 }, full)).toBe(true);
+    expect(isPending({ inS: 0, outS: 8 }, full)).toBe(false);
+    expect(isCut(full, 8)).toBe(false);
+    expect(isCut({ inS: 1, outS: 8 }, 8)).toBe(true);
+    expect(trimButtons(full, full, 8)).toEqual({ trim: false, reset: false, cancel: false });
+    expect(trimButtons({ inS: 1, outS: 6 }, full, 8)).toEqual({ trim: true, reset: true, cancel: false });
+    expect(trimButtons({ inS: 1, outS: 6 }, { inS: 1, outS: 6 }, 8)).toEqual({ trim: false, reset: true, cancel: false });
+    expect(trimButtons({ inS: 2, outS: 6 }, { inS: 1, outS: 6 }, 8)).toEqual({ trim: true, reset: true, cancel: true });
+    expect(trimStatus({ inS: 1, outS: 6 }, full, 8)).toMatch(/Press Trim/);
+    expect(trimStatus({ inS: 1, outS: 6 }, { inS: 1, outS: 6 }, 8)).toBe("Using 1.0 s to 6.0 s of 8.0 s.");
+    expect(trimStatus(full, full, 8)).toMatch(/whole clip/);
+    expect(wholeClip(7.999)).toEqual({ inS: 0, outS: 8 });
+  });
+});

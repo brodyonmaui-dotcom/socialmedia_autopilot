@@ -2,27 +2,14 @@
 // Pure functions only (no network, no DB): the CLI in scripts/skills/backfill.ts feeds them.
 // Bias: when unsure, an IG reel is "check" (a human decides), never "missing". A wrong "missing" is a double post.
 
-import { DAY_RE_G, normalizeCaption, seriesOf, STOP_WORDS as STOP, type SeriesInfo } from "../../../packages/core/src/series.js";
+import { normalizeCaption, seriesOf, type SeriesInfo } from "../../../packages/core/src/series.js";
+import { matchOne, seriesOrdered, similarity, seriesWordsOverlap, type SourcePost, type TargetPost, type Verdict } from "../../../packages/core/src/catchup.js";
 
 export type Target = "youtube" | "tiktok";
 
-export interface SourcePost {
-  id: string;
-  caption: string;
-  timestamp: string; // ISO
-  permalink?: string;
-  /** IG omits media_url for reels with licensed audio (research.md): the IG version was cut to a song. */
-  licensedAudio?: boolean;
-}
-
-export interface TargetPost {
-  id: string;
-  /** YouTube: title + "\n" + description. TikTok: caption. */
-  text: string;
-  timestamp: string; // published or scheduled time, ISO
-  /** Where we saw it: the platform itself, Zernio's own queue, or our outbox/batches. */
-  via: "platform" | "zernio-queue" | "outbox";
-}
+// The post shapes and the matching rule moved to @autopilot/core (catchup.ts, F28) so the worker's Instagram catch-up
+// uses the same code; re-exported so existing imports keep working.
+export { matchOne, similarity, seriesWordsOverlap, type SourcePost, type TargetPost, type Verdict };
 
 export interface Snapshot {
   takenAt: string;
@@ -32,8 +19,6 @@ export interface Snapshot {
   /** Oldest timestamp each target listing is known to cover; IG reels older than this are "check". */
   coverageFrom?: Partial<Record<Target, string>>;
 }
-
-export type Verdict = "posted" | "missing" | "check";
 
 export interface MatchResult {
   ig: SourcePost;
@@ -46,62 +31,6 @@ export interface MatchResult {
 // "Day N" series detection moved to @autopilot/core (series.ts); re-exported so existing imports keep working.
 export { seriesOf, type SeriesInfo };
 export const normalize = normalizeCaption;
-
-function tokens(text: string): Set<string> {
-  return new Set(normalize(text).split(" ").filter((t) => t.length > 1 && !STOP.has(t)));
-}
-
-export function similarity(a: string, b: string): number {
-  const ta = tokens(a);
-  const tb = tokens(b);
-  if (!ta.size || !tb.size) return 0;
-  let inter = 0;
-  for (const t of ta) if (tb.has(t)) inter++;
-  // Mean of overlap (a YouTube title is a short subset of the IG caption, which Jaccard under-scores)
-  // and Jaccard (so a 4-word title sharing 3 common words isn't a match on its own).
-  const overlap = inter / Math.min(ta.size, tb.size);
-  const jaccard = inter / (ta.size + tb.size - inter);
-  return (overlap + jaccard) / 2;
-}
-
-/** Same day number is only a match if the series words overlap too (two "Day N" series can run at once). */
-export function seriesWordsOverlap(a: string, b: string): number {
-  const clean = (x: string) => new Set([...tokens(x.replace(DAY_RE_G, " "))].filter((t) => !/^\d+$/.test(t) && t !== "day"));
-  const ta = clean(a);
-  const tb = clean(b);
-  if (!ta.size || !tb.size) return ta.size === tb.size ? 1 : 0;
-  let inter = 0;
-  for (const t of ta) if (tb.has(t)) inter++;
-  return inter / Math.min(ta.size, tb.size);
-}
-
-const DAY_MS = 86_400_000;
-
-/**
- * One IG reel against one platform's posts.
- * - Series posts ("Day 13"): posted iff a target has the same day number and shares the series words.
- * - Others: posted at similarity ≥ 0.6; 0.35–0.6 → check; below → missing.
- * - Targets published more than a day before the IG reel can't be its copy (except outbox/queue rows).
- */
-export function matchOne(ig: SourcePost, targets: TargetPost[], coverageFrom?: string): { verdict: Verdict; id?: string; reason: string } {
-  const igTime = Date.parse(ig.timestamp);
-  const series = seriesOf(ig.caption);
-  let best: { score: number; post: TargetPost } | null = null;
-  for (const t of targets) {
-    if (t.via === "platform" && Date.parse(t.timestamp) < igTime - DAY_MS) continue;
-    let score = similarity(ig.caption, t.text);
-    if (series) {
-      const ts = seriesOf(t.text);
-      if (ts && ts.day === series.day) score = Math.max(score, seriesWordsOverlap(ig.caption, t.text) >= 0.25 ? 1 : 0.5);
-      else if (ts && ts.day !== series.day) score = Math.min(score, 0.3); // a different episode is never this one
-    }
-    if (!best || score > best.score) best = { score, post: t };
-  }
-  if (best && best.score >= 0.6) return { verdict: "posted", id: best.post.id, reason: `match ${best.score.toFixed(2)} (${best.post.via})` };
-  if (coverageFrom && igTime < Date.parse(coverageFrom)) return { verdict: "check", reason: "older than the platform listing covers" };
-  if (best && best.score >= 0.35) return { verdict: "check", id: best.post.id, reason: `weak match ${best.score.toFixed(2)} (${best.post.via})` };
-  return { verdict: "missing", reason: best ? `best ${best.score.toFixed(2)}` : "no posts to compare" };
-}
 
 export function diff(s: Snapshot): MatchResult[] {
   const reels = [...s.instagram].sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
@@ -142,16 +71,12 @@ export function buildQueue(results: MatchResult[], pace: Pace, opts: { maxTikTok
   const maxDrafts = opts.maxTikTokDraftsPerDay ?? 3;
   const out: QueueEntry[] = [];
   for (const target of ["youtube", "tiktok"] as const) {
-    const missing = results
-      .filter((r) => r.verdict[target] === "missing")
-      .sort((a, b) => Date.parse(a.ig.timestamp) - Date.parse(b.ig.timestamp));
-    // Within a series, re-seat the episodes in day order on the slots the series already holds.
-    const ordered = [...missing];
-    for (const key of new Set(missing.filter((r) => r.series).map((r) => r.series!.key))) {
-      const idx = ordered.map((r, i) => (r.series?.key === key ? i : -1)).filter((i) => i >= 0);
-      const eps = idx.map((i) => ordered[i]!).sort((a, b) => a.series!.day - b.series!.day);
-      idx.forEach((i, k) => (ordered[i] = eps[k]!));
-    }
+    // Oldest first; within a series, the episodes re-seated in day order on the slots the series already holds.
+    const ordered = seriesOrdered(
+      results.filter((r) => r.verdict[target] === "missing"),
+      (r) => r.ig.timestamp,
+      (r) => r.series,
+    );
     const perDay = Math.max(1, pace.perDay[target]);
     const used: number[] = [];
     const drafts: number[] = [];

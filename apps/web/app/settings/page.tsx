@@ -1,6 +1,5 @@
 import { PLATFORMS } from "@autopilot/core";
 import { AppFrame } from "../../components/AppFrame.js";
-import { EditorApprovalSwitch } from "../../components/settings/EditorApproval.js";
 import { DmDraftsSwitch, ModeRow, PauseSwitch } from "../../components/settings/ReplyControls.js";
 import {
   Button,
@@ -33,13 +32,12 @@ import { countActiveSubscriptions } from "../../lib/push/subscriptions.js";
 import { loadResearchStatus } from "../../lib/research/ideas.js";
 import { loadCaps } from "../../lib/settings/caps.js";
 import { IgTrialReelsSwitch } from "../../components/settings/IgTrialReels.js";
+import { AutoDraftsSwitch } from "../../components/settings/AutoDrafts.js";
+import { getAutoDrafts } from "../../lib/settings/auto-drafts.js";
 import { getIgTrialReels } from "../../lib/settings/ig-trial.js";
-import { TouchupAutofixSwitch } from "../../components/settings/TouchupAutofix.js";
-import { getTouchupAutofix } from "../../lib/settings/touchup-autofix.js";
 import { DAILY_MIN_LIMITS, getInstagramDailyMin } from "../../lib/settings/daily-min.js";
-import { getEditorApprovalCounts } from "../../lib/settings/editor-approval.js";
 import { aiNotesLine, lastRunLine, PING_LABEL, PINGS, REPLY_PLATFORMS, shortDate, zoneNotice } from "../../lib/settings/replies.js";
-import { capHelper } from "../../lib/settings/view.js";
+import { capHelper, TIKTOK_CAP_NOTE } from "../../lib/settings/view.js";
 import { EnablePush } from "../../components/notifications/EnablePush.js";
 import { isVapidPublicKey } from "../../components/notifications/push-client.js";
 import { addPromoAccountAction, logoutEverywhereAction, removePromoAccountAction, saveCapsAction, setPingsAction } from "./actions.js";
@@ -54,7 +52,7 @@ const handle = (h: string | null) => (h ? `@${h.replace(/^@+/, "")}` : "Unknown 
 
 /**
  * Settings (v3): daily posts per platform, replies (pause all, per-platform mode, DM drafts, pings),
- * the always-ignore list, research, notifications, editor approval counts, appearance and security. Anything that changes what
+ * the always-ignore list, research, notifications, appearance and security. Anything that changes what
  * goes public or costs money says "needs your OK in chat" instead of offering a live control.
  */
 export default async function SettingsPage({ searchParams }: { searchParams: SearchParams }) {
@@ -62,17 +60,16 @@ export default async function SettingsPage({ searchParams }: { searchParams: Sea
   const sp = await searchParams;
   const pool = getPool();
   const zone = creatorZone();
-  const [caps, theme, engagement, promo, research, devices, editorApproval, touchupAutofix, igDailyMin, igTrial] = await Promise.all([
+  const [caps, theme, engagement, promo, research, devices, igDailyMin, igTrial, autoDrafts] = await Promise.all([
     loadCaps(pool),
     getTheme(),
     loadEngagement(pool),
     loadPromoAccounts(pool),
     loadResearchStatus(pool),
     countActiveSubscriptions(pool),
-    getEditorApprovalCounts(pool),
-    getTouchupAutofix(pool),
     getInstagramDailyMin(pool),
     getIgTrialReels(pool),
+    getAutoDrafts(pool),
   ]);
   // Runtime env (not NEXT_PUBLIC_*): the public key is safe to send; the private key never leaves the worker.
   const vapid = process.env.VAPID_PUBLIC_KEY?.trim();
@@ -114,6 +111,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Sea
                   <span className="min-w-0 flex-1">
                     <span className="block text-[15px] font-semibold text-ds-text">{PLATFORM_NAME[p]}</span>
                     <span className="block text-[13px] text-ds-muted">{capHelper(p, caps)}</span>
+                    {p === "tiktok" ? <span className="block text-[13px] text-ds-muted">{TIKTOK_CAP_NOTE}</span> : null}
                   </span>
                   <Stepper label={`${PLATFORM_NAME[p]} posts a day`} name={`cap-${p}`} min={0} max={caps.limits[p]} defaultValue={caps.effective[p]} />
                 </li>
@@ -268,14 +266,11 @@ export default async function SettingsPage({ searchParams }: { searchParams: Sea
         </div>
 
         <div className="flex flex-col gap-3 lg:col-span-4 lg:gap-4 [&>section]:h-auto [&>section]:shrink-0">
-          <Card title="Editor approval counts" titleId="editor" subtitle="Skip the second tap for renders you already approved while editing." className="scroll-mt-20">
-            <EditorApprovalSwitch on={editorApproval} />
-          </Card>
-          <Card title="Touch-up" titleId="touchup" subtitle="Clips with something to fix." className="scroll-mt-20">
-            <TouchupAutofixSwitch on={touchupAutofix} />
-          </Card>
           <Card title="Instagram trial reels" titleId="trial-reels" subtitle="Show new reels to non-followers first." className="scroll-mt-20">
             <IgTrialReelsSwitch {...igTrial} />
+          </Card>
+          <Card title="Automatic drafts" titleId="auto-drafts" subtitle="From clips you marked Ready." className="scroll-mt-20">
+            <AutoDraftsSwitch on={autoDrafts} />
           </Card>
           <Card title="Appearance" titleId="appearance">
             <ThemeToggle initial={theme} variant="row" />

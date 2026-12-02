@@ -3,6 +3,14 @@ import { scheduleNote } from "../approve-and-schedule.js";
 import {
   backoffMs,
   classifyFiles,
+  cleanTopic,
+  concurrencyFor,
+  DEFAULT_CHOICES,
+  doneNote,
+  overallProgress,
+  parseSavedChoices,
+  serializeChoices,
+  startState,
   folderLabel,
   formatBytes,
   isHidden,
@@ -152,6 +160,52 @@ describe("labels", () => {
     expect(formatBytes(5 * MiB)).toBe("5.0 MB");
     expect(formatBytes(200 * MiB)).toBe("200 MB");
     expect(formatBytes(3 * 1024 * MiB)).toBe("3.0 GB");
+  });
+});
+
+describe("choices", () => {
+  it("remembers type and role, survives junk", () => {
+    expect(parseSavedChoices(serializeChoices({ videoType: "workout", role: "raw", topic: "x" }))).toEqual({ videoType: "workout", role: "raw", topic: "" });
+    expect(parseSavedChoices("nope")).toEqual(DEFAULT_CHOICES);
+    expect(parseSavedChoices(null)).toEqual(DEFAULT_CHOICES);
+    expect(parseSavedChoices('{"videoType":"cooking","role":"x"}')).toEqual(DEFAULT_CHOICES);
+  });
+  it("blocks the start until a type is chosen", () => {
+    expect(startState(DEFAULT_CHOICES, 3)).toEqual({ canStart: false, hint: "Pick a type first" });
+    expect(startState({ ...DEFAULT_CHOICES, videoType: "yap" }, 0)).toEqual({ canStart: false, hint: null });
+    expect(startState({ ...DEFAULT_CHOICES, videoType: "yap" }, 2)).toEqual({ canStart: true, hint: null });
+  });
+  it("topic is one line, at most 120 chars", () => {
+    expect(cleanTopic("a\nb")).toBe("a b");
+    expect(cleanTopic("x".repeat(200))).toHaveLength(120);
+  });
+  it("one file at a time when direct, two for the server route", () => {
+    expect(concurrencyFor(false)).toBe(1);
+    expect(concurrencyFor(true)).toBe(2);
+  });
+  it("done note names the type and a raw take", () => {
+    expect(doneNote({ status: "done", progress: 1, videoType: "trading", role: "final" })).toBe("In your library as Trading");
+    expect(doneNote({ status: "done", progress: 1, videoType: "yap", role: "raw" })).toBe("In your library as Yap · raw take");
+    expect(doneNote({ status: "processing", progress: 1, videoType: "yap" })).toBeNull();
+  });
+  it("paused label keeps the percent", () => {
+    expect(statusLabel({ status: "paused", progress: 0.456 })).toBe("Paused at 46%");
+  });
+});
+
+describe("overallProgress", () => {
+  it("counts finished uploads and sent bytes of the round only", () => {
+    const rows = [
+      { status: "done" as const, size: 400 * MiB, progress: 1, queued: true },
+      { status: "uploading" as const, size: 200 * MiB, progress: 0.5, queued: true },
+      { status: "waiting" as const, size: 600 * MiB, progress: 0, queued: true },
+      { status: "waiting" as const, size: 999 * MiB, progress: 0 },
+    ];
+    const o = overallProgress(rows)!;
+    expect(o.text).toBe("1 of 3 · 500 MB of 1.2 GB");
+    expect(o.done).toBe(1);
+    expect(o.fraction).toBeCloseTo(500 / 1200, 5);
+    expect(overallProgress([rows[3]!])).toBeNull();
   });
 });
 

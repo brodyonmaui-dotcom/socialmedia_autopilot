@@ -1,19 +1,18 @@
-# Weekly loop: Sunday draft, captions, Monday report (F14)
+# Weekly loop: Sunday draft and captions (F14)
 
-Design: [../design/F14.md](../design/F14.md). Code: `apps/worker/src/jobs/weekly-draft.ts`, `apps/worker/src/jobs/weekly-report.ts`, `scripts/skills/weekly-batch.ts` (`pending` / `fill`).
+Design: [../design/F14.md](../design/F14.md). Code: `apps/worker/src/jobs/weekly-draft.ts`, `scripts/skills/weekly-batch.ts` (`pending` / `fill`).
 
 Nothing in this loop publishes. The jobs only add **draft** items and raise alerts; a post goes out only after you approve it on the phone, and an empty caption or YouTube title blocks approval (`caption.missing`).
 
 ## 1. What runs when
 
-Times are creator-local (`TZ_CREATOR` in `.env`). Without `TZ_CREATOR` the worker logs one line at start and schedules neither job.
+Times are creator-local (`TZ_CREATOR` in `.env`). Without `TZ_CREATOR` the worker logs one line at start and does not schedule it.
 
 | When | Job | What it does |
 |---|---|---|
 | Sunday 18:00 | `weekly-draft` | For next week (the Monday after the run): every day with no post yet gets **one library clip**, as draft items for **Instagram, YouTube and TikTok** (no Snapchat), with times from the cadence settings and **empty captions and titles**. Days that already have something (editor renders, posts you added) are left alone. Clips used in the last 28 days or already planned are skipped. Raises one `batch-ready` alert, which **pushes** to the phone: "Next week (from 2026-11-23): 5 clips added, 15 posts need captions". |
-| Monday 08:00 | `weekly-report` | If anything was published in the week that just ended, raises one `report-ready` alert linking to `/analytics?days=7`: "Last week's report is ready: 18 posts published". **Page-only** (Alerts page, no push). |
 
-Both are safe to re-run: a second run for the same week adds nothing and raises no second alert. The Sunday job writes into the same weekly batch as the editor pipeline and takes the same lock, so the two never race.
+(The Monday `weekly-report` job and its `report-ready` alert were removed in S1.5; old alert rows keep the kind.) The job is safe to re-run: a second run for the same week adds nothing and raises no second alert. The Sunday job writes into the same weekly batch as the editor pipeline and takes the same lock, so the two never race.
 
 ## 2. Write the captions (Claude Code session)
 

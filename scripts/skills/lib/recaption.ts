@@ -3,7 +3,7 @@
 // under a row lock that every item is still a 'draft' (approved, queued, published and rejected items are never touched).
 import {
   addCalendarDays,
-  captionGroupFor,
+  captionGroupForClip,
   extractHashtags,
   judgePost,
   localToUtc,
@@ -37,7 +37,7 @@ export interface RecaptionRow {
   source: "ai" | "template" | "none" | "ok";
 }
 
-export type Composer = (i: { group: ReturnType<typeof captionGroupFor>; platform: Platform; clipContext: string; recentCaptions: string[]; recentHashtagSets: string[][]; seed: string }) => Promise<{ caption: string | null; source: "ai" | "template" | "none" }>;
+export type Composer = (i: { group: NonNullable<ReturnType<typeof captionGroupForClip>>; platform: Platform; clipContext: string; recentCaptions: string[]; recentHashtagSets: string[][]; seed: string }) => Promise<{ caption: string | null; source: "ai" | "template" | "none" }>;
 
 /** Checks recaptioning can fix (a clip that is too long or a duplicate video are not caption problems). */
 const CAPTION_CHECKS = /^(caption\.|hashtags\.|lint|title\.)/;
@@ -72,8 +72,13 @@ export async function planRecaption(items: RecaptionItem[], recentByPlatform: Pa
       list.unshift(it.caption);
       continue;
     }
+    const group = captionGroupForClip(it.pillar); // `pillar` carries the creator-set video_type here (the legacy pillar is unreliable)
+    if (group === null) {
+      rows.push({ id: it.id, platform: it.platform, when: it.scheduledFor, before, after: null, caption: null, source: "none" });
+      continue; // no type set (or trading): never guess a caption; the creator sets the type in Sort or writes it
+    }
     const c = await compose({
-      group: captionGroupFor(it.pillar),
+      group,
       platform: it.platform,
       clipContext: it.clipContext,
       recentCaptions: others,
@@ -107,7 +112,7 @@ export function formatRecaptionTable(rows: RecaptionRow[]): string {
 }
 
 export const RECAPTION_SQL = `
-  select bi.id, bi.platform, bi.caption, bi.title, bi.scheduled_for, m.pillar, m.duration_s, m.source_path, __FOLDER__ as folder
+  select bi.id, bi.platform, bi.caption, bi.title, bi.scheduled_for, m.video_type as pillar, m.duration_s, m.source_path, __FOLDER__ as folder
     from batch_items bi
     join batches b on b.id = bi.batch_id
     join media m on m.id = bi.media_id

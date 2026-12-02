@@ -7,7 +7,8 @@ import { dropItem, listHandoff, loadShareable, markPosted, RELOAD, SKIP_LOCK_KEY
 /**
  * Runs against a real dev DB (DATABASE_URL), like batches/pg-store.db.test.ts. The store opens its own
  * transactions, so the test uses two throwaway batches far in the future (weeks 2097-11-11, approved,
- * and 2097-11-18, draft), found-or-created and reset each run; fixture items are found by a title tag.
+ * and 2097-11-18, draft), found-or-created and reset each run. Two dedicated clips (one with a clean file, one
+ * without) carry the fixtures; migration 0019 refuses to revive a rejected item, so every run inserts fresh items.
  * At the end every fixture item (title "f10-…") is left rejected and both batches draft. Nothing is ever deleted.
  * The weeks are this file's alone: no other test seeds 2097-11, and skipToNextDay counts every Snapchat
  * item in the DB, so another test's posts here would shift the expected days. Keep other tests off it.
@@ -39,11 +40,9 @@ describe.skipIf(!url)("handoff store (db)", () => {
   };
 
   const fixture = async (tag: string, batchId: string, media: string, platform: string, at: string, status: string, approved: boolean): Promise<string> => {
-    const hit = (await pool.query("select id from batch_items where batch_id = $1 and title = $2 order by created_at, id limit 1", [batchId, tag])).rows[0];
-    const id: string =
-      hit?.id ??
-      (await pool.query("insert into batch_items (batch_id, media_id, platform, caption, title, scheduled_for, status) values ($1, $2, $3, '', $4, $5, 'draft') returning id", [batchId, media, platform, tag, at]))
-        .rows[0].id;
+    const id: string = (
+      await pool.query("insert into batch_items (batch_id, media_id, platform, caption, title, scheduled_for, status) values ($1, $2, $3, '', $4, $5, 'draft') returning id", [batchId, media, platform, tag, at])
+    ).rows[0].id;
     await pool.query(
       `update batch_items set media_id = $2, platform = $3, caption = 'Pull day, slow and boring\nsecond line #gym #lifting #extra', scheduled_for = $4,
               status = $5, approved_at = case when $6 then now() else null end, approved_session = null, platform_post_url = null, updated_at = now()
@@ -55,13 +54,15 @@ describe.skipIf(!url)("handoff store (db)", () => {
 
   beforeAll(async () => {
     pool = new pg.Pool({ connectionString: url, max: 4 });
-    const c = (await pool.query("select id from media where r2_key is not null order by created_at, id limit 1")).rows[0];
-    const r = (await pool.query("select id from media where r2_key is null order by created_at, id limit 1")).rows[0];
-    if (!c || !r) throw new Error("seed the dev DB first (pnpm dev:seed): need media with and without r2_key");
-    clean = c.id;
-    raw = r.id;
+    const clip = async (hash: string, r2: string | null): Promise<string> => {
+      await pool.query("insert into media (content_hash, source_path, r2_key, status, role) values ($1, $2, $3, 'ready', 'final') on conflict (content_hash) do nothing", [hash, `/clips/${hash}.mp4`, r2]);
+      return (await pool.query("select id from media where content_hash = $1", [hash])).rows[0].id;
+    };
+    clean = await clip("test-handoff-clean", "library/test-handoff-clean.mp4");
+    raw = await clip("test-handoff-raw", null);
     okBatch = await batch("2097-11-11", "approved");
     draftBatch = await batch("2097-11-18", "draft");
+    await pool.query("update media set lifecycle = 'new' where id = any($1) and lifecycle <> 'new'", [[clean, raw]]); // heal a crashed earlier run
 
     ids.today = await fixture("f10-today", okBatch, clean, "snapchat", "2097-11-13T18:00:00Z", "approved", true);
     ids.missedRaw = await fixture("f10-missed-raw", okBatch, raw, "snapchat", "2097-11-11T18:00:00Z", "approved", true);

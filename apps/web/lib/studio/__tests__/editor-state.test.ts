@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { activeTexts, clipStart, fmtTime, initialState, locate, nextUid, outputTimeOf, problems, reducer, restore, toEdl, totalDuration, type Action, type EditorState } from "../editor-state.js";
+import { EDL_LIMITS } from "@autopilot/media/src/edl.js";
+import { activeTexts, clipStart, fmtTime, initialState, LIMITS, locate, nextUid, outputTimeOf, problems, reducer, restore, stateFromEdl, toEdl, totalDuration, type Action, type EditorState } from "../editor-state.js";
 
 const run = (acts: Action[], s: EditorState = initialState()) => acts.reduce(reducer, s);
 const three = () =>
@@ -15,10 +16,11 @@ describe("clips", () => {
     expect(totalDuration(s)).toBe(20);
     expect(totalDuration(reducer(s, { type: "removeClip", uid: s.clips[0]!.uid }))).toBe(10);
   });
-  it("caps at 10 clips", () => {
+  it("caps at the EDL limit (40 clips; auto edits have one piece per shot)", () => {
     let s = initialState();
-    for (let i = 0; i < 12; i++) s = reducer(s, { type: "addClip", mediaId: `m${i}`, name: "x", durationS: 5 });
-    expect(s.clips).toHaveLength(10);
+    for (let i = 0; i < 45; i++) s = reducer(s, { type: "addClip", mediaId: `m${i}`, name: "x", durationS: 5 });
+    expect(s.clips).toHaveLength(40);
+    expect(LIMITS.maxClips).toBe(EDL_LIMITS.maxClips);
   });
   it("reorders", () => {
     const s = three();
@@ -157,5 +159,45 @@ describe("text v2 (F25)", () => {
     const r = restore(old, new Set(["a"]), new Set());
     expect(r?.texts[0]).toMatchObject({ text: "old", position: "top" });
     expect(toEdl(r!).texts[0]).toEqual({ text: "old", startS: 0, endS: 2, position: "top", style: "plain" });
+  });
+});
+
+describe("stateFromEdl (Edit in Studio opens an auto edit)", () => {
+  const clips = [
+    { mediaId: "a", name: "A", durationS: 10 },
+    { mediaId: "b", name: "B", durationS: 6 },
+  ];
+  const sounds = [{ id: "s1", name: "Beat", durationS: 30 }];
+  const edl = {
+    v: 1 as const,
+    fit: "fit" as const,
+    clips: [
+      { mediaId: "a", inS: 1, outS: 2.5, speed: 1 as const },
+      { mediaId: "gone", inS: 0, outS: 2, speed: 1 as const },
+      { mediaId: "b", inS: 4, outS: 99, speed: 1.25 as const },
+    ],
+    texts: [{ text: "Hook", startS: 0, endS: 2.5, position: "top" as const, style: "bold" as const }],
+    sound: { soundId: "s1", offsetS: 3, volume: 0.8 },
+    originalVolume: 0.15,
+    coverS: 1,
+  };
+  it("maps pieces, drops missing sources, clamps out points, keeps text and sound", () => {
+    const { state, dropped } = stateFromEdl(edl, clips, sounds);
+    expect(dropped).toBe(1);
+    expect(state.clips.map((c) => [c.mediaId, c.inS, c.outS, c.speed])).toEqual([["a", 1, 2.5, 1], ["b", 4, 6, 1.25]]);
+    expect(state.texts).toHaveLength(1);
+    expect(state.sound).toMatchObject({ soundId: "s1", offsetS: 3, volume: 0.8, name: "Beat" });
+    expect(state).toMatchObject({ fit: "fit", originalVolume: 0.15, coverS: 1 });
+    expect(new Set([...state.clips.map((c) => c.uid), ...state.texts.map((t) => t.uid)]).size).toBe(3);
+    expect(nextUid(state, "c")).toBe(`c${state.seq + 1}`);
+  });
+  it("drops the sound when it was removed, and round-trips through toEdl", () => {
+    const { state } = stateFromEdl(edl, clips, []);
+    expect(state.sound).toBeNull();
+    expect(toEdl(state).clips).toHaveLength(2);
+  });
+  it("opens a 40-piece edit whole", () => {
+    const many = { ...edl, clips: Array.from({ length: 40 }, (_, i) => ({ mediaId: "a", inS: i * 0.2, outS: i * 0.2 + 0.2 + 0.1, speed: 1 as const })) };
+    expect(stateFromEdl(many, clips, sounds).state.clips).toHaveLength(40);
   });
 });

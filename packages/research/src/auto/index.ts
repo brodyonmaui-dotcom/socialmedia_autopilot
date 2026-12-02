@@ -10,3 +10,4 @@ export * from "./caption-ai.js";
 export * from "./settings.js";
 export * from "./refresh.js";
 export * from "./fixture.js";
+export * from "./style-ai.js";

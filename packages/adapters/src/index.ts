@@ -6,3 +6,5 @@ export * from "./snapchat.js";
 export * from "./token-health.js";
 export * from "./registry.js";
 export * from "./comments/index.js";
+export * from "./instagram-media.js";
+export * from "./zernio-history.js";

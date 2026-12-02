@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AccountDailyRow, AccountPostRecord, AccountSnapshotRow } from "@autopilot/analytics";
 import { buildOverview, dateRange, kpi, postTitle, type AccountData } from "../overview.js";
-import { buildPlatform } from "../platform.js";
 
 const NOW = new Date("2026-11-16T12:00:00Z");
 const TZ = "UTC";
@@ -108,32 +107,5 @@ describe("overview builder", () => {
   it("postTitle falls back to the caption's first line", () => {
     expect(postTitle({ title: null, caption: "Pull day…\nmore #gym" })).toBe("Pull day…");
     expect(postTitle({ title: "  ", caption: null })).toBe("(no caption)");
-  });
-});
-
-describe("platform builder", () => {
-  it("TikTok → { collected: false, reason }", () => {
-    expect(buildPlatform("tiktok", { posts: [], snapshots: [], daily: [] }, { days: 30, timeZone: TZ, now: NOW })).toEqual({
-      collected: false,
-      platform: "tiktok",
-      reason: expect.stringMatching(/aren't collected on the free plan/),
-    });
-  });
-
-  it("followers series, posts table, best hours (≥ 5 posts per bucket)", () => {
-    const evening = Array.from({ length: 5 }, () => post({ publishedAt: "2026-11-14T19:00:00Z", views: 500 }));
-    const morning = Array.from({ length: 5 }, () => post({ publishedAt: "2026-11-14T08:00:00Z", views: 100 }));
-    const yt = post({ platform: "youtube", views: 9999 });
-    const v = buildPlatform("instagram", { posts: [...evening, ...morning, yt], snapshots: [], daily: [daily("instagram", "2026-11-15", 1010), daily("youtube", "2026-11-15", 5)] }, { days: 7, timeZone: TZ, now: NOW });
-    if (!v.collected) throw new Error("expected collected");
-    expect(v.followers.find((f) => f.date === "2026-11-15")!.followers).toBe(1010);
-    expect(v.followers.find((f) => f.date === "2026-11-16")!.followers).toBeNull();
-    expect(v.posts).toHaveLength(10);
-    expect(v.posts.every((p) => p.byHand && p.pillar === "gym")).toBe(true);
-    const ev = v.bestHours.find((h) => h.bucket === "evening")!;
-    expect(ev).toMatchObject({ n: 5, medianViews: 500, status: "ok", best: true, label: "6–10 PM" });
-    expect(v.bestHours.find((h) => h.bucket === "midday")).toMatchObject({ n: 0, status: "insufficient", best: false });
-    expect(v.findings.find((f) => f.key === "instagram:hour:evening")).toMatchObject({ status: "ok", direction: "up" });
-    expect(v.findings.some((f) => f.platform !== "instagram")).toBe(false);
   });
 });

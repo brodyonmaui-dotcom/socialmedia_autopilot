@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { studioFonts, runEdl, makeCoverPoster } from "../edl-run.js";
-import { TEXT_COLORS, edlArgs, edlLoudnessArgs, escapeDrawtext, outputDuration, parseEdl, textLayout, wrapText, type Edl, type EdlText } from "../edl.js";
+import { EDL_LIMITS, TEXT_COLORS, edlArgs, edlLoudnessArgs, escapeDrawtext, outputDuration, parseEdl, textLayout, wrapText, type Edl, type EdlText } from "../edl.js";
 import { runChecked } from "../exec.js";
 import { FixError } from "../fix.js";
 import { probe, probeLocationTagKeys } from "../probe.js";
@@ -73,7 +73,7 @@ describe("parseEdl", () => {
     expect(bad(base({ coverS: 8 }))).toMatch(/cover frame/);
   });
 
-  it("limits: 3..90 s, ≤ 10 clips, ≤ 10 texts, text ≤ 80 characters", () => {
+  it("limits: 3..90 s, ≤ 40 clips (F27: Studio and auto edits alike), ≤ 10 texts, text ≤ 80 characters", () => {
     expect(bad(base({ clips: [{ mediaId: A, inS: 0, outS: 2.9, speed: 1 }], texts: [], coverS: null }))).toMatch(/at least 3 seconds/);
     expect(ok(base({ clips: [{ mediaId: A, inS: 0, outS: 3, speed: 1 }], texts: [], coverS: null }))).toBeTruthy();
     expect(bad(base({ clips: [{ mediaId: A, inS: 0, outS: 90.5, speed: 1 }] }))).toMatch(/at most 90/);
@@ -81,7 +81,10 @@ describe("parseEdl", () => {
     expect(bad(base({ clips: [{ mediaId: A, inS: 0, outS: 46, speed: 0.5 }] }))).toMatch(/at most 90/);
     const clip = { mediaId: A, inS: 0, outS: 1, speed: 1 };
     expect(ok(base({ clips: Array(10).fill(clip) })).clips).toHaveLength(10);
-    expect(bad(base({ clips: Array(11).fill(clip) }))).toMatch(/at most 10 clips/);
+    expect(ok(base({ clips: Array(40).fill(clip), texts: [], coverS: null })).clips).toHaveLength(40);
+    expect(bad(base({ clips: Array(41).fill(clip), texts: [], coverS: null }))).toMatch(/at most 40 clips/);
+    expect(EDL_LIMITS.maxClips).toBe(40);
+    expect(EDL_LIMITS.maxTexts).toBe(10);
     const t = { text: "x", startS: 0, endS: 1, position: "center", style: "plain" };
     expect(ok(base({ texts: Array(10).fill(t) })).texts).toHaveLength(10);
     expect(bad(base({ texts: Array(11).fill(t) }))).toMatch(/at most 10 text/);

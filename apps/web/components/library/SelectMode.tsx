@@ -1,14 +1,18 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, useTransition, type ReactNode } from "react";
 import { addToCalendarForm, moveFolderForm } from "../../app/library/form-actions.js";
 import { previewAddToCalendarAction } from "../../app/library/actions.js";
+import { makeEditFromPicksForm } from "../../app/review/actions.js";
 import type { AddPlan } from "../../lib/library/add-to-calendar.js";
+import { calendarLockNote } from "../../lib/library/screen.js";
 import { PLATFORM_NAME } from "../../lib/platforms/view.js";
+import { SetTypeButton, TypeNote, type TypeApplied } from "./SetTypeButton.js";
 import { Button, Checkbox, cx, Dialog, Input, InlineNotice, Select } from "../ui/index.js";
 
 const PLATFORMS = ["instagram", "youtube", "tiktok"] as const;
-const SKIP_TEXT = { duplicate: "already planned or posted there within a week", "no-slot": "no open slot in the next 7 days", unavailable: "not available (no clean file, or hidden)" } as const;
+const SKIP_TEXT = { duplicate: "already planned or posted there within a week", "no-slot": "no open slot in the next 7 days", unavailable: "not available (no clean file, or hidden)", locked: "already posted, archived or a raw take" } as const;
 
 const pickBoxes = (root: ParentNode) => Array.from(root.querySelectorAll<HTMLInputElement>('input[type="checkbox"][name="pick"]'));
 
@@ -20,9 +24,17 @@ const pickBoxes = (root: ParentNode) => Array.from(root.querySelectorAll<HTMLInp
 export function SelectShell({ children, folders, canMove, back, doneHref }: { children: ReactNode; folders: string[]; canMove: boolean; back: string; doneHref: string }) {
   const root = useRef<HTMLDivElement>(null);
   const [ids, setIds] = useState<string[]>([]);
-  const [dialog, setDialog] = useState<null | "move" | "add">(null);
+  /** Picked clips that can't go on the calendar (posted, archived or a raw take): the cards carry `data-lock`. */
+  const [locked, setLocked] = useState(0);
+  const [dialog, setDialog] = useState<null | "move" | "add" | "edit">(null);
+  const router = useRouter();
+  const [typeNote, setTypeNote] = useState<TypeApplied | null>(null);
 
-  const recount = useCallback(() => setIds(root.current ? pickBoxes(root.current).filter((b) => b.checked).map((b) => b.value) : []), []);
+  const recount = useCallback(() => {
+    const on = root.current ? pickBoxes(root.current).filter((b) => b.checked) : [];
+    setIds(on.map((b) => b.value));
+    setLocked(on.filter((b) => b.dataset.lock).length);
+  }, []);
   useEffect(() => {
     const el = root.current;
     if (!el) return;
@@ -33,17 +45,42 @@ export function SelectShell({ children, folders, canMove, back, doneHref }: { ch
   return (
     <div ref={root} className="pb-24">
       {children}
+      {typeNote ? (
+        <div className="pointer-events-none fixed inset-x-0 bottom-24 z-30 mx-auto w-full max-w-[var(--ds-max)] px-[var(--ds-gutter)] sm:bottom-20">
+          <TypeNote
+            note={typeNote}
+            onDismiss={() => setTypeNote(null)}
+            onDone={() => {
+              setTypeNote(null);
+              router.refresh();
+            }}
+          />
+        </div>
+      ) : null}
       <div className="fixed inset-x-0 bottom-0 z-30 border-t border-ds-line bg-ds-card pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 shadow-ds-pop">
         <div className="mx-auto flex w-full max-w-[var(--ds-max)] flex-wrap items-center gap-2 px-[var(--ds-gutter)]">
-          <p role="status" aria-live="polite" className="ds-num mr-auto min-w-0 text-[15px] font-semibold text-ds-text">
-            {ids.length} selected
-          </p>
+          <div className="mr-auto min-w-0">
+            <p role="status" aria-live="polite" className="ds-num text-[15px] font-semibold text-ds-text">
+              {ids.length} selected
+            </p>
+            {calendarLockNote(ids.length, locked) ? <p className="ds-helper">{calendarLockNote(ids.length, locked)}</p> : null}
+          </div>
           {canMove ? (
             <Button variant="outline" size="sm" disabled={ids.length === 0} onClick={() => setDialog("move")}>
               Move to folder…
             </Button>
           ) : null}
-          <Button size="sm" disabled={ids.length === 0} onClick={() => setDialog("add")}>
+          <SetTypeButton
+            ids={ids}
+            onApplied={(a) => {
+              setTypeNote(a);
+              router.refresh();
+            }}
+          />
+          <Button variant="outline" size="sm" disabled={ids.length === 0} onClick={() => setDialog("edit")}>
+            Make an edit…
+          </Button>
+          <Button size="sm" disabled={ids.length === 0 || locked === ids.length} onClick={() => setDialog("add")}>
             Add to calendar…
           </Button>
           <a href={doneHref} className="inline-flex min-h-11 items-center px-2 text-[15px] font-semibold text-ds-muted hover:text-ds-text">
@@ -52,6 +89,7 @@ export function SelectShell({ children, folders, canMove, back, doneHref }: { ch
         </div>
       </div>
       {canMove ? <MoveDialog open={dialog === "move"} onClose={() => setDialog(null)} ids={ids} folders={folders} back={back} /> : null}
+      <MakeEditDialog open={dialog === "edit"} onClose={() => setDialog(null)} ids={ids} />
       <AddDialog open={dialog === "add"} onClose={() => setDialog(null)} ids={ids} back={back} />
     </div>
   );
@@ -96,6 +134,28 @@ function MoveDialog({ open, onClose, ids, folders, back }: { open: boolean; onCl
         <Button type="submit" className="self-start">
           Move
         </Button>
+      </form>
+    </Dialog>
+  );
+}
+
+/** "Make an edit…": the ticked clips (1 to 40, new or ready) become one auto edit in the chosen style; it lands in Review. */
+function MakeEditDialog({ open, onClose, ids }: { open: boolean; onClose: () => void; ids: string[] }) {
+  return (
+    <Dialog open={open} onClose={onClose} title={`Make an edit from ${ids.length === 1 ? "1 clip" : `${ids.length} clips`}`}>
+      <form action={makeEditFromPicksForm} className="flex flex-col gap-3">
+        {ids.map((id) => (
+          <input key={id} type="hidden" name="mediaId" value={id} />
+        ))}
+        <Select label="Style" name="videoType" defaultValue="workout" helper="Uses your saved settings for that type (change them under Edit styles).">
+          <option value="workout">Workout</option>
+          <option value="physique">Physique</option>
+        </Select>
+        <p className="ds-helper">The video is made in a few minutes and waits in Review. Nothing is scheduled or posted.</p>
+        <Button type="submit" disabled={ids.length === 0 || ids.length > 40} className="self-start">
+          Make the edit
+        </Button>
+        {ids.length > 40 ? <p className="ds-helper">Pick at most 40 clips.</p> : null}
       </form>
     </Dialog>
   );

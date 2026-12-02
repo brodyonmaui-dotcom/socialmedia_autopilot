@@ -16,6 +16,11 @@
 
 - `0018_video_fingerprint.sql` (F26 A, duplicate guard v2) **pending**: two nullable columns on `media` (`fingerprint`, `fingerprint_at`) + one partial index. Additive only, re-running is safe. **Order:** back up → migrate → *then* deploy (the new worker and web read `media.fingerprint`; before the migration the calendar, the pickers and the outbox's duplicate check would error, and the outbox then HOLDS posts instead of sending them). After deploy the worker's `media-fingerprint` tick fills existing clips, 20 every 5 minutes (log line `[media-fingerprint] N fingerprinted, …`). Details: [duplicates.md](duplicates.md).
 
+- `0019_lifecycle.sql` (S1, clip lifecycle) **pending**: `media.role/lifecycle/lifecycle_at/video_type/topic`, upload choices, the `media_analysis` table, and lifecycle guard/sync triggers on `batch_items` (a posted/used/archived or raw clip can't be scheduled, SQLSTATE AP001). It backfills the lifecycle from existing posts. **Order:** back up → migrate → *then* deploy. See [lifecycle.md](lifecycle.md) and [s1-deploy.md](s1-deploy.md).
+- `0020_auto_edit.sql` (F27, auto-edit) **pending**: `sounds.beats/bpm`, `media.example_for`, the `auto_edits` table. Additive only, re-running is safe. **Order:** after 0019, before deploying the worker. See [auto-edit.md](auto-edit.md).
+
+- `0021_ig_catchup.sql` (F28, Instagram catch-up) **pending**: two nullable columns on `media` (`source`, `ig_media_id` + a unique index) and a guard trigger that refuses any pending Instagram post for a clip that came from an Instagram reel (SQLSTATE AP001, like 0019). Additive only, re-running is safe. **Order:** back up → migrate → *then* deploy (the catch-up job writes the new columns). Nothing runs until you set the probe flag: [catchup.md](catchup.md).
+
 ## Steps (from the laptop, through the SSH tunnel)
 This is the route proven on 2026-11-11: the laptop's `.env` `DATABASE_URL` points at local port 5433, forwarded to the VPS loopback Postgres.
 

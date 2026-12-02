@@ -11,6 +11,7 @@ import { loadLibraryClips, type ConnectPool, type LibraryClipRow, type Queryable
  * F20 D daily-instagram against the dev DB. Everything runs inside ONE transaction that is rolled back at the end
  * (the job's begin/commit become a savepoint), so fixtures, items, batches, alerts and settings leave nothing.
  * Each scenario uses its own far-future day, 10 days apart (never "recently used" by the next one).
+ * Migration 0019: the picker only takes clips whose lifecycle is 'ready', so fixture clips are inserted ready.
  */
 const url = process.env.DATABASE_URL;
 const TZ = "America/New_York";
@@ -44,8 +45,8 @@ describe.skipIf(!url)("daily-instagram (db)", () => {
     for (const [i, pillar] of pillars.entries()) {
       const hash = `${TAG}-${i}`;
       const r = await client.query(
-        `insert into media (content_hash, source_path, r2_key, duration_s, width, height, pillar, status, captured_at) values ($1, '/x/' || $1 || '.MOV', $2, 12, 1080, 1920, $3, 'ready', $4) returning id`,
-        [hash, `library/${hash}.mp4`, pillar, `2109-0${1 + (i % 9)}-15T12:00:00Z`],
+        `insert into media (content_hash, source_path, r2_key, duration_s, width, height, pillar, status, captured_at, lifecycle, video_type) values ($1, '/x/' || $1 || '.MOV', $2, 12, 1080, 1920, $3, 'ready', $4, 'ready', $5) returning id`,
+        [hash, `library/${hash}.mp4`, pillar, `2109-0${1 + (i % 9)}-15T12:00:00Z`, pillar === "physique" ? "physique" : pillar === "yap" ? "yap" : pillar === "other" ? null : "workout"],
       );
       ids.push(r.rows[0].id);
     }
@@ -116,7 +117,7 @@ describe.skipIf(!url)("daily-instagram (db)", () => {
     const mk = async (n: number) =>
       (
         await client.query(
-          `insert into media (content_hash, source_path, r2_key, duration_s, width, height, pillar, status, captured_at) values ($1, '/x/' || $1 || '.MOV', $2, 12, 1080, 1920, 'workout-log', 'ready', '2109-12-30T12:00:00Z') returning id`,
+          `insert into media (content_hash, source_path, r2_key, duration_s, width, height, pillar, status, captured_at, lifecycle) values ($1, '/x/' || $1 || '.MOV', $2, 12, 1080, 1920, 'workout-log', 'ready', '2109-12-30T12:00:00Z', 'ready') returning id`,
           [`${TAG}-dup-${n}`, `library/${TAG}-dup-${n}.mp4`],
         )
       ).rows[0].id as string;
@@ -129,9 +130,27 @@ describe.skipIf(!url)("daily-instagram (db)", () => {
     );
     const lib = async (q: Queryable) => (await loadLibraryClips(q)).filter((r) => r.id === posted || r.id === fresh);
     const r = await runDailyInstagramOnce(db, { timeZone: TZ, now, log: quiet, loadLibrary: lib });
-    // F26 A: the picker already skips the posted clip (blockedVideoIds), so the guard below it has nothing to drop.
+    // The published insert made the clip posted (0019), so the picker skips it (also F26 A's blockedVideoIds); the guard below has nothing to drop.
     expect(r).toMatchObject({ postsInserted: 1, duplicates: 0 });
     expect((await rowsFor(d)).map((x) => x.media_id)).toEqual([fresh]);
+  });
+
+  it("only 'ready' clips are picked: a new clip and a posted clip are never picked while a ready one is", async () => {
+    const d = day(6);
+    const mk = async (n: number, lifecycle: string) =>
+      (
+        await client.query(
+          `insert into media (content_hash, source_path, r2_key, duration_s, width, height, pillar, status, captured_at, lifecycle) values ($1, '/x/' || $1 || '.MOV', $2, 12, 1080, 1920, 'workout-log', 'ready', $3, $4) returning id`,
+          [`${TAG}-life-${n}`, `library/${TAG}-life-${n}.mp4`, n === 0 ? "2109-01-01T00:00:00Z" : "2109-12-31T12:00:00Z", lifecycle],
+        )
+      ).rows[0].id as string;
+    const ready = await mk(0, "ready"); // oldest: a missed filter would pick the newer two first
+    const isNew = await mk(1, "new");
+    const posted = await mk(2, "posted");
+    const lib = async (q: Queryable) => (await loadLibraryClips(q)).filter((r) => [ready, isNew, posted].includes(r.id));
+    const r = await runDailyInstagramOnce(db, { timeZone: TZ, now: at17(d), log: quiet, loadLibrary: lib });
+    expect(r).toMatchObject({ postsInserted: 1 });
+    expect((await rowsFor(d)).map((x) => x.media_id)).toEqual([ready]);
   });
 
   it("no TZ_CREATOR → nothing created", async () => {

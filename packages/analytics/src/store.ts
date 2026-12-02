@@ -20,6 +20,8 @@ export function normalizeMetrics(raw: unknown): Metrics {
     reposts: num(r.reposts),
     avgWatchTime: num(r.avgWatchTime),
     skipRate: num(r.skipRate),
+    ...(num(r.forYouShare) !== null ? { forYouShare: num(r.forYouShare) } : {}),
+    ...(num(r.retentionAvg) !== null ? { retentionAvg: num(r.retentionAvg) } : {}),
   };
 }
 

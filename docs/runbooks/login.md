@@ -43,5 +43,5 @@ The worker fires an item only when **all** hold: the item is `approved`, its `ap
 - Reject is a status (`rejected`). Nothing is deleted.
 - Items already handed to the platform (`publishing`, `published`, `unknown`, `failed`, or with a platform post id) can't be rejected, unapproved or edited.
 - Every change writes a `batch_item_events` row (kind, from → to, session, time).
-- CLI fallback still works: `pnpm exec tsx scripts/schedule-catchup.mjs --approve <batchId>` **[changes state]** approves the batch and its `draft` items, stamps `approved_at` and writes an `approve-cli` event per item.
+- The old CLI fallback (`scripts/schedule-catchup.mjs`) was removed in S1.5; approve in the app.
 - `DRY_RUN=true` stays the default: approval alone doesn't publish anything real.

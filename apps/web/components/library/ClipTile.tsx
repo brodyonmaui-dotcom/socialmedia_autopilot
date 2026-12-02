@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { LibraryClip } from "../../lib/library/data.js";
 import { MARK_PLATFORMS } from "../../lib/library/data.js";
-import { cardTags, clipAriaLabel, durationText, markText, scheduledShort } from "../../lib/library/screen.js";
+import { calendarLockReason, cardTags, clipAriaLabel, clipBadges, durationText, markText, scheduledShort } from "../../lib/library/screen.js";
 import { PLATFORM_NAME } from "../../lib/platforms/view.js";
 import { CHOICE_BOX, Chip, cx, FOCUS, Icon, PlatformLogo, Thumb } from "../ui/index.js";
 
@@ -29,12 +29,20 @@ function Marks({ clip, timeZone }: { clip: LibraryClip; timeZone: string }) {
 
 function Body({ clip, timeZone, poster }: { clip: LibraryClip; timeZone: string; poster: React.ReactNode }) {
   const tags = cardTags(clip);
+  const badges = clipBadges(clip);
   const scheduled = scheduledShort(clip.usedIn);
   return (
     <>
       {poster}
       <span className="flex min-w-0 flex-1 flex-col gap-1.5 px-0.5 pb-0.5">
         <span className="overflow-hidden text-ellipsis whitespace-nowrap text-[14px] font-semibold leading-tight text-ds-text">{clip.label}</span>
+        <span className="flex min-w-0 flex-wrap gap-1">
+          {badges.map((b) => (
+            <Chip key={b.code} size="sm" tone={b.tone}>
+              {b.label}
+            </Chip>
+          ))}
+        </span>
         <Marks clip={clip} timeZone={timeZone} />
         {scheduled && Object.keys(clip.marks).length === 0 ? (
           <span className="ds-num flex items-center gap-1 text-[13px] leading-tight text-ds-muted">
@@ -76,7 +84,7 @@ export function ClipTile({ clip, href, timeZone, selectable = false }: { clip: L
             <span className="relative block">
               {thumb}
               <span className="absolute left-1.5 top-1.5 inline-flex size-[22px]">
-                <input type="checkbox" name="pick" value={clip.mediaId} aria-label={`Select ${clip.label}`} className={CHOICE_BOX} />
+                <input type="checkbox" name="pick" value={clip.mediaId} data-lock={calendarLockReason(clip) ?? undefined} aria-label={`Select ${clip.label}`} className={CHOICE_BOX} />
                 <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" className="pointer-events-none absolute inset-0 m-auto size-4 text-ds-on-invert opacity-0 peer-checked:opacity-100" fill="none" stroke="currentColor" strokeWidth={3}>
                   <path d="M5 12.5 10 17 19 7" />
                 </svg>

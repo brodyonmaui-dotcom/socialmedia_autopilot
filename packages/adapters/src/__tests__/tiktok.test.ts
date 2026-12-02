@@ -16,10 +16,19 @@ describe("createTikTokAdapter", () => {
     expect(call.json.scheduledFor).toBe("2026-12-01T09:00:00Z");
     expect(call.json.timezone).toBe("UTC");
     expect(call.json.platforms[0]).not.toHaveProperty("scheduledFor");
-    expect(call.json.platforms[0].platformSpecificData.tiktokSettings).toMatchObject({ privacy_level: "PUBLIC_TO_EVERYONE", allow_duet: false, allow_stitch: false });
+    expect(call.json.platforms[0].platformSpecificData.tiktokSettings).toMatchObject({ privacy_level: "PUBLIC_TO_EVERYONE", allow_duet: true, allow_stitch: true });
     expect(call.json.platforms[0].platformSpecificData.tiktokSettings).not.toHaveProperty("draft");
     expect(hasLocationKey(call.json)).toBe(false);
     expect(result).toEqual({ platformPostId: "6730000000000000000000a2", platformPostUrl: undefined, flags: [] });
+  });
+
+  it("F29: no cover field by default; coverS becomes video_cover_timestamp_ms", async () => {
+    const r = router([[isPosts, () => json(fixture("zernio-post-scheduled"), 201)]]);
+    await createTikTokAdapter({ ...cfg, fetch: r.fetch }).publish(post);
+    expect(r.calls[0]!.json.platforms[0].platformSpecificData.tiktokSettings).not.toHaveProperty("video_cover_timestamp_ms");
+    const r2 = router([[isPosts, () => json(fixture("zernio-post-scheduled"), 201)]]);
+    await createTikTokAdapter({ ...cfg, fetch: r2.fetch }).publish({ ...post, coverS: 2.3456 });
+    expect(r2.calls[0]!.json.platforms[0].platformSpecificData.tiktokSettings.video_cover_timestamp_ms).toBe(2346);
   });
 
   it("published immediately with an empty platformPostUrl (M1 day 1 shape) → id from the platform result, no URL", async () => {

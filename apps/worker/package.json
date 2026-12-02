@@ -7,7 +7,8 @@
     "start": "tsx src/index.ts",
     "test": "vitest run",
     "auth:enroll": "tsx src/cli/auth.ts enroll",
-    "auth:revoke-all": "tsx src/cli/auth.ts revoke-all"
+    "auth:revoke-all": "tsx src/cli/auth.ts revoke-all",
+    "catchup": "tsx src/cli/catchup.ts"
   },
   "dependencies": {
     "@autopilot/adapters": "workspace:*",

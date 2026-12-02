@@ -43,6 +43,8 @@ export function createTikTokAdapter(cfg: TikTokAdapterConfig): PlatformAdapter {
     async publish(post: OutboxPost, opts: PublishOptions = {}): Promise<PublishResult> {
       if (countHashtags(post.caption) > maxHashtags) throw new NonRetryableError(`tiktok: caption has more than ${maxHashtags} hashtags`);
       if (post.caption.length > 2200) throw new NonRetryableError("tiktok: caption longer than 2,200 characters");
+      // F29: cover frame from the Studio/auto-edit cover time when known; else omitted (Zernio default: 1 s).
+      const coverMs = typeof post.coverS === "number" && Number.isFinite(post.coverS) && post.coverS >= 0 ? Math.round(post.coverS * 1000) : null;
       const body = {
         content: post.caption,
         mediaItems: [{ type: "video", url: post.mediaUrl }],
@@ -56,8 +58,9 @@ export function createTikTokAdapter(cfg: TikTokAdapterConfig): PlatformAdapter {
               tiktokSettings: {
                 privacy_level: "PUBLIC_TO_EVERYONE",
                 allow_comment: true,
-                allow_duet: false,
-                allow_stitch: false,
+                allow_duet: true, // F29: both are required booleans; off limits Sound/duet discovery for no gain
+                allow_stitch: true,
+                ...(coverMs != null ? { video_cover_timestamp_ms: coverMs } : {}),
                 content_preview_confirmed: true,
                 express_consent_given: true,
                 ...(post.tiktokDraft ? { draft: true } : {}),

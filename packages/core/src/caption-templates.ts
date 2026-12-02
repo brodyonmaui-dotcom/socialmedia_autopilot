@@ -58,6 +58,17 @@ export const CAPTION_TEMPLATES: Record<CaptionGroup, readonly string[]> = {
 };
 
 /** Library pillar (sidecar or research vocabulary, or null) → caption pool. Unknown or missing → lifestyle. */
+/**
+ * The caption group for a clip, from the type the CREATOR set (2026-12-01). The legacy `pillar` is not trusted: the laptop
+ * ingest labelled 417 of 431 clips "gym", trading recaps included, which put gym captions on trading videos. Workout and
+ * physique → gym; yap → lifestyle; trading or no type → null (no template caption: the post shows "needs a caption").
+ */
+export function captionGroupForClip(videoType: string | null | undefined): CaptionGroup | null {
+  if (videoType === "workout" || videoType === "physique") return "gym";
+  if (videoType === "yap") return "lifestyle";
+  return null;
+}
+
 export function captionGroupFor(pillar: string | null | undefined): CaptionGroup {
   switch (pillar) {
     case "workout-log":

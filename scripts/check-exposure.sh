@@ -7,7 +7,7 @@ if [ -z "${DOMAIN:-}" ] && [ -f .env ]; then
   DOMAIN=$(node -e "process.loadEnvFile('.env');process.stdout.write(process.env.DOMAIN||'')")
 fi
 [ -n "${DOMAIN:-}" ] || { echo "check-exposure: DOMAIN not set"; exit 1; }
-for p in / /healthz /privacy /terms /app /app/library /app/research /app/analytics /app/touch-up; do
+for p in / /healthz /privacy /terms /app /app/library /app/research; do
   code=$(curl -s -o /dev/null -m 15 -w "%{http_code}" "https://$DOMAIN$p" || echo "ERR")
   echo "$p $code"
 done

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { composeTemplateCaption } from "../../../packages/core/src/index.js";
 import { failsJudge, formatRecaptionTable, planRecaption, type Composer, type RecaptionItem } from "../lib/recaption.js";
 
-const item = (id: string, o: Partial<RecaptionItem> = {}): RecaptionItem => ({ id, platform: "instagram", caption: "", title: null, scheduledFor: "Mon 2026-11-30 18:00", durationS: 20, pillar: "gym", clipContext: "Upper body sets", ...o });
+const item = (id: string, o: Partial<RecaptionItem> = {}): RecaptionItem => ({ id, platform: "instagram", caption: "", title: null, scheduledFor: "Mon 2026-11-30 18:00", durationS: 20, pillar: "workout", clipContext: "Upper body sets", ...o });
 const compose: Composer = async (i) => {
   const c = composeTemplateCaption({ group: i.group, platform: i.platform, clipContext: i.clipContext, recentCaptions: i.recentCaptions, recentHashtagSets: i.recentHashtagSets, seed: i.seed });
   return { caption: c, source: c ? "template" : "none" };

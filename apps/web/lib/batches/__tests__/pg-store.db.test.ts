@@ -33,11 +33,18 @@ describe.skipIf(!url)("PgBatchStore (db)", () => {
   beforeAll(async () => {
     pool = new pg.Pool({ connectionString: url, max: 3 });
     store = new PgBatchStore(pool);
-    const clean = (await pool.query("select id, source_path from media where r2_key is not null order by created_at, id limit 1")).rows[0];
-    const raw = (await pool.query("select id from media where r2_key is null order by created_at, id limit 1")).rows[0];
-    if (!clean || !raw) throw new Error("seed the dev DB first (pnpm dev:seed): need media with and without r2_key");
-    cleanMedia = clean;
-    rawMedia = raw;
+    // Two reused fixture clips (found-or-created by hash): a posted/archived clip can't take new posts (migration 0019), so
+    // the test never borrows "the first clip in the library". Their lifecycle returns to 'new' once every item is rejected.
+    const clip = async (hash: string, r2: string | null): Promise<{ id: string; source_path: string | null }> => {
+      await pool.query(
+        `insert into media (content_hash, source_path, r2_key, duration_s, status, role) values ($1, $2, $3, 12, 'ready', 'final') on conflict (content_hash) do nothing`,
+        [hash, `/clips/${hash}.mp4`, r2],
+      );
+      // Newest again on every run, so listLibraryMedia (newest first, limited) still lists it in a big dev DB.
+      return (await pool.query("update media set created_at = now() where content_hash = $1 returning id, source_path", [hash])).rows[0];
+    };
+    cleanMedia = await clip("test-pg-store-clean", "library/test-pg-store-clean.mp4");
+    rawMedia = await clip("test-pg-store-raw", null);
 
     // One reused (already revoked) session row; approved_session must reference a real session.
     sessionId = (
@@ -56,25 +63,14 @@ describe.skipIf(!url)("PgBatchStore (db)", () => {
     // Leftovers from earlier runs (e.g. addItem's clip) stay rejected; the two fixture items are reset to draft.
     await pool.query("update batch_items set status = 'rejected', approved_at = null, approved_session = null where batch_id = $1", [batchId]);
 
-    const fixture = async (media: string, platform: string, at: string, title: string | null): Promise<string> => {
-      const hit = (
-        await pool.query("select id from batch_items where batch_id = $1 and media_id = $2 and platform = $3 order by created_at, id limit 1", [batchId, media, platform])
-      ).rows[0];
-      if (hit) {
-        await pool.query(
-          `update batch_items set status = 'draft', caption = 'test caption', title = $2, scheduled_for = $3, trial = null,
-                  approved_at = null, approved_session = null, platform_post_id = null, updated_at = now() where id = $1`,
-          [hit.id, title, at],
-        );
-        return hit.id;
-      }
-      return (
+    // A rejected item can't be revived (migration 0019), so every run inserts fresh draft items.
+    const fixture = async (media: string, platform: string, at: string, title: string | null): Promise<string> =>
+      (
         await pool.query(
           "insert into batch_items (batch_id, media_id, platform, caption, title, scheduled_for, status) values ($1, $2, $3, 'test caption', $4, $5, 'draft') returning id",
           [batchId, media, platform, title, at],
         )
       ).rows[0].id;
-    };
     a = await fixture(cleanMedia.id, "instagram", "2099-01-06T10:00:00Z", null);
     b = await fixture(rawMedia.id, "youtube", "2099-01-06T11:00:00Z", "Test title");
   });
@@ -166,7 +162,7 @@ describe.skipIf(!url)("PgBatchStore (db)", () => {
   });
 
   it("listBatches includes the batch with counts; listLibraryMedia lists clips", async () => {
-    const list = await store.listBatches(100);
+    const list = await store.listBatches(5000); // other DB tests leave far-future weeks behind; read past them
     const mine = list.find((x) => x.id === batchId);
     expect(mine).toMatchObject({ weekStart: "2099-01-05", status: "draft" });
     expect(mine!.counts.draft).toBe(3);

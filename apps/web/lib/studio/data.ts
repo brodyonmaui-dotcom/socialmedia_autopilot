@@ -9,7 +9,7 @@ import { EDL_LIMITS, parseEdl, type Edl } from "@autopilot/media/src/edl.js";
 import { lintText } from "@autopilot/research";
 import { mediaLabel } from "../batches/pg-store.js";
 import { hasFolderColumn, isUuid } from "../library/data.js";
-import { listSounds, type SoundRow } from "../reels/data.js";
+import { listSounds, type SoundRow } from "./sounds.js";
 
 export type Db = Pick<Pool, "query">;
 
@@ -44,13 +44,24 @@ export interface StudioClip {
 }
 
 /** Library-eligible clips, newest first (folder only when migration 0016 is applied). */
-export async function loadStudioClips(pool: Db): Promise<StudioClip[]> {
+export async function loadStudioClips(pool: Db, opts: { include?: string[] } = {}): Promise<StudioClip[]> {
   const folders = await hasFolderColumn(pool);
   const { rows } = await pool.query(
     `select m.id, m.source_path, m.duration_s, m.qa, m.poster_key, ${folders ? "m.folder" : "null::text as folder"}
        from media m where ${ELIGIBLE}
       order by m.created_at desc, m.id desc limit ${CLIPS_LIMIT}`,
   );
+  // An auto edit's sources can be older than the newest 500: fetch the missing ones by id so Studio can open it whole.
+  const have = new Set(rows.map((r) => String(r.id)));
+  const extra = (opts.include ?? []).filter((id) => isUuid(id) && !have.has(id));
+  if (extra.length) {
+    const more = await pool.query(
+      `select m.id, m.source_path, m.duration_s, m.qa, m.poster_key, ${folders ? "m.folder" : "null::text as folder"}
+         from media m where ${ELIGIBLE} and m.id = any($1::uuid[])`,
+      [extra],
+    );
+    rows.push(...more.rows);
+  }
   return rows.map((r) => ({
     mediaId: String(r.id),
     name: mediaLabel(r.source_path, String(r.id)),
@@ -61,7 +72,19 @@ export async function loadStudioClips(pool: Db): Promise<StudioClip[]> {
   }));
 }
 
-/** The sound picker (lib/reels listSounds: not archived, newest first). */
+/**
+ * The EDL of an auto edit, for Studio's "Edit in Studio" (/studio?from=<mediaId>): the newest media_edits row of kind
+ * 'auto' whose result is this media, parsed with the worker's own rules. null = not an auto edit, or unreadable.
+ */
+export async function loadAutoEdl(pool: Db, mediaId: string): Promise<Edl | null> {
+  if (!isUuid(mediaId)) return null;
+  const { rows } = await pool.query(`select params from media_edits where kind = 'auto' and result_media_id = $1 order by requested_at desc limit 1`, [mediaId]);
+  if (!rows[0]) return null;
+  const parsed = parseEdl(rows[0].params);
+  return parsed.ok ? parsed.edl : null;
+}
+
+/** The sound picker (listSounds: not archived, newest first). */
 export async function loadSounds(pool: Db): Promise<SoundRow[]> {
   return listSounds(pool);
 }

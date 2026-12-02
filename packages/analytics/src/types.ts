@@ -18,6 +18,10 @@ export interface Metrics {
   avgWatchTime: number | null;
   /** IG reels_skip_rate: percentage (0–100) of initial views skipped in the first 3 s. Lower is better; IG only. */
   skipRate: number | null;
+  /** F29, TikTok Business-app connections only (T+24-48 h): share of views from the For You feed, 0-1. Null = not reported yet. */
+  forYouShare?: number | null;
+  /** F29, TikTok: mean of the retention curve (share still watching per second), 0-1. */
+  retentionAvg?: number | null;
 }
 
 export const EMPTY_METRICS: Metrics = {

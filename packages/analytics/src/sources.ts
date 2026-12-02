@@ -165,8 +165,33 @@ export function createZernioTikTokMetricsSource(cfg: ZernioSourceConfig): Metric
         comments: num(a.comments),
         shares: num(a.shares),
         avgWatchTime: watch && watch > 0 ? watch : null,
+        ...tiktokReach(a),
       };
       return metrics;
     },
   };
+}
+
+/**
+ * F29: Business-app connections report `impressionSources` (shares 0-1 by surface; key `forYou`) and
+ * `retentionCurve` (share still watching per whole second) from T+24-48 h. A fresh post reports zeros and
+ * empty maps, so an empty map or an all-zero map is "not reported yet" (null), never "0 % For You".
+ */
+export function tiktokReach(a: Record<string, unknown>): Pick<Metrics, "forYouShare" | "retentionAvg"> {
+  let forYouShare: number | null = null;
+  const src = a.impressionSources;
+  if (isObj(src)) {
+    const vals = Object.values(src).map((v) => num(v)).filter((v): v is number => v !== null);
+    const total = vals.reduce((x, y) => x + y, 0);
+    const fy = num(src.forYou);
+    if (fy !== null && total > 0) forYouShare = Math.min(1, Math.max(0, fy));
+  }
+  let retentionAvg: number | null = null;
+  const curve = a.retentionCurve;
+  if (isObj(curve)) {
+    const pts = Object.values(curve).map((v) => num(v)).filter((v): v is number => v !== null);
+    if (pts.length > 0 && pts.some((v) => v > 0)) retentionAvg = Math.round((pts.reduce((x, y) => x + y, 0) / pts.length) * 1000) / 1000;
+  }
+  // Only present when reported, so snapshots of developer-app connections look exactly as before.
+  return { ...(forYouShare !== null ? { forYouShare } : {}), ...(retentionAvg !== null ? { retentionAvg } : {}) };
 }

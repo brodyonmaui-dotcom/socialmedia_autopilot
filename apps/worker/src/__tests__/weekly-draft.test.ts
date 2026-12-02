@@ -16,7 +16,6 @@ import {
   type CronBoss,
   type LibraryClipRow,
 } from "../jobs/weekly-draft.js";
-import { WEEKLY_REPORT_CRON, WEEKLY_REPORT_NO_TZ_LINE, lastWeekStart, registerWeeklyReportJob, reportReadyMessage } from "../jobs/weekly-report.js";
 import { QUEUES } from "../queue.js";
 
 // America/New_York is an arbitrary fixture zone (never the creator's; that lives in .env only).
@@ -25,6 +24,9 @@ const TZ = "America/New_York";
 const clip = (id: string, over: Partial<LibraryClipRow> = {}): LibraryClipRow => ({
   id,
   pillar: "gym",
+  role: "final",
+  lifecycle: "ready",
+  videoType: null,
   status: "ready",
   r2Key: `library/${id}.mp4`,
   capturedAt: "2026-10-01T12:00:00.000Z",
@@ -90,15 +92,9 @@ describe("week + text helpers", () => {
     expect(nextWeekStart(new Date("2026-11-23T03:00:00Z"), TZ)).toBe("2026-11-23"); // Sun 22:00 local, Mon in UTC
     expect(nextWeekStart(new Date("2026-11-23T13:00:00Z"), TZ)).toBe("2026-11-30"); // Mon 08:00 local
   });
-  it("lastWeekStart is the Monday of the finished week", () => {
-    expect(lastWeekStart(new Date("2026-11-23T13:00:00Z"), TZ)).toBe("2026-11-16"); // Mon 08:00 local
-    expect(lastWeekStart(new Date("2026-11-23T03:00:00Z"), TZ)).toBe("2026-11-09"); // still Sunday locally
-  });
   it("messages hold counts and the week date only", () => {
     expect(batchReadyMessage("2026-11-23", 5, 15)).toBe("Next week (from 2026-11-23): 5 clips added, 15 posts need captions");
     expect(batchReadyMessage("2026-11-23", 1, 1)).toBe("Next week (from 2026-11-23): 1 clip added, 1 post needs captions");
-    expect(reportReadyMessage("2026-11-16", 18)).toBe("Last week's report is ready (from 2026-11-16): 18 posts published");
-    expect(reportReadyMessage("2026-11-16", 1)).toBe("Last week's report is ready (from 2026-11-16): 1 post published");
   });
   it("ingest key shape", () => {
     expect(weeklyIngestKey("2026-11-23", "m-1", "youtube")).toBe("weekly:2026-11-23:m-1:youtube");
@@ -113,20 +109,15 @@ describe("registration", () => {
   });
   const pool = { query: async () => ({ rows: [] }), connect: async () => ({ query: async () => ({ rows: [] }), release() {} }) };
 
-  it("schedules both jobs with pg-boss tz = TZ_CREATOR", async () => {
+  it("schedules the job with pg-boss tz = TZ_CREATOR", async () => {
     const calls: unknown[][] = [];
     expect(await registerWeeklyDraftJob(boss(calls), pool, TZ, () => {})).toBe(true);
-    expect(await registerWeeklyReportJob(boss(calls), pool, TZ, () => {})).toBe(true);
     expect(calls).toEqual([
       ["create", QUEUES.weeklyDraft],
       ["work", QUEUES.weeklyDraft],
       ["schedule", QUEUES.weeklyDraft, "0 18 * * 0", {}, { tz: TZ }],
-      ["create", QUEUES.weeklyReport],
-      ["work", QUEUES.weeklyReport],
-      ["schedule", QUEUES.weeklyReport, "0 8 * * 1", {}, { tz: TZ }],
     ]);
     expect(WEEKLY_DRAFT_CRON).toBe("0 18 * * 0");
-    expect(WEEKLY_REPORT_CRON).toBe("0 8 * * 1");
   });
 
   it("stop-gap: the weekly and daily handlers draft nothing unless settings.auto_drafts = true", async () => {
@@ -148,9 +139,8 @@ describe("registration", () => {
     const calls: unknown[][] = [];
     const lines: string[] = [];
     expect(await registerWeeklyDraftJob(boss(calls), pool, undefined, (l) => lines.push(l))).toBe(false);
-    expect(await registerWeeklyReportJob(boss(calls), pool, "", (l) => lines.push(l))).toBe(false);
     expect(calls).toEqual([]);
-    expect(lines).toEqual([WEEKLY_NO_TZ_LINE, WEEKLY_REPORT_NO_TZ_LINE]);
+    expect(lines).toEqual([WEEKLY_NO_TZ_LINE]);
   });
 
   it("a run without TZ_CREATOR touches no table", async () => {
@@ -163,7 +153,7 @@ describe("registration", () => {
 });
 
 describe("static: no platform, network or LLM call in either job", () => {
-  for (const f of ["weekly-draft.ts", "weekly-report.ts"]) {
+  for (const f of ["weekly-draft.ts"]) {
     it(f, () => {
       const src = readFileSync(new URL(`../jobs/${f}`, import.meta.url), "utf8");
       const imports = [...src.matchAll(/^import[^;]*?from\s+"([^"]+)"/gms)].map((m) => m[1]);

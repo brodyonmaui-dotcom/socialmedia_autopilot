@@ -24,9 +24,15 @@ export interface ScheduleResult {
 
 export async function approveAndSchedule(
   pool: Pool,
-  o: { mediaIds: readonly string[]; platforms: readonly Platform[]; overrides: Readonly<Record<string, ClipText>>; now: Date; timeZone: string; sessionId: string; approve: boolean },
+  o: { mediaIds: readonly string[]; platforms: readonly Platform[]; overrides: Readonly<Record<string, ClipText>>; now: Date; timeZone: string; sessionId: string; approve: boolean;
+    /** Media whose TikTok post goes to the TikTok inbox as a draft (the creator adds a sound in the app): auto edits whose style music is "in-app". */
+    tiktokInbox?: readonly string[] },
 ): Promise<ScheduleResult> {
   const added = await addToCalendar(pool, { mediaIds: o.mediaIds, platforms: o.platforms, now: o.now, timeZone: o.timeZone, sessionId: o.sessionId, overrides: o.overrides });
+  // In-app music: the TikTok item is flagged before it can be approved, so the outbox sends it as a draft (trial.tiktokDraft, same flag the catch-up uses).
+  const inbox = new Set(o.tiktokInbox ?? []);
+  const flag = added.created.filter((c) => c.platform === "tiktok" && inbox.has(c.mediaId)).map((c) => c.itemId);
+  if (flag.length > 0) await pool.query(`update batch_items set trial = '{"tiktokDraft": true}'::jsonb where id = any($1::uuid[]) and status = 'draft'`, [flag]);
   const result: ScheduleResult = { scheduled: 0, stayed: [], skipped: added.skipped.length };
   if (!o.approve || added.created.length === 0) return result;
   const byBatch = new Map<string, string[]>();

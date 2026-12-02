@@ -1,11 +1,11 @@
 "use client";
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { cx, FOCUS, Input, Select, Thumb } from "../ui/index.js";
 import { fmtTime } from "../../lib/studio/editor-state.js";
 import type { StudioClip } from "../../lib/studio/types.js";
 
 /** Library clips by folder + search; tap one to append it to the timeline. */
-export function ClipPicker({ clips, used, full, onAdd }: { clips: StudioClip[]; used: Map<string, number>; full: boolean; onAdd: (c: StudioClip) => void }) {
+export const ClipPicker = memo(function ClipPicker({ clips, used, full, onAdd }: { clips: StudioClip[]; used: Map<string, number>; full: boolean; onAdd: (c: StudioClip) => void }) {
   const [q, setQ] = useState("");
   const [folder, setFolder] = useState("");
   const folders = useMemo(() => [...new Set(clips.map((c) => c.folder).filter((f): f is string => !!f))].sort(), [clips]);
@@ -34,4 +34,4 @@ export function ClipPicker({ clips, used, full, onAdd }: { clips: StudioClip[]; 
       </ul>
     </div>
   );
-}
+});

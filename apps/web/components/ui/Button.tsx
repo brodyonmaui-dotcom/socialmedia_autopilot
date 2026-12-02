@@ -3,7 +3,7 @@ import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ComponentProps, ReactN
 import { cx, FOCUS } from "./cx.js";
 
 export type ButtonVariant = "solid" | "accent" | "outline" | "white" | "ghost" | "icon" | "pill";
-export type ButtonSize = "md" | "sm";
+export type ButtonSize = "md" | "sm" | "lg";
 export type ButtonTone = "default" | "danger";
 
 export interface ButtonClassOptions {
@@ -18,7 +18,7 @@ export interface ButtonClassOptions {
 }
 
 const BASE =
-  "inline-flex items-center justify-center gap-2 select-none whitespace-nowrap font-semibold transition-colors duration-[var(--ds-dur)] ease-ds";
+  "inline-flex items-center justify-center gap-2 select-none font-semibold transition-colors duration-[var(--ds-dur)] ease-ds";
 
 /**
  * v3: sentence-case Inter 600 labels, 8 px radius. One `solid` (ink) button per view; everything else is
@@ -45,8 +45,10 @@ const DANGER: Partial<Record<ButtonVariant, string>> = {
 
 /** Both sizes stay ≥ 44 px tall on phones; `sm` tightens to 36 px on desktop. */
 const SIZE: Record<ButtonSize, string> = {
-  md: "h-11 px-5 text-[15px]",
-  sm: "h-11 px-4 text-[14px] lg:h-9 lg:px-3.5",
+  md: "h-11 whitespace-nowrap px-5 text-[15px]",
+  sm: "h-11 whitespace-nowrap px-4 text-[14px] lg:h-9 lg:px-3.5",
+  /** Big one-tap choices (Sort your library): 56 px, the label may wrap to two lines. */
+  lg: "min-h-14 px-3 py-2 text-center text-[15px] leading-tight",
 };
 
 /** Pure class builder shared by Button, ButtonLink and tests. */
@@ -59,7 +61,7 @@ export function buttonClasses(opts: ButtonClassOptions = {}): string {
     BASE,
     FOCUS,
     look,
-    variant === "pill" ? "h-11 px-5 text-[14px]" : variant !== "icon" && SIZE[size],
+    variant === "pill" ? "h-11 whitespace-nowrap px-5 text-[14px]" : variant !== "icon" && SIZE[size],
     block && variant !== "icon" && "w-full",
     arrow && "group",
     disabled && "opacity-50 cursor-not-allowed",

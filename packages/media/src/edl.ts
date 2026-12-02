@@ -76,7 +76,8 @@ export interface Edl {
 export const EDL_LIMITS = {
   minDurationS: 3,
   maxDurationS: 90,
-  maxClips: 10,
+  /** Pieces on the timeline (Studio and auto edits alike, F27: a beat-cut edit has one per shot). */
+  maxClips: 40,
   maxTexts: 10,
   maxTextChars: 80,
   /** Shortest piece of a clip on the output timeline (a split can't leave a zero-frame sliver). */
@@ -93,6 +94,12 @@ export const EDL_LIMITS = {
   bottomMargin: 0.22,
   /** Kill ffmpeg after this long. */
   timeoutMs: 20 * 60_000,
+  /**
+   * Edits with more clips render piece by piece (edl-run.ts): each piece cut on its own (one decoder at a time,
+   * input seeking), joined, then the one-clip render adds text, sound and loudness. The single pass opens one
+   * decoder per clip at once, which a 40-piece edit of phone footage can't afford on a small server.
+   */
+  singlePassMaxClips: 4,
 } as const;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -261,6 +268,50 @@ function fitFilters(i: number, v: string, fit: Edl["fit"]): string[] {
     `[v_bg${i}]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},boxblur=20:2[v_blur${i}]`,
     `[v_fg${i}]scale=${W}:${H}:force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2[v_top${i}]`,
     `[v_blur${i}][v_top${i}]overlay=(W-w)/2:(H-h)/2,setsar=1,format=yuv420p[v${i}]`,
+  ];
+}
+
+/** Lossless-enough intermediate for piecewise renders: H.264 veryfast CRF 16, PCM audio (no AAC priming at the joins). */
+export const EDL_PIECE_CODEC = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le", "-ar", "48000"] as const;
+
+/**
+ * One piece of a piecewise render (pure): the clip's window read with input seeking, at its speed, fitted to
+ * 1080x1920 at 30 fps, audio as PCM (silence when the clip has none), exactly the piece's output duration. All
+ * metadata dropped. Write it to a .mkv (the pieces are joined with the concat demuxer).
+ */
+export function edlPieceArgs(c: EdlClip, fit: Edl["fit"], input: string, outPath: string, hasAudio = true): string[] {
+  const d = pieceDuration(c);
+  const src = r3(c.outS - c.inS);
+  const pts = c.speed === 1 ? "PTS-STARTPTS" : `(PTS-STARTPTS)/${c.speed}`;
+  const video = fitFilters(0, `[0:v:0]trim=start=0:end=${f(src)},setpts=${pts},fps=${EDL_LIMITS.fps},`, fit);
+  const tempo = c.speed === 1 ? "" : `atempo=${c.speed},`;
+  const audio = hasAudio
+    ? `[0:a:0]atrim=start=0:end=${f(src)},asetpts=PTS-STARTPTS,${tempo}${AFMT},apad=whole_dur=${f(d)},atrim=end=${f(d)},asetpts=PTS-STARTPTS[a0]`
+    : `anullsrc=channel_layout=stereo:sample_rate=48000,${AFMT},atrim=end=${f(d)},asetpts=PTS-STARTPTS[a0]`;
+  return [
+    "-hide_banner",
+    "-nostats",
+    ...(c.inS > 0 ? ["-ss", f(c.inS)] : []),
+    "-t",
+    f(src + 0.5),
+    "-i",
+    input,
+    "-filter_complex",
+    [...video, audio].join(";"),
+    "-map",
+    "[v0]",
+    "-map",
+    "[a0]",
+    ...EDL_PIECE_CODEC,
+    "-r",
+    String(EDL_LIMITS.fps),
+    "-t",
+    f(d),
+    "-sn",
+    "-dn",
+    ...META,
+    "-y",
+    outPath,
   ];
 }
 

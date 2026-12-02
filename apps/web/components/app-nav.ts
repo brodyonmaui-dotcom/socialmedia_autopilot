@@ -24,8 +24,10 @@ export interface FrameCounts {
   /** DM threads waiting inside their 24 h window. */
   dmsOpen?: number;
   openAlerts?: number;
-  /** Clips with open Touch-up issues (same "flagged" as loadTouchUp). */
-  touchUp?: number;
+  /** Clips waiting in "Sort your library" (finished, lifecycle new). */
+  unsorted?: number;
+  /** Auto edits waiting in Review (lifecycle 'review'). */
+  review?: number;
 }
 
 const PLATFORM_LINKS = (base: string, idBase: string): NavLink[] => [
@@ -41,13 +43,6 @@ export function sidebarNav(counts: FrameCounts = {}): NavEntry[] {
     { id: "home", label: "Home", href: "/", icon: "home" },
     { id: "calendar", label: "Calendar", href: "/calendar", icon: "calendar", badge: badgeOf(counts.draftPosts) },
     { id: "inbox", label: "Inbox", href: "/inbox", icon: "inbox", badge: inboxBadge(counts) },
-    {
-      id: "analytics",
-      label: "Analytics",
-      href: "/analytics",
-      icon: "analytics",
-      children: [{ id: "analytics", label: "Overview", href: "/analytics" }, ...PLATFORM_LINKS("/analytics", "analytics")],
-    },
     { id: "research", label: "Research", href: "/research", icon: "research" },
     {
       id: "library",
@@ -56,11 +51,21 @@ export function sidebarNav(counts: FrameCounts = {}): NavEntry[] {
       icon: "library",
       children: [
         { id: "library", label: "All clips", href: "/library" },
+        { id: "library/sort", label: "Sort your library", href: "/library/sort", badge: badgeOf(counts.unsorted) },
         { id: "library/upload", label: "Upload", href: "/library/upload" },
-        { id: "library/touch-up", label: "Touch-up", href: "/library/touch-up", badge: badgeOf(counts.touchUp) },
       ],
     },
-    { id: "studio", label: "Studio", href: "/studio", icon: "film" },
+    { id: "review", label: "Review", href: "/review", icon: "check", badge: badgeOf(counts.review) },
+    {
+      id: "studio",
+      label: "Studio",
+      href: "/studio",
+      icon: "film",
+      children: [
+        { id: "studio", label: "Studio", href: "/studio" },
+        { id: "styles", label: "Edit styles", href: "/styles" },
+      ],
+    },
     { id: "platforms", label: "Platforms", href: "/platforms/instagram", icon: "platforms", children: PLATFORM_LINKS("/platforms", "platforms") },
     { id: "settings", label: "Settings", href: "/settings", icon: "settings" },
   ];
@@ -72,7 +77,6 @@ const LEGACY: Record<string, string> = {
   alerts: "notifications",
   more: "settings",
   handoff: "platforms/snapchat",
-  "touch-up": "library/touch-up",
 };
 
 /** The nav id for a page's `active` value (legacy ids mapped; unknown stays as-is and lights nothing). */

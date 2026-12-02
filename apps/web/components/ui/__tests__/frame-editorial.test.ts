@@ -68,12 +68,12 @@ describe("Sidebar (server markup)", () => {
   });
 
   it("marks exactly one link as the current page and opens its group", () => {
-    const html = render("/analytics/youtube", ["analytics"]);
+    const html = render("/platforms/youtube", ["platforms"]);
     expect(count(html, 'aria-current="page"')).toBe(1);
-    expect(html).toMatch(/aria-current="page"[^>]*href="[^"]*\/analytics\/youtube"/);
-    // Analytics group open, Library group closed.
-    expect(html).toMatch(/aria-expanded="true"[^>]*>.*?Analytics/);
-    expect(count(html, 'aria-expanded="false"')).toBe(1 + 2); // menu button + Library + Platforms
+    expect(html).toMatch(/aria-current="page"[^>]*href="[^"]*\/platforms\/youtube"/);
+    // Platforms group open, Library and Studio groups closed.
+    expect(html).toMatch(/aria-expanded="true"[^>]*>.*?Platforms/);
+    expect(count(html, 'aria-expanded="false"')).toBe(1 + 2); // menu button + Library + Studio
   });
 
   it("shows the inbox count", () => {

@@ -40,6 +40,27 @@ Status: plan, 2026-11-29. Deadline: **Jan 8, 2027** (≈ 6 weeks, planned as 6 w
 - Keep Research.
 - Remove the reel maker and Touch-up, the Analytics pages and the laptop CLI ingest. Removal happens in git only; no stored media or posts are deleted.
 
+## Production findings (`infra/diagnose-content.sh`, 2026-11-29); these adjust S1/S2
+- **Pillar labels are meaningless.** 417 of 431 clips are `gym`, the default from the laptop ingest root. Trading and talking clips carry `gym` too, which is the direct cause of the gym captions. `folder` is null on every row.
+  - S1.2 adds a type picker to Sort-your-library.
+  - S2.5 backfills a suggested type for the 377 never-used clips through the analysis job: one-time ≈ $0.60, inside the cap, plus ≈ 1.5 h of whisper CPU at a low priority. The creator confirms.
+- **Instagram is mostly posted by hand.** account_posts has 151 IG posts, and only 5 are linked to the app; the app published 7 distinct IG clips. TikTok and YouTube are where the app posts (49 and 44 clips).
+  - The hand-posted IG content is talking/mindset videos and a trading series ("Day 20 of documenting my journey…"). That makes **Yap the main IG format**, and the trading preset needs **series day numbering**.
+- **Linking hand posts.** Unlinked IG posts have no duration stored. S1.2 links them by fingerprint:
+  - Read the reel's `media_url` from the Graph API. The lead verifies at build time that the current scopes cover it, and asks first if not.
+  - Fingerprint the download, then mark the matching library clip `posted`.
+  - TikTok has no account-post ingest (Zernio), so TikTok hand posts are filed away manually.
+- **Upload time is dominated by processing, not the network.**
+  - 22–55 MB files took 160–371 s from start to done; a 1 GB file took 18 min.
+  - One 30 MB upload has been stuck in `uploading` for 2.3 h, most likely the phone going to the background.
+  - S1.4 (one-pass ingest, immediate start, an ffmpeg semaphore) comes before S1.3's direct-to-R2. S1.3 adds a stale-upload resume or clean-up after 1 h.
+- **The duplicate hold works.** Three `duplicate-held` alerts (Nov 28) stopped re-posts on IG, TikTok and YouTube. Held items stay `approved` and clutter the calendar. S1.1 moves a held item to `rejected` with reason `duplicate`. The alert is kept, and the creator can undo the rejection.
+- **Worker noise:**
+  - Seven one-minute ticks (≈ 10k pg-boss jobs/day).
+  - `media-fix`/`media-recheck` run for nothing: there are 82 fix-derived copies, and recheck runs 143×/day.
+  - S1.5 removes those jobs and moves the remaining ticks to event-driven `boss.send`, or to 5 min where they're idle.
+- **Settings now:** trial reels **on**; engagement live on TikTok and YouTube; `instagram_daily_min` at its default (paused by the stop-gap).
+
 ## Target flow (what "done" looks like)
 1. **Upload (phone).** The creator records with the Camera app, then in the app taps **New video**, picks a type (Yap · Workout · Physique · Trading), adds an optional topic (Yap: pick one of the 20 scripts), chooses **Raw (auto-edit it)** or **Finished (post as is)**, and picks files from Photos. The upload goes straight to R2 in parallel parts, resumes after the screen locks, and shows a progress bar.
 2. **Ingest (worker, starts immediately).** One ffmpeg pass strips metadata (location boundary), makes the poster and the fingerprint. QA runs afterwards in the background at low resolution.
@@ -106,11 +127,17 @@ Status: plan, 2026-11-29. Deadline: **Jan 8, 2027** (≈ 6 weeks, planned as 6 w
   - Sort-your-library files away 20 clips in a minute.
   - Nothing random shows up on the calendar.
 
+- **Status (2026-11-29, branch `claude/trusting-tesla-7v1824`):** built; deploy with [runbooks/s1-deploy.md](runbooks/s1-deploy.md) (migrate 0019 → R2 CORS rule → deploy).
+  - Changes from the plan, with reasons in [decisions.md](decisions.md) (S1 addendum): an "Already posted" reject counts as gone out (a clip still scheduled on other platforms keeps cross-posting); the backfill uses the same rule; the lifecycle is enforced by database triggers; ingest is woken by `pg_notify`.
+  - Not as planned: Sort pre-ticks only come from YouTube (Instagram reports no video length); measured ingest on a synthetic 60 s 1080p clip 24 s → 7 s, the 300 MB phone timing is the creator's check.
+  - Left for later: the cross-post backfill can't add drafts for a `posted` clip (needs an explicit "Cross-post to …" action if wanted); `infra/diagnose-week.sh` still counts eligibility without the lifecycle.
+
 ### S2: Understand the video, write real captions
 - **2.1 Transcription** (Opus):
-  - Build whisper.cpp in a multi-stage worker image with the `base.en` model (≈ 390 MB RAM; ≈ 10–20 s per 60 s clip on 2–4 vCPU, an estimate). Switch to `small.en` if the VPS has the RAM.
+  - Build whisper.cpp in a multi-stage worker image with the **`base.en`** model (≈ 390 MB RAM; ≈ 15–25 s per 60 s clip on this VPS, an estimate), 2 threads.
   - Store word timestamps.
-  - **Creator step:** report the VPS's `nproc` and `free -h`.
+  - **VPS (2026-11-29): 2 vCPU, 3.7 GiB RAM, ≈ 1.4 GiB available, no swap.** `small.en` (≈ 850 MB) is not safe next to a 1080p render, so whisper shares the one-heavy-job-at-a-time semaphore (S1.4). The 377-clip backfill runs overnight at low priority.
+  - **Creator step before S2:** add a 2 GB swap file (runbook), so a memory spike can't kill Postgres.
 - **2.2 Frames → Haiku** (Sonnet implementer, Opus reviews the prompt and the guard):
   - 8 frames at 720 px plus the transcript; output JSON validated with zod.
   - About $0.001–0.002 per clip, counted against the shared $5 cap.
@@ -173,7 +200,7 @@ Status: plan, 2026-11-29. Deadline: **Jan 8, 2027** (≈ 6 weeks, planned as 6 w
 
 ## Creator to-do (in order)
 1. Run `infra/diagnose-content.sh` on the VPS (read-only) and paste the output. It gives real numbers: library by type, reuse counts, upload timings, worker failures.
-2. Report the VPS's `nproc` and `free -h`. These decide the whisper model and how many renders run at once.
+2. ~~Report the VPS's `nproc` and `free -h`~~ Done: 2 vCPU / 3.7 GiB / no swap → `base.en`, one heavy job at a time. Add a 2 GB swap file before S2.
 3. Add `ANTHROPIC_API_KEY` to the server `.env` with a spend limit set on the key in the Anthropic console, then rebuild.
 4. In S1: one R2 CORS rule in the Cloudflare dashboard.
 5. Upload 3 raw test takes of each type, so presets are tuned on real footage.

@@ -1,4 +1,4 @@
-import type { Platform } from "../../../packages/core/src/index.js";
+import { isLifecycle, isMediaRole, isSchedulable, type Platform } from "../../../packages/core/src/index.js";
 import { loadVideoIndex, recentVideoUse } from "../../../packages/db/src/duplicate-clip.js";
 import { isPillar, lintText, type LintIssue, type Pillar } from "../../../packages/research/src/index.js";
 
@@ -125,12 +125,16 @@ export async function createDraftBatch(
   const check = checkDraft(draft, opts);
   if (!check.creatable) throw new Error(`draft not creatable: ${check.errors} error(s)${check.ok ? ", missing times" : ""}`);
   const mediaIds = [...new Set(draft.items.map((i) => i.mediaId))];
-  const { rows: found } = await pool.query("select id, status from media where id = any($1)", [mediaIds]);
+  const { rows: found } = await pool.query("select id, status, role, lifecycle from media where id = any($1)", [mediaIds]);
   const missing = mediaIds.filter((id) => !found.some((r) => r.id === id));
   if (missing.length) throw new Error(`${missing.length} mediaId(s) not in the library`);
   // Archived = the source master is gone (kept in R2 for the record): never schedulable.
   const archived = found.filter((r) => r.status === "archived").length;
   if (archived) throw new Error(`${archived} mediaId(s) are archived (source file missing), pick other clips`);
+  // Lifecycle (0019): a posted / used / archived clip or a raw take never goes on the calendar again (the database
+  // refuses it too); say so before writing anything.
+  const locked = found.filter((r) => !isSchedulable(isMediaRole(r.role) ? r.role : "final", isLifecycle(r.lifecycle) ? r.lifecycle : "new")).length;
+  if (locked) throw new Error(`${locked} mediaId(s) are already posted, archived or raw takes, pick other clips`);
 
   await pool.query("begin");
   try {
