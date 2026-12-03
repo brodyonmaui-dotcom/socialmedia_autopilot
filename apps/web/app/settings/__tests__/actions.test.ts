@@ -63,7 +63,7 @@ describe("settings actions without a session", () => {
   it("exports the expected actions", () => {
     expect(exported.map(([n]) => n).sort()).toEqual(
       ["addPromoAccountAction", "logoutEverywhereAction", "removePromoAccountAction", "saveCapsAction", "setAutoDraftsAction", "setDmDraftsAction", 
-      "setIgTrialReelsAction", "setPauseAction", "setPingsAction", "setReplyModeAction"].sort(),
+      "setIgTrialReelsAction", "setPauseAction", "setPingsAction", "setReplyModeAction", "setRollPastDraftsAction"].sort(),
     );
   });
 
@@ -121,6 +121,23 @@ describe("settings actions with a session (fake pool)", () => {
     expect(fp.calls.some((c) => /'settings-change'/.test(c.sql))).toBe(true);
     const bad = await redirected(actions.setAutoDraftsAction(form({ on: "maybe" })));
     expect(decodeURIComponent(bad)).toBe("/settings?error=unknown setting#auto-drafts");
+  });
+
+  it("past drafts (F30): on by default, turning off writes settings.roll_past_drafts = false plus the audit row; junk is refused", async () => {
+    const fp = fakePool(); // the fake settings row is {} (not exactly false) → reads as on
+    db.getPool.mockReturnValue(fp.pool);
+    const url = await redirected(actions.setRollPastDraftsAction(form({ on: "off" })));
+    expect(url.startsWith("/settings?note=")).toBe(true);
+    expect(url.endsWith("#past-drafts")).toBe(true);
+    const w = fp.calls.find((c) => /insert into settings/i.test(c.sql))!;
+    expect(w.params).toEqual(["roll_past_drafts", "false"]);
+    expect(fp.calls.some((c) => /'settings-change'/.test(c.sql) && /off/.test(String(c.params[1])))).toBe(true);
+    const same = fakePool();
+    db.getPool.mockReturnValue(same.pool);
+    await redirected(actions.setRollPastDraftsAction(form({ on: "on" }))); // already on: nothing written
+    expect(same.calls.filter((c) => /insert into settings|settings-change/i.test(c.sql))).toEqual([]);
+    const bad = await redirected(actions.setRollPastDraftsAction(form({ on: "maybe" })));
+    expect(decodeURIComponent(bad)).toBe("/settings?error=unknown setting#past-drafts");
   });
 
   it("Snapchat has no reply mode", async () => {

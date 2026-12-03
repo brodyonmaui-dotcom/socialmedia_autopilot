@@ -22,6 +22,8 @@ export const QUEUES = {
   autoEdit: "auto-edit",
   /** F27 daily top-up: 03:30 creator-local, queues auto-pick edits while Review + Ready is short (settings.auto_edit_min_queue). */
   autoEditPlan: "auto-edit-plan",
+  /** F30: hourly, drafts (only) more than 15 min past their time move to the next open slots; they stay drafts (settings.roll_past_drafts, default on). */
+  rollPastDrafts: "roll-past-drafts",
 } as const;
 
 export function createQueue(databaseUrl: string): PgBoss {

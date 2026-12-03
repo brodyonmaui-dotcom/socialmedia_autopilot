@@ -16,6 +16,9 @@ describe("alert kinds (F14 weekly loop)", () => {
     // F18: missed-slot is page-only (the posting-status banner carries it)
     expect(isAlertKind("missed-slot")).toBe(true);
     expect(PUSH_KINDS_DEFAULT).not.toContain("missed-slot");
+    // F30: drafts-rolled is page-only (the hourly auto-roll of past drafts)
+    expect(isAlertKind("drafts-rolled")).toBe(true);
+    expect(PUSH_KINDS_DEFAULT).not.toContain("drafts-rolled");
     for (const k of PUSH_KINDS_DEFAULT) expect(isAlertKind(k)).toBe(true);
   });
 });

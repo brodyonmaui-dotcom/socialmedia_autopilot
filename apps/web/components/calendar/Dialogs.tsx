@@ -6,8 +6,8 @@ import type { ReschedulePlanRow } from "../../lib/calendar/reschedule.js";
 import { NO_SLOT_TEXT, nextSlotView, type NextSlotLine } from "../../lib/calendar/next-slot-view.js";
 import { PlayThumb } from "./PlayThumb.js";
 import { judgeChip, type JudgeResult } from "./judge-chip.js";
-import { dayTitle, slotText, type ApproveAllView, type Entry } from "../../lib/calendar/model.js";
-import { Button, ButtonLink, Chip, cx, Dialog, EmptyState, FIELD, FOCUS, Icon, Input, PLATFORM_NAME, PlatformLogo } from "../ui/index.js";
+import { dayTitle, pastFixLabel, slotText, type ApproveAllView, type Entry } from "../../lib/calendar/model.js";
+import { Button, ButtonLink, Chip, cx, Dialog, EmptyState, FIELD, FOCUS, Icon, InlineNotice, Input, PLATFORM_NAME, PlatformLogo } from "../ui/index.js";
 import { itemField, PostCard, type PostCardLinks } from "./PostCard.js";
 
 const Hidden = ({ back, items }: { back: string; items: string[] }) => (
@@ -25,10 +25,40 @@ const Cancel = ({ href }: { href: string }) => (
   </ButtonLink>
 );
 
+/** F30 "N drafts are past their time" + "Fix past drafts (N)" (Day Dialog and the week view). Renders nothing for 0. */
+export function PastDraftsNotice({ count, href, className }: { count: number; href: string; className?: string }) {
+  if (count <= 0) return null;
+  return (
+    <InlineNotice tone="warn" action={{ label: pastFixLabel(count), href, scroll: false }} className={className}>
+      {count === 1 ? "1 draft is past its time, so it can't be approved." : `${count} drafts are past their time, so they can't be approved.`}
+    </InlineNotice>
+  );
+}
+
 /** `?day=YYYY-MM-DD`: the date as the title, one PostCard per clip (platforms grouped), by first time. */
-export function DayDialog({ day, entries, closeHref, back, links, draftsFirst, emptyAction }: { day: string; entries: Entry[]; closeHref: string; back: string; links: PostCardLinks; draftsFirst: boolean; emptyAction?: ReactNode }) {
+export function DayDialog({
+  day,
+  entries,
+  closeHref,
+  back,
+  links,
+  draftsFirst,
+  emptyAction,
+  pastFix,
+}: {
+  day: string;
+  entries: Entry[];
+  closeHref: string;
+  back: string;
+  links: PostCardLinks;
+  draftsFirst: boolean;
+  emptyAction?: ReactNode;
+  /** F30: this day's past drafts and the `?fixpast=all` confirm. */
+  pastFix?: { count: number; href: string };
+}) {
   return (
     <Dialog open closeHref={closeHref} title={dayTitle(day)} size="lg">
+      {pastFix ? <PastDraftsNotice count={pastFix.count} href={pastFix.href} className="mb-3" /> : null}
       {entries.length === 0 ? (
         <EmptyState icon="calendar" title="Nothing this day" body="Posts you plan or approve for this day show up here." action={emptyAction} className="py-6" />
       ) : (

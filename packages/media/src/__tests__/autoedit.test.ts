@@ -98,7 +98,7 @@ describe("planAutoEdit: workout (action, beat-cut)", () => {
   });
 
   it("hook text on top from 0 for 2.5 s, the sound at the style volume, the clip sound at 0.15, cover on a high-motion frame", () => {
-    expect(edl.texts).toEqual([{ text: "No ego, just reps", startS: 0, endS: 2.5, position: "top", style: "bold" }]);
+    expect(edl.texts).toEqual([{ text: "No ego, just reps", startS: 0, endS: 2.5, position: "top", style: "bold", font: "classic" }]);
     expect(edl.sound).toMatchObject({ soundId: SOUND, volume: 0.8 });
     expect(edl.originalVolume).toBe(0.15);
     expect(edl.coverS).not.toBeNull();

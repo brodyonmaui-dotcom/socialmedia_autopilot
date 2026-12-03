@@ -1,12 +1,15 @@
 "use client";
 import { Button, cx, FOCUS, SegmentBar, SegmentButton, Textarea } from "../ui/index.js";
-import { TEXT_COLORS, textLayout, type TextAlign, type TextLook } from "../../lib/studio/edl-types.js";
+import { EDL_FONTS, TEXT_COLORS, textLayout, type FontId, type TextAlign, type TextLook } from "../../lib/studio/edl-types.js";
+import { FONT_CSS } from "../../lib/studio/text-preview.js";
+import "./studio-fonts.css";
 import { LIMITS, type Action, type EText } from "../../lib/studio/editor-state.js";
 import { presetY, SIZE_MAX, SIZE_MIN } from "../../lib/studio/text-geometry.js";
 import { RangeField, SecField, Swatches } from "./parts.js";
 
 const LOOKS: Array<[TextLook, string]> = [["none", "None"], ["shadow", "Shadow"], ["outline", "Outline"], ["box", "Box"]];
 const ALIGNS: Array<[TextAlign, string]> = [["left", "Left"], ["center", "Centre"], ["right", "Right"]];
+const FONT_LABELS: Record<FontId, string> = { classic: "Classic", modern: "Modern", strong: "Strong", typewriter: "Typewriter", neon: "Neon", serif: "Serif" };
 const WEIGHTS: Array<["bold" | "plain", string]> = [["bold", "Bold"], ["plain", "Plain"]];
 
 /** Text overlays. Drag them on the preview; this panel does the rest. The selected one is open, the others are one-line chips. */
@@ -39,6 +42,24 @@ function TextEditor({ x, i, getT, full, dispatch, onDuplicate, onSelect }: { x: 
     <div className="flex flex-col gap-3 rounded-ds-lg border border-ds-text bg-ds-card p-3" role="group" aria-label={`Text ${i + 1}`}>
       <Textarea label="Text" rows={2} value={x.text} maxLength={LIMITS.maxTextLen} onChange={(e) => patch({ text: e.target.value })} helper={`${x.text.length}/${LIMITS.maxTextLen}. Enter starts a new line.`} />
 
+      <div className="flex flex-col gap-1">
+        <span className="text-[13px] font-semibold text-ds-text" id={`font-${x.uid}`}>Font</span>
+        <div role="radiogroup" aria-labelledby={`font-${x.uid}`} className="grid grid-cols-3 gap-2">
+          {EDL_FONTS.map((id) => (
+            <button
+              key={id}
+              type="button"
+              role="radio"
+              aria-checked={l.font === id}
+              onClick={() => patch({ font: id })}
+              className={cx("flex min-h-14 flex-col items-center justify-center rounded-ds-sm border px-1 py-1.5", FOCUS, l.font === id ? "border-ds-text bg-ds-raised" : "border-ds-line-strong bg-ds-card hover:border-ds-text")}
+            >
+              <span className="text-[22px] leading-7 text-ds-text" style={{ fontFamily: FONT_CSS[id].family }}>Aa</span>
+              <span className="text-[12px] text-ds-muted">{FONT_LABELS[id]}</span>
+            </button>
+          ))}
+        </div>
+      </div>
       <div className="flex flex-col gap-1">
         <span className="text-[13px] font-semibold text-ds-text">Weight</span>
         <SegmentBar ariaLabel="Weight">

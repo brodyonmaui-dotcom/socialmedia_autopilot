@@ -8,11 +8,28 @@
  * calendar), Discard archives the result (its sources go back to the pool), Redo asks for a new seed.
  */
 import { parseEdl, type Edl } from "./edl.js";
+import {
+  applyStyleChanges,
+  editorRulesKey,
+  interpretationSummary,
+  mergeRules,
+  parseEditorRules,
+  parseFeedbackInput,
+  removeRule,
+  rulesOrDefault,
+  rulesSentences,
+  styleToRemember,
+  type EditorRules,
+  type FeedbackContext,
+  type FeedbackInterpretation,
+} from "./feedback.js";
 import { autoPickRequests, groupSessions, isAutoEditSource, loadAutoEditPool, type AutoPickRequest, type PoolClip, type AutoEditDb } from "./sessions.js";
 import { isStyleType, parseStyle, styleDiff, styleKey, styleOrDefault, type EditStyle, type StyleChange, type StyleType } from "./style.js";
 import type { StyleMeasurement } from "./style-learn.js";
 
 export type { AutoEditDb } from "./sessions.js";
+// F31: the chips, rules and sentences, for the web (which may only deep-import this file and style.ts).
+export * from "./feedback.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const isUuid = (s: unknown): s is string => typeof s === "string" && UUID.test(s);
@@ -98,6 +115,11 @@ export interface QueueAutoEditInput {
   replaces?: string | null;
   /** Default: the saved style for the type. */
   style?: EditStyle;
+  /** F31: the editor rules for this request. Default: the type's saved rules (settings editor_rules.<type>). */
+  rules?: EditorRules;
+  /** F31 Redo with feedback: the creator's words and how they were read. */
+  feedback?: string | null;
+  feedbackParsed?: unknown;
 }
 
 export type QueueResult = { ok: true; id: string; existing: boolean } | { ok: false; error: string };
@@ -141,9 +163,17 @@ export async function queueAutoEdit(db: AutoEditDb, input: QueueAutoEditInput): 
     style = p.style;
   } else style = await getStyle(db, input.videoType);
   const seed = Number.isInteger(input.seed) && input.seed! > 0 ? input.seed! : newSeed();
+  let rules: EditorRules;
+  if (input.rules) {
+    const r = parseEditorRules(input.rules);
+    if (!r.ok) return r;
+    rules = r.rules;
+  } else rules = await getEditorRules(db, input.videoType);
+  const feedback = typeof input.feedback === "string" && input.feedback.trim() ? input.feedback.trim().slice(0, 500) : null;
   const ins = await db.query(
-    `insert into auto_edits (video_type, source_ids, style, seed, origin, replaces) values ($1, $2::uuid[], $3::jsonb, $4, $5, $6) returning id`,
-    [input.videoType, ids, JSON.stringify(style), seed, input.origin ?? "manual", input.replaces ?? null],
+    `insert into auto_edits (video_type, source_ids, style, seed, origin, replaces, rules, feedback, feedback_parsed)
+     values ($1, $2::uuid[], $3::jsonb, $4, $5, $6, $7::jsonb, $8, $9::jsonb) returning id`,
+    [input.videoType, ids, JSON.stringify(style), seed, input.origin ?? "manual", input.replaces ?? null, JSON.stringify(rules), feedback, input.feedbackParsed == null ? null : JSON.stringify(input.feedbackParsed)],
   );
   return { ok: true, id: String(ins.rows[0].id), existing: false };
 }
@@ -231,10 +261,12 @@ export interface ReviewItem {
   createdAt: string;
   /** A Redo of this edit is queued or rendering. */
   redoPending: boolean;
+  /** F31: the creator's words this edit was redone with (null = none). */
+  feedback: string | null;
 }
 
 const REVIEW_SQL = `select m.id, m.video_type, m.duration_s, m.poster_key, coalesce(m.lifecycle_at, m.created_at) as at,
-       a.id as auto_edit_id, a.source_ids, a.style, e.params as edl,
+       a.id as auto_edit_id, a.source_ids, a.style, a.feedback, e.params as edl,
        exists (select 1 from auto_edits x where a.id is not null and x.replaces = a.id and x.status in ('queued','running')) as redo_pending
   from media m
   left join lateral (select a.* from auto_edits a where a.result_media_id = m.id order by a.finished_at desc nulls last, a.requested_at desc limit 1) a on true
@@ -270,6 +302,7 @@ export async function listReviewItems(db: AutoEditDb, opts: { limit?: number; me
       edl,
       createdAt: iso(r.at)!,
       redoPending: r.redo_pending === true,
+      feedback: typeof r.feedback === "string" && r.feedback ? r.feedback : null,
     };
   });
 }
@@ -358,6 +391,199 @@ export async function discardAutoEdit(db: AutoEditDb, mediaId: string, now: Date
   if (!cur.rows[0]) return { ok: false, error: "That video isn't in the library." };
   if (cur.rows[0].lifecycle === "archived") return { ok: true };
   return { ok: false, error: `This video is ${String(cur.rows[0].lifecycle)}, so it can't be discarded here.` };
+}
+
+// ---------- Editor rules and Redo with feedback (F31) ----------
+
+/** A pg Pool (connect) or an already checked-out client (release). */
+type TxDb = AutoEditDb & { connect?: () => Promise<AutoEditDb & { release(): void }>; release?: () => void };
+
+/** Runs `fn` in one transaction (a savepoint when `db` is already a checked-out client). Rolls back and rethrows. */
+async function withTx<T>(db: AutoEditDb, fn: (q: AutoEditDb) => Promise<T>): Promise<T> {
+  const d = db as TxDb;
+  if (typeof d.release === "function" || typeof d.connect !== "function") {
+    await db.query("savepoint f31_tx");
+    try {
+      const r = await fn(db);
+      await db.query("release savepoint f31_tx");
+      return r;
+    } catch (err) {
+      await db.query("rollback to savepoint f31_tx").catch(() => {});
+      throw err;
+    }
+  }
+  const c = await d.connect();
+  try {
+    await c.query("begin");
+    const r = await fn(c);
+    await c.query("commit");
+    return r;
+  } catch (err) {
+    await c.query("rollback").catch(() => {});
+    throw err;
+  } finally {
+    c.release();
+  }
+}
+
+/** The F15 settings audit row (alerts 'settings-change', inserted acknowledged: never open, never pushed). */
+async function writeAudit(db: AutoEditDb, message: string): Promise<void> {
+  await db.query(`insert into alerts (kind, platform, message, acknowledged_at, pushed_at) values ('settings-change', 'all', $1, now(), now())`, [message.slice(0, 300)]);
+}
+
+const TYPE_NAME: Record<StyleType, string> = { workout: "Workout", physique: "Physique" };
+
+/** What the editor has learned for a type (settings editor_rules.<type>), else none. */
+export async function getEditorRules(db: AutoEditDb, type: StyleType): Promise<EditorRules> {
+  return rulesOrDefault(await readSetting(db, editorRulesKey(type)));
+}
+
+/** Saves a type's rules (validated). Writes the settings audit when they changed. */
+export async function setEditorRules(db: AutoEditDb, type: StyleType, raw: unknown, audit = "edit rules changed"): Promise<{ ok: true; rules: EditorRules } | { ok: false; error: string }> {
+  if (!isStyleType(type)) return { ok: false, error: "Pick Workout or Physique." };
+  const p = parseEditorRules(raw);
+  if (!p.ok) return p;
+  const before = await getEditorRules(db, type);
+  if (JSON.stringify(before) === JSON.stringify(p.rules)) return { ok: true, rules: p.rules };
+  await writeSetting(db, editorRulesKey(type), p.rules);
+  await writeAudit(db, `${TYPE_NAME[type]} ${audit}`);
+  return { ok: true, rules: p.rules };
+}
+
+/** Styles page: forget one learned rule or note (`key` from rulesSentences). */
+export async function removeLearnedRule(db: AutoEditDb, type: StyleType, key: string): Promise<{ ok: true; rules: EditorRules } | { ok: false; error: string }> {
+  if (!isStyleType(type)) return { ok: false, error: "Pick Workout or Physique." };
+  const cur = await getEditorRules(db, type);
+  if (!rulesSentences(cur).some((x) => x.key === key)) return { ok: false, error: "That's already gone. Reload the page." };
+  return setEditorRules(db, type, removeRule(cur, key), key.startsWith("note:") ? "editor forgot a note" : "editor forgot a learned rule");
+}
+
+/** Styles page: "Reset what it learned" (the rules go back to none; the style itself is untouched). */
+export async function resetEditorRules(db: AutoEditDb, type: StyleType): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!isStyleType(type)) return { ok: false, error: "Pick Workout or Physique." };
+  const r = await setEditorRules(db, type, {}, "editor's learned rules reset");
+  return r.ok ? { ok: true } : r;
+}
+
+export type FeedbackContextResult =
+  | { ok: true; autoEditId: string; type: StyleType; style: EditStyle; rules: EditorRules; context: FeedbackContext }
+  | { ok: false; error: string };
+
+/** What the Redo sheet's interpretation needs to know about a Review video (its type, the saved style and rules, the sounds, its shots). */
+export async function feedbackContext(db: AutoEditDb, mediaId: string): Promise<FeedbackContextResult> {
+  if (!isUuid(mediaId)) return { ok: false, error: "That video isn't in Review." };
+  const { rows } = await db.query(
+    `select a.id, a.video_type, m.lifecycle, m.duration_s, e.params as edl
+       from auto_edits a join media m on m.id = a.result_media_id
+       left join lateral (select e.params from media_edits e where e.result_media_id = m.id order by e.requested_at desc limit 1) e on true
+      where a.result_media_id = $1 and a.status = 'done' order by a.finished_at desc nulls last limit 1`,
+    [mediaId],
+  );
+  const a = rows[0] as { id: string; video_type: StyleType; lifecycle: string; duration_s: unknown; edl: unknown } | undefined;
+  if (!a) return { ok: false, error: "Only auto edits can be redone. Open it in Studio instead." };
+  if (a.lifecycle !== "review") return { ok: false, error: `This video is ${a.lifecycle} now, so it can't be redone.` };
+  const parsed = a.edl == null ? null : parseEdl(a.edl);
+  const edl = parsed?.ok ? parsed.edl : null;
+  const sounds = await db.query(`select id from sounds where archived_at is null order by created_at, id`);
+  const d = Number(a.duration_s);
+  return {
+    ok: true,
+    autoEditId: String(a.id),
+    type: a.video_type,
+    style: await getStyle(db, a.video_type),
+    rules: await getEditorRules(db, a.video_type),
+    context: {
+      soundIds: (sounds.rows as Array<{ id: string }>).map((r) => String(r.id)),
+      currentSoundId: edl?.sound?.soundId ?? null,
+      durationS: Number.isFinite(d) && d > 0 ? d : null,
+      shotSources: edl ? edl.clips.map((c) => c.mediaId) : [],
+    },
+  };
+}
+
+export interface RedoFeedbackInput {
+  mediaId: string;
+  feedback: string;
+  chips: readonly string[];
+  /** From interpretFeedback (packages/research feedback-ai.ts); absent = a plain redo with the saved rules. */
+  interpretation?: (FeedbackInterpretation & { source?: string }) | null;
+  /** "Remember this for future edits": the style changes and rules are saved to the type, with the settings audit. */
+  remember: boolean;
+  rng?: () => number;
+}
+
+export type RedoFeedbackResult =
+  | { ok: true; id: string; existing: boolean; remembered: boolean; summary: string[] }
+  | { ok: false; error: string };
+
+/**
+ * Redo with feedback: the same sources, a new seed, the saved style with the interpreted changes and the saved rules
+ * plus the new ones. The feedback is stored with the request. With Remember, the style changes (a song switch on
+ * "any of my sounds" excepted) and the rules are saved to the type in the same transaction, with the settings audit;
+ * without it they apply to this redo only. The old video stays in Review until the new one is done.
+ */
+export async function redoWithFeedback(db: AutoEditDb, input: RedoFeedbackInput): Promise<RedoFeedbackResult> {
+  if (!isUuid(input.mediaId)) return { ok: false, error: "That video isn't in Review." };
+  const fb = parseFeedbackInput({ feedback: input.feedback, chips: input.chips });
+  if (!fb.ok) return fb;
+  return withTx(db, async (q) => {
+    const { rows } = await q.query(
+      `select a.id, a.video_type, a.source_ids, a.seed, m.lifecycle from auto_edits a join media m on m.id = a.result_media_id
+        where a.result_media_id = $1 and a.status = 'done' order by a.finished_at desc nulls last limit 1`,
+      [input.mediaId],
+    );
+    const a = rows[0] as { id: string; video_type: StyleType; source_ids: string[]; seed: number; lifecycle: string } | undefined;
+    if (!a) return { ok: false as const, error: "Only auto edits can be redone. Open it in Studio instead." };
+    if (a.lifecycle !== "review") return { ok: false as const, error: `This video is ${a.lifecycle} now, so it can't be redone.` };
+    const pending = await q.query(`select id from auto_edits where replaces = $1 and status in ('queued','running') order by requested_at limit 1`, [a.id]);
+    if (pending.rows[0]) return { ok: true as const, id: String(pending.rows[0].id), existing: true, remembered: false, summary: [] };
+
+    const type = a.video_type;
+    const savedStyle = await getStyle(q, type);
+    const savedRules = await getEditorRules(q, type);
+    const interp: FeedbackInterpretation = input.interpretation ?? { styleChanges: {}, rules: {}, note: "" };
+    const style = applyStyleChanges(savedStyle, interp.styleChanges ?? {});
+    const rules = mergeRules(savedRules, interp.rules ?? {}, interp.note);
+    let seed = newSeed(input.rng);
+    if (seed === Number(a.seed)) seed = (seed % 2_147_483_646) + 1;
+    const queued = await queueAutoEdit(q, {
+      videoType: type,
+      sourceIds: a.source_ids.map(String),
+      origin: "redo",
+      seed,
+      replaces: String(a.id),
+      style,
+      rules,
+      feedback: fb.feedback || null,
+      feedbackParsed: {
+        chips: fb.chips,
+        styleChanges: interp.styleChanges ?? {},
+        rules: interp.rules ?? {},
+        note: interp.note ?? "",
+        source: input.interpretation?.source ?? "none",
+        remember: input.remember,
+      },
+    });
+    if (!queued.ok) return queued;
+    const summary = interpretationSummary(savedStyle, savedRules, interp);
+    let remembered = false;
+    if (input.remember && !queued.existing) {
+      const keep = styleToRemember(savedStyle, style);
+      const changes = styleDiff(savedStyle, keep);
+      if (changes.length) {
+        const saved = await setStyle(q, type, keep);
+        if (!saved.ok) throw new Error(`remember style: ${saved.error}`);
+      }
+      const rulesChanged = JSON.stringify(rules) !== JSON.stringify(savedRules);
+      if (rulesChanged) await writeSetting(q, editorRulesKey(type), rules);
+      if (changes.length || rulesChanged) {
+        const what = [...changes.map((c) => c.label.toLowerCase()), ...(rulesChanged ? ["what the editor learned"] : [])].join(", ");
+        await writeAudit(q, `${TYPE_NAME[type]} edit style changed by Redo feedback (${what})`.slice(0, 280));
+        remembered = true;
+      }
+    }
+    return { ok: true as const, id: queued.id, existing: queued.existing, remembered, summary };
+  });
 }
 
 // ---------- Learn from examples ----------

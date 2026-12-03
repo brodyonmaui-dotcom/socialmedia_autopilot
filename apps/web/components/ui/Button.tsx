@@ -124,7 +124,11 @@ export function Button({ variant, size, block, tone, arrow, className, disabled,
 
 export type ButtonLinkProps = VisualProps &
   VariantProps &
-  Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "aria-label" | "href"> & { href: ComponentProps<typeof Link>["href"] };
+  Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "aria-label" | "href"> & {
+    href: ComponentProps<typeof Link>["href"];
+    /** `false` keeps the scroll position (URL-driven dialogs such as `?fixpast=`), like `MenuItem.scroll`. */
+    scroll?: boolean;
+  };
 
 export function ButtonLink({ variant, size, block, tone, arrow, className, href, children, ...rest }: ButtonLinkProps) {
   return (

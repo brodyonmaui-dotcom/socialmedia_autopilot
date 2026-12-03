@@ -1,6 +1,20 @@
 "use server";
 
-import { acceptStyleProposal, getAutoEditMinQueue, getStyle, getStyleLearn, previewAutoPick, queueAutoEdit, requestStyleLearn, setAutoEditMinQueue, setStyle, AUTO_EDIT_MIN_QUEUE_MAX, type StyleLearnState } from "@autopilot/media/src/auto-edit-store.js";
+import {
+  acceptStyleProposal,
+  getAutoEditMinQueue,
+  getStyle,
+  getStyleLearn,
+  previewAutoPick,
+  queueAutoEdit,
+  removeLearnedRule,
+  requestStyleLearn,
+  resetEditorRules,
+  setAutoEditMinQueue,
+  setStyle,
+  AUTO_EDIT_MIN_QUEUE_MAX,
+  type StyleLearnState,
+} from "@autopilot/media/src/auto-edit-store.js";
 import { isStyleType, styleDiff, type EditStyle, type StyleChange, type StyleType } from "@autopilot/media/src/style.js";
 import { refineStyle } from "@autopilot/research";
 import { revalidatePath } from "next/cache";
@@ -174,4 +188,32 @@ export async function saveTopUpAction(fd: FormData): Promise<void> {
   }
   changed(type);
   redirect(here(type, q));
+}
+
+/** F31 "What the editor has learned": forget one rule or note (`key` from rulesSentences). The store writes the audit. */
+export async function removeLearnedAction(type: string, key: string): Promise<Result> {
+  await requireSession();
+  if (!isStyleType(type)) return { ok: false, error: "Pick Workout or Physique." };
+  try {
+    const r = await removeLearnedRule(getPool(), type, String(key ?? "").slice(0, 40));
+    changed(type);
+    return r.ok ? { ok: true } : { ok: false, error: r.error };
+  } catch (err) {
+    console.error(`styles remove-learned failed: ${(err as Error).name}`);
+    return { ok: false, error: FAILED };
+  }
+}
+
+/** F31 "Reset what it learned": the type's rules and notes go back to none (the style sliders are untouched). */
+export async function resetLearnedAction(type: string): Promise<Result> {
+  await requireSession();
+  if (!isStyleType(type)) return { ok: false, error: "Pick Workout or Physique." };
+  try {
+    const r = await resetEditorRules(getPool(), type);
+    changed(type);
+    return r.ok ? { ok: true } : { ok: false, error: r.error };
+  } catch (err) {
+    console.error(`styles reset-learned failed: ${(err as Error).name}`);
+    return { ok: false, error: FAILED };
+  }
 }

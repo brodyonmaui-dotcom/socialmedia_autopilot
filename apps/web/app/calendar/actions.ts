@@ -14,6 +14,7 @@ import { loadBatchFresh } from "../../lib/calendar/load.js";
 import { safeBack, withResult } from "../../lib/calendar/model.js";
 import { approveNote, planApproveSome, planMove } from "../../lib/calendar/plan.js";
 import { rescheduleMissed, safeReturnTo } from "../../lib/calendar/reschedule.js";
+import { cleanIds, movedNote, movePastDrafts } from "../../lib/calendar/past-drafts.js";
 import { planEdits } from "../../lib/editor/move.js";
 import { slotTomorrow } from "../../lib/editor/slotting.js";
 import { handoffContext } from "../../lib/handoff/store.js";
@@ -336,4 +337,23 @@ export async function rescheduleMissedAction(formData: FormData): Promise<void> 
   revalidatePath("/calendar");
   revalidatePath("/", "layout");
   redirect(`${path}?${q.toString()}`);
+}
+
+/**
+ * F30 "Move to next open slot" / "Fix past drafts (N)" after its confirm (which showed each new time). Fields: itemId
+ * (repeated, uuid), back. Re-plans inside the week locks (lib/calendar/past-drafts.ts): drafts only, and they STAY
+ * drafts (nothing is approved). Refuses with the reason when nothing could move.
+ */
+export async function movePastDraftsAction(fd: FormData): Promise<void> {
+  const session = await requireSession();
+  await run(fd, ["fixpast"], async () => {
+    const ids = cleanIds(fd.getAll("itemId").map(String));
+    if (ids.length === 0) throw new UserError("Nothing selected.");
+    const tz = handoffContext().timeZone;
+    if (!tz) throw new UserError("Set your time zone first: moving needs it.");
+    const rows = await movePastDrafts(getPool(), ids, new Date(), tz, session.id);
+    const note = movedNote(rows, tz);
+    if (!rows.some((r) => r.to)) throw new UserError(note);
+    return note;
+  });
 }

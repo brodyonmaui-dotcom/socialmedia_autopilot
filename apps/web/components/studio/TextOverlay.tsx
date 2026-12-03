@@ -5,6 +5,7 @@ import { textLayout } from "../../lib/studio/edl-types.js";
 import type { EText } from "../../lib/studio/editor-state.js";
 import { dragTo, nudge, resizeTo, SAFE_BOTTOM, SAFE_TOP } from "../../lib/studio/text-geometry.js";
 import { previewCss } from "../../lib/studio/text-preview.js";
+import "./studio-fonts.css";
 
 type Patch = Partial<Omit<EText, "uid">>;
 interface Drag { id: string; mode: "move" | "size"; px: number; py: number; x: number; y: number; size: number; w: number; h: number }

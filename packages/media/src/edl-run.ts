@@ -1,6 +1,7 @@
 import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { edlArgs, edlLoudnessArgs, edlPieceArgs, EDL_LIMITS, outputDuration, type Edl, type EdlInputs } from "./edl.js";
+import { fileURLToPath } from "node:url";
+import { edlArgs, edlLoudnessArgs, edlPieceArgs, EDL_LIMITS, outputDuration, type Edl, type EdlInputs, type FontId } from "./edl.js";
 import { run, runChecked } from "./exec.js";
 import { FFMPEG_MISSING_MESSAGE, FIX_LIMITS, FixError, fileStats, type FixStats } from "./fix.js";
 import { parseLoudnormMeasurement } from "./parse.js";
@@ -28,6 +29,31 @@ export function studioFonts(env: Record<string, string | undefined> = process.en
   return { bold, plain: env.STUDIO_FONT_PLAIN_PATH?.trim() || (env.STUDIO_FONT_PATH?.trim() ? bold : pick(undefined, STUDIO_FONT_CANDIDATES.plain)) };
 }
 
+/** F32: the open-licensed text fonts (assets/fonts, provenance in assets/fonts/README.md): id → bold/plain TTF file name. */
+export const STUDIO_FONT_FILES: Record<FontId, { bold: string; plain: string }> = {
+  classic: { bold: "Poppins-Bold.ttf", plain: "Poppins-Regular.ttf" },
+  modern: { bold: "BebasNeue-Regular.ttf", plain: "BebasNeue-Regular.ttf" },
+  strong: { bold: "Anton-Regular.ttf", plain: "Anton-Regular.ttf" },
+  typewriter: { bold: "CourierPrime-Bold.ttf", plain: "CourierPrime-Regular.ttf" },
+  neon: { bold: "Pacifico-Regular.ttf", plain: "Pacifico-Regular.ttf" },
+  serif: { bold: "DMSerifDisplay-Regular.ttf", plain: "DMSerifDisplay-Regular.ttf" },
+};
+/** Repo `assets/fonts` (same relative layout in the worker image). Override with STUDIO_FONT_DIR. */
+export const STUDIO_FONT_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "assets", "fonts");
+
+/**
+ * id + weight → TTF path for `EdlInputs.fontFor`. A font file that is missing falls back to the DejaVu pair from
+ * `studioFonts` so an export never fails over a font.
+ */
+export function studioFontFor(env: Record<string, string | undefined> = process.env, exists: (p: string) => boolean = existsSync): (font: FontId, bold: boolean) => string {
+  const dir = env.STUDIO_FONT_DIR?.trim() || STUDIO_FONT_DIR;
+  const fallback = studioFonts(env, exists);
+  return (font, bold) => {
+    const p = join(dir, STUDIO_FONT_FILES[font][bold ? "bold" : "plain"]);
+    return exists(p) ? p : bold ? fallback.bold : fallback.plain;
+  };
+}
+
 async function ffmpeg(args: string[], timeoutMs: number) {
   const r = await runChecked("ffmpeg", args, { timeoutMs });
   if (r.missing) throw new FixError(FFMPEG_MISSING_MESSAGE, "ffmpeg-missing");
@@ -51,6 +77,8 @@ export async function runEdl(edl: Edl, inputs: RunEdlInputs, opts: { timeoutMs?:
   if (existsSync(out)) throw new FixError("The output file already exists; nothing was overwritten.", "unsafe");
   if (inputs.fontPath && edl.texts.length && !existsSync(inputs.fontPath)) throw new FixError("The text font is missing in the worker. Rebuild the worker image.", "refused");
   const expected = outputDuration(edl);
+  // F32: id → shipped TTF unless the caller maps fonts itself (the worker jobs don't: process.env STUDIO_FONT_DIR applies).
+  inputs = { ...inputs, fontFor: inputs.fontFor ?? studioFontFor() };
   try {
     const probes = new Map<string, Awaited<ReturnType<typeof probe>>>();
     for (const p of new Set(inputs.clipPaths)) probes.set(p, await probe(p));

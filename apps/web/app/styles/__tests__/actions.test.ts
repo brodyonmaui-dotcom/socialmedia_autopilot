@@ -12,6 +12,8 @@ const m = vi.hoisted(() => ({
   getAutoEditMinQueue: vi.fn(),
   refineStyle: vi.fn(),
   audit: vi.fn(),
+  removeLearnedRule: vi.fn(),
+  resetEditorRules: vi.fn(),
 }));
 vi.mock("../../../lib/auth/require.js", () => ({ requireSession: m.requireSession }));
 vi.mock("../../../lib/db.js", () => ({ getPool: m.getPool }));
@@ -30,6 +32,8 @@ vi.mock("@autopilot/media/src/auto-edit-store.js", () => ({
   previewAutoPick: vi.fn(),
   queueAutoEdit: vi.fn(),
   requestStyleLearn: vi.fn(),
+  removeLearnedRule: m.removeLearnedRule,
+  resetEditorRules: m.resetEditorRules,
 }));
 
 const actions = await import("../actions.js");
@@ -66,6 +70,8 @@ describe("styles actions", () => {
       actions.saveProposedAction("workout", "{}"),
       actions.previewStyleAction(form({ type: "workout" })),
       actions.saveTopUpAction(form({ topUp: "3" })),
+      actions.removeLearnedAction("workout", "requireReps"),
+      actions.resetLearnedAction("workout"),
     ])
       await expect(c).rejects.toBe(NO_SESSION);
     expect(m.getPool).not.toHaveBeenCalled();
@@ -100,5 +106,17 @@ describe("styles actions", () => {
     await actions.saveTopUpAction(form({ type: "workout", topUp: "0" }));
     expect(m.setAutoEditMinQueue).toHaveBeenCalledWith(expect.anything(), 0);
     expect(m.audit.mock.calls[0]![1]).toBe("Auto edit daily top-up 4→0");
+  });
+  it("learned rules: remove one / reset all go through the store (which writes the audit); bad types are refused", async () => {
+    m.removeLearnedRule.mockResolvedValue({ ok: true, rules: {} });
+    expect(await actions.removeLearnedAction("workout", "note:0")).toEqual({ ok: true });
+    expect(m.removeLearnedRule).toHaveBeenCalledWith(expect.anything(), "workout", "note:0");
+    m.removeLearnedRule.mockResolvedValue({ ok: false, error: "That's already gone. Reload the page." });
+    expect(await actions.removeLearnedAction("workout", "note:0")).toEqual({ ok: false, error: "That's already gone. Reload the page." });
+    m.resetEditorRules.mockResolvedValue({ ok: true });
+    expect(await actions.resetLearnedAction("physique")).toEqual({ ok: true });
+    expect(await actions.resetLearnedAction("yap")).toMatchObject({ ok: false });
+    m.resetEditorRules.mockRejectedValue(new Error("db down"));
+    expect(await actions.resetLearnedAction("workout")).toMatchObject({ ok: false, error: expect.not.stringContaining("db down") });
   });
 });

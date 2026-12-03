@@ -236,6 +236,13 @@ export function describeAlert(a: AlertView, _now: Date, timeZone: string, extra:
       return { title: "An approved render was scheduled", body: msg, actions: calendar };
     case "batch-ready":
       return { title: "Next week's drafts are ready for captions", body: msg, actions: calendar };
+    case "drafts-rolled":
+      return {
+        title: "Drafts you hadn't approved moved to the next open slots",
+        body: msg,
+        why: "Their time had passed, so they couldn't be approved. They are still drafts: nothing goes out until you approve it.",
+        actions: [{ kind: "link", label: "Open drafts in the calendar", href: "/calendar?status=draft" }],
+      };
     case "report-ready":
       return { title: "Last week's report is ready", actions: [] }; // old rows only: the report page was removed in S1.5
   }

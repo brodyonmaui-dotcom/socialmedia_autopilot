@@ -21,6 +21,9 @@ export interface EdlClip {
 export const TEXT_COLORS = ["#FFFFFF", "#000000", "#FFD60A", "#FF3B30", "#34C759", "#0A84FF", "#FF2D92", "#BF5AF2"] as const;
 export const EDL_TEXT_BGS = ["none", "shadow", "outline", "box"] as const;
 export const EDL_TEXT_ALIGNS = ["left", "center", "right"] as const;
+/** Text fonts (F32): open-licensed lookalikes of Instagram's editor styles, shipped in assets/fonts. */
+export const EDL_FONTS = ["classic", "modern", "strong", "typewriter", "neon", "serif"] as const;
+export type FontId = (typeof EDL_FONTS)[number];
 export const EDL_TEXT_SIZE = { min: 0.03, max: 0.16 } as const;
 export interface EdlText {
   text: string;
@@ -40,7 +43,14 @@ export interface EdlText {
   /** Box colour (drawn at 60% opacity). */
   bgColor?: string;
   align?: "left" | "center" | "right";
+  /** Font id (F32). Missing = classic. */
+  font?: FontId;
 }
+/**
+ * Average glyph width of each font relative to classic (Poppins = 1), so the shared wrap/shrink rules keep the
+ * browser preview close to the render. Rough on purpose: the preview and ffmpeg shape text on their own.
+ */
+export const EDL_FONT_WIDTH: Record<FontId, number> = { classic: 1, modern: 0.68, strong: 0.76, typewriter: 1, neon: 0.88, serif: 0.84 };
 /** Resolved layout, shared by the renderer AND the browser preview so they match exactly. */
 export interface TextLayout {
   lines: string[];
@@ -53,6 +63,7 @@ export interface TextLayout {
   bg: "none" | "shadow" | "outline" | "box";
   bgColor: string;
   bold: boolean;
+  font: FontId;
 }
 export interface EdlSound {
   soundId: string;
@@ -186,6 +197,10 @@ export function parseEdl(raw: unknown): { ok: true; edl: Edl } | { ok: false; er
       if (!(EDL_TEXT_BGS as readonly unknown[]).includes(t.bg)) return no(`Text ${n}: pick none, shadow, outline or box.`);
       out.bg = t.bg as EdlText["bg"];
     }
+    if (t.font != null) {
+      if (!(EDL_FONTS as readonly unknown[]).includes(t.font)) return no(`Text ${n}: pick a font from the list.`);
+      out.font = t.font as FontId;
+    }
     if (t.align != null) {
       if (!(EDL_TEXT_ALIGNS as readonly unknown[]).includes(t.align)) return no(`Text ${n}: pick left, center or right.`);
       out.align = t.align as EdlText["align"];
@@ -234,9 +249,11 @@ export interface EdlInputs {
   /** One path per clip, in EDL order (the same file may repeat: it's downloaded once, read per clip). */
   clipPaths: string[];
   soundPath?: string;
-  /** TTF for "bold" texts (and "plain" ones when plainFontPath is absent). */
+  /** TTF for "bold" texts (and "plain" ones when plainFontPath is absent). Used when fontFor is absent. */
   fontPath: string;
   plainFontPath?: string;
+  /** F32: the TTF for a font id + weight (edl-run.ts studioFontFor). Absent = every text uses fontPath/plainFontPath. */
+  fontFor?: (font: FontId, bold: boolean) => string;
   outPath: string;
   /** Per clip: does the file have an audio track? Default true. A clip without one gets silence (anullsrc). */
   clipHasAudio?: boolean[];
@@ -353,10 +370,12 @@ export function textLayout(t: EdlText): TextLayout {
   const bold = t.style === "bold";
   const size = Math.min(EDL_TEXT_SIZE.max, Math.max(EDL_TEXT_SIZE.min, t.size ?? (bold ? 0.07 : 0.06)));
   let px = Math.round(size * W);
-  const maxChars = Math.max(4, Math.floor((0.9 * W) / (px * 0.55)));
+  const font = t.font ?? "classic";
+  const fw = EDL_FONT_WIDTH[font];
+  const maxChars = Math.max(4, Math.floor((0.9 * W) / (px * 0.55 * fw)));
   const lines = wrapText(t.text, maxChars);
   const longest = Math.max(1, ...lines.map((l) => [...l].length));
-  if (longest * px * 0.6 > 0.92 * W) px = Math.floor((0.92 * W) / (longest * 0.6));
+  if (longest * px * 0.6 * fw > 0.92 * W) px = Math.floor((0.92 * W) / (longest * 0.6 * fw));
   const lineH = Math.round(px * 1.3);
   const half = (lines.length * lineH) / 2 / H;
   const rawY = t.y ?? (t.position === "top" ? EDL_LIMITS.topMargin + half : t.position === "center" ? 0.5 : 1 - EDL_LIMITS.bottomMargin - half);
@@ -370,9 +389,10 @@ export function textLayout(t: EdlText): TextLayout {
     y,
     align: t.align ?? "center",
     color: t.color ?? "#FFFFFF",
-    bg: t.bg ?? (bold ? "box" : "shadow"),
+    bg: t.bg ?? (font === "neon" ? "none" : bold ? "box" : "shadow"),
     bgColor: t.bgColor ?? "#000000",
     bold,
+    font,
   };
 }
 
@@ -394,11 +414,15 @@ function drawtexts(t: EdlText, fontPath: string): string[] {
           ? `borderw=${Math.max(2, Math.round(L.px * 0.07))}:bordercolor=${L.color.toUpperCase() === "#000000" ? "white" : "black"}`
           : "";
   const when = `enable='between(t,${f(t.startS)},${f(t.endS)})'`;
-  return L.lines.map(
-    (line, k) =>
-      `drawtext=fontfile=${escapeDrawtext(fontPath)}:expansion=none:text=${escapeDrawtext(line)}` +
-      `:fontcolor=${L.color}:fontsize=${L.px}:${look ? `${look}:` : ""}x='max(0,min(w-text_w,${xe}))':y=${Math.round(top + k * L.lineH)}:${when}`,
-  );
+  const one = (line: string, k: number, extra: string, color: string) =>
+    `drawtext=fontfile=${escapeDrawtext(fontPath)}:expansion=none:text=${escapeDrawtext(line)}` +
+    `:fontcolor=${color}:fontsize=${L.px}:${extra ? `${extra}:` : ""}x='max(0,min(w-text_w,${xe}))':y=${Math.round(top + k * L.lineH)}:${when}`;
+  // neon: a soft glow pass first (wide border + shadow in the text colour at low alpha), then the text on top.
+  const glow =
+    L.font === "neon"
+      ? L.lines.map((line, k) => one(line, k, `borderw=${Math.max(3, Math.round(L.px * 0.14))}:bordercolor=${L.color}@0.22:shadowcolor=${L.color}@0.35:shadowx=0:shadowy=0`, `${L.color}@0.0`))
+      : [];
+  return [...glow, ...L.lines.map((line, k) => one(line, k, look, L.color))];
 }
 
 /** The whole graph up to `[v_out]` and `[a_mix]` (pure). */
@@ -423,7 +447,9 @@ export function edlGraph(edl: Edl, inputs: Omit<EdlInputs, "outPath">): { video:
   });
   const pairs = edl.clips.map((_, i) => `[v${i}][a${i}]`).join("");
   const plain = inputs.plainFontPath ?? inputs.fontPath;
-  const texts = edl.texts.flatMap((t) => drawtexts(t, t.style === "bold" ? inputs.fontPath : plain));
+  const texts = edl.texts.flatMap((t) =>
+    drawtexts(t, inputs.fontFor ? inputs.fontFor(t.font ?? "classic", t.style === "bold") : t.style === "bold" ? inputs.fontPath : plain),
+  );
   video.push(`${pairs}concat=n=${n}:v=1:a=1[v_cat][a_cat]`, `[v_cat]${texts.length ? texts.join(",") : "null"}[v_out]`);
 
   audio.push(`[a_cat]volume=${f(edl.originalVolume)}[a_orig]`);

@@ -2,10 +2,11 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
-import { approveReviewAction, discardReviewAction, judgeCaptionAction, redoReviewAction } from "../../app/review/actions.js";
+import { approveReviewAction, discardReviewAction, judgeCaptionAction } from "../../app/review/actions.js";
 import type { ReviewCard } from "../../lib/review/load.js";
 import { cardState, fmtLength, REVIEW_PLATFORMS, toggleIn, typeName, WRITE_CAPTION_NOTE, type ReviewPlatform } from "../../lib/review/view.js";
-import { Badge, Button, ButtonLink, Chip, ChipButton, ConfirmSheet, Icon, InlineNotice, Input, PlatformLogo, Textarea } from "../ui/index.js";
+import { Badge, ButtonLink, Chip, ChipButton, ConfirmSheet, Icon, InlineNotice, Input, PlatformLogo, Textarea } from "../ui/index.js";
+import { RedoSheet } from "./RedoSheet.js";
 
 /** One card per edit waiting in Review: player, caption, platforms with their next open times, judge chip, the four buttons. */
 export function ReviewCardView({ card }: { card: ReviewCard }) {
@@ -80,6 +81,7 @@ export function ReviewCardView({ card }: { card: ReviewCard }) {
           {state ? <Badge tone={state.tone}>{state.label}</Badge> : null}
         </header>
         {item.hook ? <p className="text-[14px] text-ds-muted">Text on the video: “{item.hook}”</p> : null}
+        {item.feedback ? <p className="text-[14px] text-ds-muted">Redone with your note: “{item.feedback}”</p> : null}
 
         <fieldset className="flex flex-col gap-2">
           <legend className="ds-label mb-1 text-ds-muted">Post to</legend>
@@ -160,9 +162,7 @@ export function ReviewCardView({ card }: { card: ReviewCard }) {
           <ButtonLink href={`/studio?from=${encodeURIComponent(item.mediaId)}`} variant="outline" className="flex-1 sm:flex-none">
             Edit in Studio
           </ButtonLink>
-          <Button variant="outline" disabled={busy || item.redoPending} onClick={() => run(async () => redoReviewAction(item.mediaId), () => "Making a new version. It shows up here when it's done.")} className="flex-1 sm:flex-none">
-            Redo
-          </Button>
+          <RedoSheet mediaId={item.mediaId} disabled={busy || item.redoPending} onDone={(note) => setMsg({ tone: "info", text: note })} className="flex-1 sm:flex-none" />
           <ConfirmSheet
             triggerLabel="Discard"
             triggerVariant="ghost"

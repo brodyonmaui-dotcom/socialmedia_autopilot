@@ -1,5 +1,7 @@
 # State (read this instead of history; updated 2026-11-29)
 
+**2026-12-03: next PR = F30 (past drafts: Move to next open slot, Fix past drafts, hourly auto-roll of unapproved drafts) + F31 (Redo with feedback, rep detection, editor rules learned per type; migration 0022) + F32 (Instagram-style OFL fonts) + visible ⋯ dots. Migrations through 0022 (next 0023).**
+
 **2026-12-02: PR #39 = S1 + F27 auto-edit (/review, /styles) + F28 Instagram catch-up + F29 TikTok reach + Studio repair; migrations 0019–0021 (next 0022). Captions follow the creator-set video_type. Next: S2 (whisper transcript + frames → Haiku understanding) and yap/trading presets.**
 
 **2026-11-29: the plan to the deadline is `docs/ROADMAP-auto-edit.md` (record → auto-edit → review → post). Automatic drafting from random library clips is paused (`settings.auto_drafts`, stop-gap).**

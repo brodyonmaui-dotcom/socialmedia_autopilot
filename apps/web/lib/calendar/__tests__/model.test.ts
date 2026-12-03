@@ -12,7 +12,10 @@ import {
   dayEntries,
   dayTitle,
   groupEntries,
+  isPastFixable,
   monthMatrix,
+  pastFixLabel,
+  pastFixLines,
   parseCalendarState,
   rollUp,
   rollUpBadge,
@@ -284,3 +287,45 @@ describe("links from Home and ?reschedule", () => {
     expect(parseCalendarState({ reschedule: "nope" }, "2026-11-13").reschedule).toBeNull();
   });
 });
+
+describe("F30 past drafts: Move to next open slot", () => {
+  const PAST = "2026-11-12T10:00:00Z";
+  const past = { code: "time.past", severity: "block", message: "time is in the past", field: "time" } as const;
+  const cap = { code: "cap.breach", severity: "block", message: "tiktok: 3 posts on 2026-11-12, cap 2", field: "time" } as const;
+  const caption = { code: "caption.missing", severity: "block", message: "needs a caption", field: "caption" } as const;
+
+  it("only a draft blocked by nothing but its (past) time gets the fix; it stays a needs-fix line", () => {
+    const only = makeItem({ platform: "tiktok", scheduledFor: PAST, warnings: [past] as never });
+    const withCap = makeItem({ platform: "tiktok", scheduledFor: PAST, warnings: [past, cap] as never });
+    const alsoCaption = makeItem({ platform: "tiktok", scheduledFor: PAST, warnings: [caption, past] as never });
+    const approved = makeItem({ platform: "tiktok", scheduledFor: PAST, status: "approved", warnings: [past] as never });
+    const future = makeItem({ platform: "tiktok", scheduledFor: "2026-11-18T10:00:00Z", warnings: [past] as never });
+    expect([only, withCap, alsoCaption, approved, future].map((i) => isPastFixable(i, NOW))).toEqual([true, true, false, false, false]);
+    const [e] = groupEntries([only], UTC);
+    expect(e!.platforms[0]).toMatchObject({ state: "needs-fix", fix: "time is in the past", pastFix: true, canApprove: false });
+  });
+
+  it("pastFixLines lists them by time; the label carries the count", () => {
+    const a = makeItem({ id: "a", platform: "youtube", title: "T", scheduledFor: "2026-11-12T11:00:00Z", warnings: [past] as never });
+    const b = makeItem({ id: "b", platform: "tiktok", scheduledFor: "2026-11-12T09:00:00Z", warnings: [past] as never });
+    const c = makeItem({ id: "c", platform: "tiktok", scheduledFor: "2026-11-12T08:00:00Z", warnings: [caption, past] as never });
+    expect(pastFixLines(groupEntries([a, b, c], UTC))).toEqual([
+      { itemId: "b", platform: "tiktok" },
+      { itemId: "a", platform: "youtube" },
+    ]);
+    expect(pastFixLabel(6)).toBe("Fix past drafts (6)");
+  });
+
+  it("?fixpast round-trips (an item id or all) and other dialogs drop it; Home links open it on the post's week", () => {
+    const id = "11111111-1111-4111-8111-111111111111";
+    const s = parseCalendarState({ fixpast: id, day: "2026-11-12" }, "2026-11-13");
+    expect(s.fixPast).toBe(id);
+    expect(calendarHref(s, { day: s.day, fixPast: s.fixPast })).toBe(`/calendar?d=2026-11-12&day=2026-11-12&fixpast=${id}`);
+    expect(calendarHref(s)).not.toContain("fixpast");
+    expect(parseCalendarState({ fixpast: "all" }, "2026-11-13").fixPast).toBe("all");
+    expect(parseCalendarState({ fixpast: "nope" }, "2026-11-13").fixPast).toBeNull();
+    expect(linksFromHome("2026-11-13").fixPast(id, "2026-11-12")).toBe(`/calendar?view=week&d=2026-11-12&fixpast=${id}`);
+    expect(withResult(`/calendar?d=2026-11-12&day=2026-11-12&fixpast=${id}`, { note: "Moved" }, ["fixpast"])).toBe("/calendar?d=2026-11-12&day=2026-11-12&note=Moved");
+  });
+});
+

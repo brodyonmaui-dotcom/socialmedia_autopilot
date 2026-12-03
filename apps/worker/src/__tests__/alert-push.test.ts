@@ -345,6 +345,7 @@ describe("job registration", () => {
     const pushable = ALERT_KINDS.filter((k) => isPushable({ kind: k, created_at: NOW, pushed_at: null, acknowledged_at: null }, cfg(), NOW));
     expect(new Set(pushable)).toEqual(new Set(["engagement-kill", "unknown-outcome", "final-failure", "token-health", "auth", "ready-for-approval", "reply-ready", "auto-scheduled", "batch-ready", "trial-reels-ready", "duplicate-held"]));
     expect(ALERT_KINDS).toContain("missed-slot"); // F18: declared, page-only
+    expect(ALERT_KINDS).toContain("drafts-rolled"); // F30: declared, page-only (an hourly job must not buzz the phone)
   });
 });
 

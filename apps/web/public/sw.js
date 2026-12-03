@@ -40,6 +40,7 @@ const KIND_LABELS = {
   "missed-slot": "Missed post",
   "trial-reels-ready": "Trial reels",
   "duplicate-held": "Duplicate held",
+  "drafts-rolled": "Drafts moved",
 };
 
 function notificationView(data) {

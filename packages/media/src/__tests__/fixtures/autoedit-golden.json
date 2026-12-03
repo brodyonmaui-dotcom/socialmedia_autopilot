@@ -106,7 +106,8 @@
     "startS": 0,
     "endS": 2.5,
     "position": "top",
-    "style": "bold"
+    "style": "bold",
+    "font": "classic"
    }
   ],
   "sound": {
@@ -146,7 +147,8 @@
     "startS": 0,
     "endS": 2.5,
     "position": "top",
-    "style": "bold"
+    "style": "bold",
+    "font": "classic"
    }
   ],
   "sound": null,
@@ -254,7 +256,8 @@
     "startS": 0,
     "endS": 2.5,
     "position": "top",
-    "style": "bold"
+    "style": "bold",
+    "font": "classic"
    }
   ],
   "sound": {
@@ -288,7 +291,8 @@
     "startS": 0,
     "endS": 2.5,
     "position": "top",
-    "style": "bold"
+    "style": "bold",
+    "font": "classic"
    }
   ],
   "sound": null,
@@ -378,7 +382,8 @@
     "startS": 0,
     "endS": 2.5,
     "position": "top",
-    "style": "bold"
+    "style": "bold",
+    "font": "classic"
    }
   ],
   "sound": {
@@ -412,7 +417,8 @@
     "startS": 0,
     "endS": 2.5,
     "position": "top",
-    "style": "bold"
+    "style": "bold",
+    "font": "classic"
    }
   ],
   "sound": null,

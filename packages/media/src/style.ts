@@ -4,6 +4,7 @@
  * may deep-import `@autopilot/media/src/style.js` for the Styles page and validate with the exact worker rules.
  */
 import { z } from "zod";
+import { EDL_FONTS, type FontId } from "./edl.js";
 
 export const STYLE_TYPES = ["workout", "physique"] as const;
 export type StyleType = (typeof STYLE_TYPES)[number];
@@ -35,8 +36,8 @@ export interface EditStyle {
    * in-app = no bed, TikTok goes as an inbox draft so the creator adds a trending sound in TikTok; none = no bed.
    */
   music: StyleMusic;
-  /** Text from the hook bank / analysis, shown from the start for durationS. */
-  hookText: { on: boolean; position: "top" | "center"; durationS: number };
+  /** Text from the hook bank / analysis, shown from the start for durationS, in `font` (F32 ids; default classic). */
+  hookText: { on: boolean; position: "top" | "center"; durationS: number; font: FontId };
   fit: "fill" | "fit";
 }
 
@@ -47,7 +48,13 @@ export const STYLE_BOUNDS = {
   maxClips: { min: 1, max: 12 },
   volume: { min: 0, max: 1.5 },
   hookDurationS: { min: 0.5, max: 10 },
+  /** The hook text's font (F32's open-licensed Instagram lookalikes, shipped in assets/fonts). */
+  hookFonts: EDL_FONTS,
 } as const;
+
+/** Plain names for the hook fonts (Styles page, "what changed"). */
+export const HOOK_FONT_LABEL: Record<FontId, string> = { classic: "Classic", modern: "Modern", strong: "Strong", typewriter: "Typewriter", neon: "Neon", serif: "Serif" };
+export const DEFAULT_HOOK_FONT: FontId = "classic";
 
 export const DEFAULT_STYLES: Record<StyleType, EditStyle> = {
   workout: {
@@ -61,7 +68,7 @@ export const DEFAULT_STYLES: Record<StyleType, EditStyle> = {
     speed: 1,
     originalVolume: 0.15,
     music: { mode: "library", soundId: null, volume: 0.8 },
-    hookText: { on: true, position: "top", durationS: 2.5 },
+    hookText: { on: true, position: "top", durationS: 2.5, font: "classic" },
     fit: "fill",
   },
   physique: {
@@ -75,7 +82,7 @@ export const DEFAULT_STYLES: Record<StyleType, EditStyle> = {
     speed: 1, // 0.75 is available, off by default
     originalVolume: 0,
     music: { mode: "library", soundId: null, volume: 0.8 },
-    hookText: { on: true, position: "top", durationS: 2.5 },
+    hookText: { on: true, position: "top", durationS: 2.5, font: "classic" },
     fit: "fill",
   },
 };
@@ -120,6 +127,8 @@ export const EditStyleSchema = z.object({
     on: z.boolean(),
     position: z.enum(["top", "center"]),
     durationS: num(STYLE_BOUNDS.hookDurationS.min, STYLE_BOUNDS.hookDurationS.max).transform(r3),
+    // Styles saved before F32 have no font: classic.
+    font: z.enum(EDL_FONTS).default(DEFAULT_HOOK_FONT),
   }),
   fit: z.enum(["fill", "fit"]),
 });
@@ -137,6 +146,7 @@ function plainError(issue: z.core.$ZodIssue | undefined): string {
     "music.volume": `Volumes go from ${STYLE_BOUNDS.volume.min} to ${STYLE_BOUNDS.volume.max}`,
     "music.soundId": "Pick a sound from Sounds (or none)",
     "hookText.durationS": `Hook text shows for ${STYLE_BOUNDS.hookDurationS.min} to ${STYLE_BOUNDS.hookDurationS.max} seconds`,
+    "hookText.font": "Pick a text font from the list",
   };
   const key = Object.keys(label).find((k) => path === k || path.startsWith(`${k}.`));
   return key ? `${label[key]}.` : `The style couldn't be read (${path || "style"}).`;
@@ -202,6 +212,7 @@ export function clampStyle(s: Partial<EditStyle> & { type: StyleType }): EditSty
       on: typeof s.hookText?.on === "boolean" ? s.hookText.on : d.hookText.on,
       position: s.hookText?.position === "top" || s.hookText?.position === "center" ? s.hookText.position : d.hookText.position,
       durationS: r3(clampN(Number(s.hookText?.durationS ?? d.hookText.durationS), B.hookDurationS.min, B.hookDurationS.max)),
+      font: (EDL_FONTS as readonly unknown[]).includes(s.hookText?.font) ? s.hookText!.font : d.hookText.font,
     },
     fit: s.fit === "fill" || s.fit === "fit" ? s.fit : d.fit,
   };
@@ -239,6 +250,7 @@ export function styleDiff(a: EditStyle, b: EditStyle): StyleChange[] {
   add("hookText.on", "Hook text", a.hookText.on ? "On" : "Off", b.hookText.on ? "On" : "Off");
   add("hookText.position", "Hook text position", a.hookText.position, b.hookText.position);
   add("hookText.durationS", "Hook text shows for", fmtS(a.hookText.durationS), fmtS(b.hookText.durationS));
+  add("hookText.font", "Text font", HOOK_FONT_LABEL[a.hookText.font] ?? "Classic", HOOK_FONT_LABEL[b.hookText.font] ?? "Classic");
   add("fit", "Framing", a.fit === "fill" ? "Fill (crop)" : "Fit (blurred edges)", b.fit === "fill" ? "Fill (crop)" : "Fit (blurred edges)");
   return out;
 }

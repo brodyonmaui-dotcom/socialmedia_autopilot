@@ -8,6 +8,11 @@
 //    Then one "Learn from examples" request, if any. Every ffmpeg step runs under the shared ffmpeg gate.
 //  - `auto-edit-plan` cron (03:30 creator-local): when Review + Ready hold fewer than auto_edit_min_queue videos
 //    (settings, default 4, 0 = off), queues auto-pick requests up to that number. They land in Review.
+//  - F31: every request carries the editor rules it was queued with (auto_edits.rules). With requireReps /
+//    avoidTransitions and ANTHROPIC_API_KEY, each source gets vision labels first (6 frames at 360 px from the
+//    already-stripped library file, under the ffmpeg gate; Haiku; cached in media_analysis.summary.vision per file,
+//    so never asked twice), and the minute tick labels a few auto-pick pool clips in the background while a type's
+//    rules need them. Without the key the planner uses the motion rhythm alone.
 // No delete statement in this file; sources and sounds are only read.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,8 +27,16 @@ import {
   FFMPEG_MISSING_MESSAGE,
   finishStyleLearn,
   FixError,
+  asVisionLabels,
   getAutoEditMinQueue,
+  getEditorRules,
   getStyle,
+  grabVisionFrames,
+  loadAutoEditPool,
+  rulesNeedWindows,
+  rulesOrDefault,
+  STYLE_TYPES,
+  VISION_VERSION,
   hasBinary,
   hookFor,
   insertMediaRow,
@@ -53,8 +66,12 @@ import {
   type StyleMeasurement,
   type StyleType,
   type EditStyle,
+  type EditorRules,
+  type VisionFrame,
+  type VisionFrameImage,
+  type VisionLabels,
 } from "@autopilot/media";
-import { describeLearnedStyle, lintText, type StyleAiDeps } from "@autopilot/research";
+import { describeLearnedStyle, labelVisionFrames, lintText, type StyleAiDeps } from "@autopilot/research";
 import { QUEUES } from "../queue.js";
 import { raiseMediaConfigAlert, type Queryable } from "./media-common.js";
 import { fingerprintNewMedia, type Fingerprinter } from "./media-fingerprint.js";
@@ -78,6 +95,8 @@ export interface AutoEditRunner {
   qa(path: string): Promise<QaResult>;
   poster(path: string, jpg: string, opts: { durationS: number; coverS: number | null }): Promise<void>;
   example(path: string): Promise<ExampleMeasurement>;
+  /** F31: six 360 px frames for the vision labels (default: grabVisionFrames). */
+  frames?(path: string, durationS: number, dir: string): Promise<VisionFrameImage[]>;
 }
 
 export const ffmpegAutoEditRunner: AutoEditRunner = {
@@ -87,6 +106,7 @@ export const ffmpegAutoEditRunner: AutoEditRunner = {
   qa: (p) => runQa(p),
   poster: (p, jpg, opts) => makeCoverPoster(p, jpg, opts),
   example: (p) => measureExample(p),
+  frames: (p, d, dir) => grabVisionFrames(p, d, dir),
 };
 
 export interface AutoEditDeps {
@@ -108,8 +128,10 @@ export interface AutoEditDeps {
   anthropicKey?: string;
   /** Tests only: called inside the final transaction after each step (throw to test the rollback). */
   onStep?: (step: "media-row" | "media-edit") => Promise<void> | void;
-  /** Tests: the AI client for the description. */
+  /** Tests: the AI client for the description and the vision labels. */
   aiClient?: StyleAiDeps["client"];
+  /** F31: pool clips labelled per tick in the background (default 2; 0 = off). */
+  visionPerTick?: number;
 }
 
 export type AutoEditOutcome =
@@ -140,6 +162,113 @@ async function storeMotion(db: Queryable, mediaId: string, p: MotionProfile): Pr
     [mediaId, JSON.stringify(p)],
   );
   if (!upd.rows.length) await db.query(`insert into media_analysis (media_id, summary, model) values ($1, jsonb_build_object('motion', $2::jsonb), 'ffmpeg-motion')`, [mediaId, JSON.stringify(p)]);
+}
+
+/** The newest cached vision labels of a clip made from this file (null = not labelled yet, or another file). */
+export async function cachedVision(db: Queryable, mediaId: string, fileKey: string): Promise<VisionLabels | null> {
+  const { rows } = await db.query(
+    `select summary->'vision' as vision from media_analysis where media_id = $1 and summary ? 'vision' order by created_at desc limit 1`,
+    [mediaId],
+  );
+  return asVisionLabels(rows[0]?.vision, fileKey);
+}
+
+/** Cache labels: merged into the clip's newest analysis row (its other fields kept, the cost added), else a new row. */
+async function storeVision(db: Queryable, mediaId: string, v: VisionLabels): Promise<void> {
+  const upd = await db.query(
+    `update media_analysis set summary = coalesce(summary, '{}'::jsonb) || jsonb_build_object('vision', $2::jsonb), cost_cents = cost_cents + $3
+      where id = (select id from media_analysis where media_id = $1 order by created_at desc limit 1) returning id`,
+    [mediaId, JSON.stringify(v), v.costCents],
+  );
+  if (!upd.rows.length)
+    await db.query(`insert into media_analysis (media_id, summary, model, cost_cents) values ($1, jsonb_build_object('vision', $2::jsonb), $3, $4)`, [mediaId, JSON.stringify(v), v.model, v.costCents]);
+}
+
+/**
+ * A clip's vision labels (F31): the cache for this file, else (with ANTHROPIC_API_KEY) six frames grabbed under the
+ * ffmpeg gate from the library file (already stripped of metadata) and labelled by Haiku, then cached, also when the
+ * reply was unusable (empty frames), so the same file is never asked about twice. null = no key, over the monthly
+ * cap, or the frames couldn't be read: the planner then goes by the motion rhythm alone.
+ */
+export async function ensureVisionLabels(
+  d: AutoEditDeps,
+  clip: { id: string; r2Key: string; durationS: number },
+  path: () => Promise<string>,
+  dir: string,
+): Promise<VisionFrame[] | null> {
+  const cached = await cachedVision(d.db, clip.id, clip.r2Key);
+  if (cached) return cached.frames;
+  if (!d.anthropicKey) return null;
+  const runner = d.runner ?? ffmpegAutoEditRunner;
+  const grab = runner.frames ?? ffmpegAutoEditRunner.frames!;
+  const now = d.now?.() ?? new Date();
+  const empty = (model: string, costCents: number): VisionLabels => ({ v: VISION_VERSION, key: clip.r2Key, model, costCents, frames: [], at: now.toISOString() });
+  let images: VisionFrameImage[];
+  try {
+    const p = await path();
+    images = await withFfmpeg("background", () => grab(p, clip.durationS, dir));
+  } catch (err) {
+    if (err instanceof FixError && err.code === "ffmpeg-missing") return null;
+    // An unreadable file stays unreadable: remembered (no AI was asked), so the background never loops on it.
+    (d.log ?? console.log)(`[auto-edit] vision frames skipped for ${clip.id.slice(0, 8)}: ${err instanceof FixError ? err.message : "error"}`);
+    await storeVision(d.db, clip.id, empty("frames-unreadable", 0));
+    return [];
+  }
+  const r = await labelVisionFrames(images, { apiKey: d.anthropicKey, db: d.db as never, now, client: d.aiClient, blocklist: d.blocklist, log: d.log });
+  // No key, over the cap, or no answer at all: nothing cached, asked again later.
+  if (!r.ok && r.reason !== "invalid") return null;
+  // An answer (even an unusable one, which still cost tokens) is cached: the same file is never asked twice.
+  const labels: VisionLabels = r.ok ? { ...empty(r.model, r.costCents), frames: r.frames } : empty("claude-haiku-5-5", r.costCents);
+  await storeVision(d.db, clip.id, labels);
+  return labels.frames;
+}
+
+/** After a failed background call, background labelling rests this long (edits still ask when they need labels). */
+const VISION_PAUSE_MS = 30 * 60_000;
+let visionPausedUntil = 0;
+
+/**
+ * Background labelling (F31): while a type's rules need windows and AI is set up, label up to `max` auto-pick pool
+ * clips of that type that have no labels for their file yet. Returns how many were labelled.
+ */
+export async function labelPoolVisionOnce(d: AutoEditDeps, max = d.visionPerTick ?? 2): Promise<number> {
+  if (!d.anthropicKey || !d.storage || max <= 0) return 0;
+  const nowMs = (d.now?.() ?? new Date()).getTime();
+  if (nowMs < visionPausedUntil) return 0;
+  const types: StyleType[] = [];
+  for (const t of STYLE_TYPES) if (rulesNeedWindows(await getEditorRules(d.db, t))) types.push(t);
+  if (!types.length) return 0;
+  if (!(await (d.hasFfmpeg ?? (() => hasBinary("ffmpeg")))())) return 0;
+  const pool = (await loadAutoEditPool(d.db, { onlyIds: d.onlyIds })).filter((c) => c.videoType && types.includes(c.videoType));
+  if (!pool.length) return 0;
+  const { rows } = await d.db.query(
+    `select m.id, m.r2_key, m.duration_s from media m
+      where m.id = any($1::uuid[]) and coalesce(m.duration_s, 0) > 0
+        and not exists (select 1 from media_analysis x where x.media_id = m.id and x.summary->'vision'->>'key' = m.r2_key and x.summary->'vision'->>'v' = $2)
+      order by m.created_at desc limit $3`,
+    [pool.map((c) => c.mediaId), String(VISION_VERSION), max],
+  );
+  let n = 0;
+  for (const r of rows as Array<{ id: string; r2_key: string; duration_s: string | number }>) {
+    const tmp = (d.tmpDir ?? (() => mkdtempSync(join(tmpdir(), "autopilot-vision-"))))();
+    try {
+      const local = join(tmp, `clip${extname(r.r2_key) || ".mp4"}`);
+      const frames = await ensureVisionLabels(d, { id: String(r.id), r2Key: r.r2_key, durationS: Number(r.duration_s) }, async () => {
+        await d.storage!.download(r.r2_key, local);
+        return local;
+      }, tmp);
+      if (frames === null) {
+        visionPausedUntil = nowMs + VISION_PAUSE_MS; // over the cap or no answer: rest, then try again
+        break;
+      }
+      n++;
+    } catch (err) {
+      (d.log ?? console.log)(`[auto-edit] vision labels skipped for ${String(r.id).slice(0, 8)}: ${(err as Error)?.name ?? "error"}`);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+  return n;
 }
 
 /** A hook line from a source's analysis (S2, when present) that passes the caption lint; else null. */
@@ -222,10 +351,10 @@ export async function runAutoEditOnce(d: AutoEditDeps): Promise<AutoEditOutcome>
     `update auto_edits set status = 'running', started_at = now()
       where id = (select id from auto_edits where status = 'queued' and ($1::uuid[] is null or id = any($1))
                    order by requested_at for update skip locked limit 1)
-      returning id, video_type, source_ids, style, seed, replaces`,
+      returning id, video_type, source_ids, style, seed, replaces, rules`,
     [only],
   );
-  const job = claimed.rows[0] as { id: string; video_type: StyleType; source_ids: string[]; style: unknown; seed: number; replaces: string | null } | undefined;
+  const job = claimed.rows[0] as { id: string; video_type: StyleType; source_ids: string[]; style: unknown; seed: number; replaces: string | null; rules: unknown } | undefined;
   if (!job) return { kind: "idle" };
   const failed = async (reason: string): Promise<AutoEditOutcome> => {
     await fail(d.db, job.id, reason);
@@ -252,13 +381,15 @@ export async function runAutoEditOnce(d: AutoEditDeps): Promise<AutoEditOutcome>
 
 async function makeEdit(
   d: AutoEditDeps,
-  job: { id: string; video_type: StyleType; source_ids: string[]; style: unknown; seed: number; replaces: string | null },
+  job: { id: string; video_type: StyleType; source_ids: string[]; style: unknown; seed: number; replaces: string | null; rules: unknown },
   failed: (reason: string) => Promise<AutoEditOutcome>,
 ): Promise<AutoEditOutcome> {
   const log = d.log ?? ((l: string) => console.log(l));
   const runner = d.runner ?? ffmpegAutoEditRunner;
   const storage = d.storage!;
   const style = styleOrDefault(job.video_type, job.style);
+  // Requests queued before 0022 carry no rules: none.
+  const rules: EditorRules = rulesOrDefault(job.rules);
   const ids = [...new Set(job.source_ids.map(String))];
   const rows = (
     await d.db.query(
@@ -293,14 +424,18 @@ async function makeEdit(
         await storeMotion(d.db, s.id, prof);
       }
       const dur = Number(s.duration_s);
+      const durationS = Number.isFinite(dur) && dur > 0 ? dur : prof.durationS;
+      // F31: vision labels when the rules need windows (cached per file; none without the key).
+      const vision = rulesNeedWindows(rules) && !rules.avoidSourceIds.includes(s.id) ? await ensureVisionLabels(d, { id: s.id, r2Key: s.r2_key, durationS }, () => fetchClip(s), tmp) : null;
       clips.push({
         mediaId: s.id,
-        durationS: Number.isFinite(dur) && dur > 0 ? dur : prof.durationS,
+        durationS,
         motion: prof.motion,
         luma: prof.luma,
         fps: prof.fps,
         createdAt: new Date(s.recorded_at).toISOString(),
         name: (s.source_path ?? "").split(/[\\/]/).pop() || null,
+        vision,
       });
     }
 
@@ -324,7 +459,7 @@ async function makeEdit(
 
     // 3. Plan.
     const hook = style.hookText.on ? ((await analysisHook(d.db, sources.map((s) => s.id), d.blocklist ?? [])) ?? hookFor(style.type, job.seed, await recentHooks(d.db))) : null;
-    const edl = planAutoEdit({ style, clips, beats, soundId: sound ? String(sound.id) : null, hook, seed: job.seed });
+    const edl = planAutoEdit({ style, clips, beats, soundId: sound ? String(sound.id) : null, hook, seed: job.seed, rules });
     const used = [...new Set(edl.clips.map((c) => c.mediaId))];
     // Clips the plan left out go back to the pool.
     await d.db.query(`update auto_edits set source_ids = $2::uuid[] where id = $1`, [job.id, used]);
@@ -399,7 +534,8 @@ async function makeEdit(
     // After the commit, under the gate (best effort; the backfill tick retries).
     if (row.inserted) await withFfmpeg("background", () => fingerprintNewMedia(d.db, row.id, out, durationS, { fingerprint: d.fingerprint, log, tag: "auto-edit" }));
 
-    log(`[auto-edit] done ${job.id.slice(0, 8)} · ${job.video_type} · ${used.length} clips · ${edl.clips.length} shots · ${r.durationS}s${beats ? " · beat-cut" : ""}`);
+    const ruleTag = [rules.requireReps ? "reps" : "", rules.avoidTransitions ? "no-walking" : ""].filter(Boolean).join("+");
+    log(`[auto-edit] done ${job.id.slice(0, 8)} · ${job.video_type} · ${used.length} clips · ${edl.clips.length} shots · ${r.durationS}s${beats ? " · beat-cut" : ""}${ruleTag ? ` · rules ${ruleTag}` : ""}`);
     return { kind: "done", id: job.id, mediaId: row.id, edl };
   } finally {
     rmSync(tmp, { recursive: true, force: true }); // the job's own temp dir only
@@ -445,9 +581,9 @@ export async function runStyleLearnOnce(d: AutoEditDeps): Promise<StyleLearnOutc
   }
 }
 
-/** One tick: every queued edit (up to DRAIN_MAX), then one learn request. */
-export async function drainAutoEdits(d: AutoEditDeps): Promise<{ done: number; failed: number; learned: number }> {
-  const s = { done: 0, failed: 0, learned: 0 };
+/** One tick: every queued edit (up to DRAIN_MAX), then one learn request, then a few pool clips' vision labels. */
+export async function drainAutoEdits(d: AutoEditDeps): Promise<{ done: number; failed: number; learned: number; labelled: number }> {
+  const s = { done: 0, failed: 0, learned: 0, labelled: 0 };
   for (let i = 0; i < DRAIN_MAX; i++) {
     const r = await runAutoEditOnce(d);
     if (r.kind === "idle") break;
@@ -459,6 +595,8 @@ export async function drainAutoEdits(d: AutoEditDeps): Promise<{ done: number; f
   }
   const l = await runStyleLearnOnce(d);
   if (l.kind !== "idle") s.learned++;
+  // Only when nothing was waiting: an edit never waits behind background labelling.
+  if (s.done + s.failed === 0) s.labelled = await labelPoolVisionOnce(d).catch(() => 0);
   return s;
 }
 

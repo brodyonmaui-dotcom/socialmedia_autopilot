@@ -6,6 +6,8 @@ import {
   EditTextDialog,
   MonthGrid,
   MoveDialog,
+  PastDraftsDialog,
+  PastDraftsNotice,
   PostCard,
   RejectDialog,
   ResetDialog,
@@ -28,12 +30,14 @@ import {
   monthMatrix,
   monthTitle,
   parseCalendarState,
+  pastFixLines,
   stepAnchor,
   viewRange,
   weekCells,
   weekTitle,
 } from "../../lib/calendar/model.js";
 import { previewRescheduleMissed } from "../../lib/calendar/reschedule.js";
+import { previewPastDrafts } from "../../lib/calendar/past-drafts.js";
 import { tomorrowOf } from "../../lib/calendar/plan.js";
 import { loadPostingStatus, postingBanner } from "../../lib/status/posting.js";
 import { fillTimesAction } from "./actions.js";
@@ -47,7 +51,7 @@ const param = (v: string | string[] | undefined) => (typeof v === "string" ? v.s
 /**
  * Calendar (replaces Batches): month / week views, the Day Dialog, and every post action through the
  * existing planTransition gates. All state is in the URL (?view, ?d, ?day, ?edit, ?move, ?reject, ?reset,
- * ?approve=all, ?status=draft, ?rejected=1), so every state is linkable and navigation works without JS.
+ * ?approve=all, ?reschedule, ?fixpast, ?status=draft, ?rejected=1), so every state is linkable and navigation works without JS.
  */
 export default async function CalendarPage({ searchParams }: { searchParams: SearchParams }) {
   await requireSession();
@@ -81,6 +85,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Sea
     reject: (key) => calendarHref(state, { day: state.day, reject: key }),
     reset: (itemId) => calendarHref(state, { day: state.day, reset: itemId }),
     reschedule: (itemId) => calendarHref(state, { day: state.day, reschedule: itemId }),
+    fixPast: (itemId) => calendarHref(state, { day: state.day, fixPast: itemId }),
     handoff: "/platforms/snapchat",
   };
   const dayHref = (day: string) => calendarHref(state, { day });
@@ -97,6 +102,11 @@ export default async function CalendarPage({ searchParams }: { searchParams: Sea
   const reschedule = state.reschedule
     ? await previewRescheduleMissed(pool, state.reschedule === "all" ? "all" : [state.reschedule], now, zone.timeZone)
     : null;
+  // F30: drafts blocked only by their past time. "all" = the Day Dialog's day when open, else the range in view.
+  const dayPast = state.day ? pastFixLines(dayEntries(data.entries, state.day)) : [];
+  const viewPast = pastFixLines(entries);
+  const fixPastIds = state.fixPast === "all" ? (state.day ? dayPast : viewPast).map((l) => l.itemId) : state.fixPast ? [state.fixPast] : [];
+  const fixPast = state.fixPast ? await previewPastDrafts(pool, fixPastIds, now, zone.timeZone) : null;
 
   const nextSlots = moveEntry
     ? await Promise.all(
@@ -144,6 +154,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Sea
           <InlineNotice live>{note}</InlineNotice>
         ) : null}
         <PostingBanner view={postingView} />
+        {state.view === "week" ? <PastDraftsNotice count={viewPast.length} href={calendarHref(state, { fixPast: "all" })} /> : null}
 
         {/* Toolbar: period title, prev / today / next, month | week, filters */}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -231,6 +242,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Sea
           back={back}
           links={links}
           draftsFirst={state.drafts}
+          pastFix={dayPast.length ? { count: dayPast.length, href: calendarHref(state, { day: state.day, fixPast: "all" }) } : undefined}
           emptyAction={
             <ButtonLink href="/library" variant="outline" size="sm">
               Open the library
@@ -260,6 +272,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Sea
       ) : null}
       {state.approveAll ? <ApproveAllDialog closeHref={here} back={here} view={approve} /> : null}
       {reschedule ? <RescheduleDialog closeHref={here} back={here} rows={reschedule} timeZone={zone.timeZone} single={state.reschedule !== "all"} /> : null}
+      {fixPast ? <PastDraftsDialog closeHref={closeToDay} back={closeToDay} rows={fixPast} timeZone={zone.timeZone} single={state.fixPast !== "all"} /> : null}
     </AppFrame>
   );
 }

@@ -49,6 +49,16 @@ export const PATHS = {
 
 export type IconName = keyof typeof PATHS;
 
+/**
+ * Real dots for the "⋯" icons. Their paths are near-zero-length strokes ("M5 12h.01"), which draw ~1.5 px specks that
+ * read as blank (and some browsers drop zero-length subpaths), so the calendar's ⋯ menu looked empty. Drawn as filled
+ * circles on top of the (kept) path.
+ */
+const DOTS: Partial<Record<IconName, Array<[number, number]>>> = {
+  more: [[5, 12], [12, 12], [19, 12]],
+  dots: [[6, 12], [12, 12], [18, 12]],
+};
+
 export function Icon({ name, size = 20, ...rest }: { name: IconName; size?: number } & Omit<SVGProps<SVGSVGElement>, "name">) {
   return (
     <svg
@@ -65,6 +75,7 @@ export function Icon({ name, size = 20, ...rest }: { name: IconName; size?: numb
       {...rest}
     >
       <path d={PATHS[name]} />
+      {DOTS[name]?.map(([cx, cy]) => <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r={1.75} fill="currentColor" stroke="none" />)}
     </svg>
   );
 }
