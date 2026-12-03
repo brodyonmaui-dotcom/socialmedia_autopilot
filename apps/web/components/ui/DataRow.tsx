@@ -110,8 +110,8 @@ export function InlineNotice({
   children: ReactNode;
   href?: string;
   linkLabel?: string;
-  /** A small outline button-link under the text on phones, beside it from sm (e.g. "Reschedule all"). */
-  action?: { label: string; href: string };
+  /** A small outline button-link under the text on phones, beside it from sm (e.g. "Reschedule all"). `scroll: false` keeps the position (URL-driven dialogs). */
+  action?: { label: string; href: string; scroll?: boolean };
   /** role="status" (info) / "alert" (warn, danger) so a post-action note is announced. */
   live?: boolean;
   className?: string;
@@ -126,7 +126,7 @@ export function InlineNotice({
       <Icon name={icon} size={18} className={cx("shrink-0", color)} />
       <p className="min-w-0 flex-1 basis-40 text-[15px] text-ds-text">{children}</p>
       {action && (
-        <ButtonLink href={action.href} variant="outline" size="sm">
+        <ButtonLink href={action.href} scroll={action.scroll} variant="outline" size="sm">
           {action.label}
         </ButtonLink>
       )}

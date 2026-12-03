@@ -188,6 +188,7 @@ const KIND_LABEL: Record<AlertKind, string> = {
   "missed-slot": "Missed post",
   "trial-reels-ready": "Trial reels",
   "duplicate-held": "Duplicate held",
+  "drafts-rolled": "Drafts moved",
 };
 
 export function kindLabel(kind: AlertKind): string {

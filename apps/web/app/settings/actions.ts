@@ -12,6 +12,7 @@ import { writeSettingsAudit } from "../../lib/settings/audit.js";
 import { parseCapsForm, updateCaps } from "../../lib/settings/caps.js";
 import { parseDailyMinForm, setInstagramDailyMin } from "../../lib/settings/daily-min.js";
 import { setAutoDrafts } from "../../lib/settings/auto-drafts.js";
+import { setRollPastDrafts } from "../../lib/settings/roll-past-drafts.js";
 import { setIgTrialReels } from "../../lib/settings/ig-trial.js";
 import { MODE_LABEL, parseModeChange, PINGS, resumeOk } from "../../lib/settings/replies.js";
 
@@ -134,6 +135,22 @@ export async function setAutoDraftsAction(fd: FormData): Promise<void> {
     if (v !== "on" && v !== "off") throw new UserError("unknown setting");
     const { after } = await setAutoDrafts(getPool(), v === "on");
     return after ? "Automatic drafts on. Only clips you filed as Ready are used, and you still approve every post." : "Automatic drafts off.";
+  });
+}
+
+/**
+ * F30 "Move past drafts to the next open slot" (form field on = "on" | "off"), settings.roll_past_drafts, ON by default.
+ * The worker's hourly job moves drafts only; they stay drafts. The audit row is written by setRollPastDrafts.
+ */
+export async function setRollPastDraftsAction(fd: FormData): Promise<void> {
+  await requireSession();
+  await run("past-drafts", async () => {
+    const v = field(fd, "on");
+    if (v !== "on" && v !== "off") throw new UserError("unknown setting");
+    const { after } = await setRollPastDrafts(getPool(), v === "on");
+    return after
+      ? "Past drafts move on their own: once a draft's time has passed, it goes to the next open slot. It stays a draft."
+      : "Past drafts stay where they are. Use Move to next open slot in the calendar.";
   });
 }
 

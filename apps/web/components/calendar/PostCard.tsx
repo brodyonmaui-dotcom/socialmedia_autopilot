@@ -1,8 +1,9 @@
+import Link from "next/link";
 import type { Platform } from "@autopilot/core";
 import { alreadyPostedAction, approveItemsAction } from "../../app/calendar/actions.js";
 import { formatDuration } from "../../lib/batches/view-model.js";
 import { type CardLinks, type Entry, type PlatformEntry, type Tone } from "../../lib/calendar/model.js";
-import { Badge, Chip, cx, Icon, Menu, PLATFORM_NAME, PlatformLogo, type MenuItem } from "../ui/index.js";
+import { Badge, Chip, cx, FOCUS, Icon, Menu, PLATFORM_NAME, PlatformLogo, type MenuItem } from "../ui/index.js";
 import { PostHoverPreview, type PreviewData } from "./PostHoverPreview.js";
 
 const TONE: Record<Tone, "neutral" | "accent" | "warn" | "danger"> = { neutral: "neutral", accent: "accent", warn: "warn", danger: "danger" };
@@ -24,9 +25,9 @@ export function previewOf(e: Entry): PreviewData {
 
 /**
  * The ⋯ menu (same on every surface): "Approve <Platform>" per approvable line (+ "Approve all N on this card"),
- * a disabled "Can't approve <Platform>: <reason>" per blocked draft, "Auto-schedule at nearest slot" per missed
- * post, "Already posted on <Platform>: drop it" per draft/approved line, Edit text / Move… / Reject, Retry or
- * record, Open handoff.
+ * a disabled "Can't approve <Platform>: <reason>" per blocked draft, "Move to next open <Platform> slot" per draft
+ * blocked only by its past time (F30; it stays a draft), "Auto-schedule at nearest slot" per missed post, "Already
+ * posted on <Platform>: drop it" per draft/approved line, Edit text / Move… / Reject, Retry or record, Open handoff.
  */
 export function menuItems(e: Entry, back: string, links: PostCardLinks): MenuItem[] {
   const approvable = e.platforms.filter((p) => p.state === "needs-approval");
@@ -37,6 +38,7 @@ export function menuItems(e: Entry, back: string, links: PostCardLinks): MenuIte
   for (const p of approvable) items.push({ label: `Approve ${PLATFORM_NAME[p.platform]}`, icon: "check", action: approveItemsAction, fields: { back, item: [itemField(p)] } });
   if (approvable.length > 1) items.push({ label: `Approve all ${approvable.length} on this card`, icon: "check", action: approveItemsAction, fields: { back, item: approvable.map(itemField) } });
   for (const p of blocked) items.push({ label: `Can't approve ${PLATFORM_NAME[p.platform]}: ${p.fix ?? "needs a fix"}`, icon: "alert", disabled: true });
+  for (const p of e.platforms) if (p.pastFix) items.push({ label: `Move to next open ${PLATFORM_NAME[p.platform]} slot`, icon: "clock", href: links.fixPast(p.itemId, e.day), scroll: false });
   for (const p of missed) items.push({ label: missed.length > 1 ? `Auto-schedule ${PLATFORM_NAME[p.platform]} at nearest slot` : "Auto-schedule at nearest slot", icon: "clock", href: links.reschedule(p.itemId, e.day), scroll: false });
   for (const p of e.platforms) {
     if (p.canDropPosted) items.push({ label: `Already posted on ${PLATFORM_NAME[p.platform]}: drop it`, icon: "check", action: alreadyPostedAction, fields: { back, itemId: p.itemId } });
@@ -70,6 +72,9 @@ function LineChip({ p }: { p: PlatformEntry }) {
   );
 }
 
+/** A line's inline one-tap action next to its reason: accent text (AA on the card), a 44 px target on phones. */
+const INLINE_ACTION = cx("inline-flex min-h-11 items-center rounded-ds-sm text-[12px] font-semibold text-ds-accent-fg underline-offset-2 hover:underline lg:min-h-8", FOCUS);
+
 /** The one-tap "Already posted: drop it" next to a stuck line's reason (same server action as the ⋯ menu entry). */
 function DropInline({ itemId, platform, back }: { itemId: string; platform: Platform; back: string }) {
   return (
@@ -79,11 +84,23 @@ function DropInline({ itemId, platform, back }: { itemId: string; platform: Plat
       <button
         type="submit"
         aria-label={`Already posted on ${PLATFORM_NAME[platform]}: drop it`}
-        className="inline-flex min-h-8 items-center text-[12px] font-semibold text-ds-accent underline-offset-2 hover:underline focus-visible:underline"
+        className={INLINE_ACTION}
       >
         Already posted: drop it
       </button>
     </form>
+  );
+}
+
+/**
+ * F30: the one-tap "Move to next open slot" next to "time is in the past" (a draft blocked only by its time). Opens
+ * the confirm with the new time (`?fixpast=<itemId>`); the move keeps it a draft.
+ */
+function PastFixInline({ href, platform }: { href: string; platform: Platform }) {
+  return (
+    <Link href={href} scroll={false} aria-label={`Move to next open slot: ${PLATFORM_NAME[platform]}`} className={INLINE_ACTION}>
+      Move to next open slot
+    </Link>
   );
 }
 
@@ -148,6 +165,7 @@ export function PostCard({
               {p.fix && p.state === "needs-fix" ? <span className="text-[12px] text-ds-muted">{p.fix}</span> : null}
               {p.dropInline && p.state !== "needs-fix" ? <span className="text-[12px] text-ds-muted">{p.dropInline}</span> : null}
               {p.dropInline ? <DropInline itemId={p.itemId} platform={p.platform} back={back} /> : null}
+              {p.pastFix ? <PastFixInline href={links.fixPast(p.itemId, e.day)} platform={p.platform} /> : null}
             </li>
           ))}
         </ul>

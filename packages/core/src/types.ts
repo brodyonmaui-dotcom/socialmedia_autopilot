@@ -100,6 +100,7 @@ export const ALERT_KINDS = [
   "missed-slot", // F18: an approved post is > 60 min past its time and was held, not sent (page-only)
   "trial-reels-ready", // F20-F: Instagram reached the follower minimum for trial reels; the toggle is in Settings (pushed, once)
   "duplicate-held", // F26 A: the outbox held an approved post because the same video already went out on that platform (pushed)
+  "drafts-rolled", // F30: the hourly roll-past-drafts job moved unapproved drafts past their time to the next open slots; still drafts (page-only)
 ] as const;
 
 /** F20-F: Instagram trial reels by default. Setting keys + defaults shared by the worker and Settings. */

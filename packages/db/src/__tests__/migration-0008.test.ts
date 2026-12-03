@@ -70,5 +70,8 @@ describe("alert types", () => {
     // F18: missed-slot is a known kind but page-only
     expect(isAlertKind("missed-slot")).toBe(true);
     expect(PUSH_KINDS_DEFAULT).not.toContain("missed-slot");
+    // F30: drafts-rolled (the hourly roll-past-drafts job) is a known kind but page-only
+    expect(isAlertKind("drafts-rolled")).toBe(true);
+    expect(PUSH_KINDS_DEFAULT).not.toContain("drafts-rolled");
   });
 });

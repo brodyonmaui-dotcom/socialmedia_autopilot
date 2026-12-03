@@ -32,7 +32,7 @@ describe("calendar actions without a session", () => {
   it("exports the expected actions", () => {
     expect(exported.map(([n]) => n).sort()).toEqual(
       [
-        "alreadyPostedAction", "approveAllAction", "approveItemsAction", "editTextAction", "fillTimesAction", "igCheckAction", "moveAction", "moveTomorrowAction",
+        "alreadyPostedAction", "approveAllAction", "approveItemsAction", "editTextAction", "fillTimesAction", "igCheckAction", "moveAction", "movePastDraftsAction", "moveTomorrowAction",
         "recordPublishedAction", "rejectItemsAction", "rescheduleMissedAction", "resetCheckedAction",
       ].sort(),
     );

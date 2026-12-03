@@ -96,6 +96,18 @@ export const LINE_TONE: Record<LineState, Tone> = {
   "already-posted": "neutral",
 };
 
+/**
+ * F30: a draft blocked ONLY by its time (every block warning is a time one, and one of them is "time is in the past":
+ * a cap breach on that past day goes away with the move too) gets "Move to next open slot". Moving keeps it a draft.
+ */
+export function isPastFixable(i: Pick<BatchItemView, "status" | "warnings" | "editable" | "scheduledFor">, now: Date): boolean {
+  if (i.status !== "draft" || !i.editable || i.scheduledFor == null) return false;
+  const t = Date.parse(i.scheduledFor);
+  if (!Number.isFinite(t) || t > now.getTime()) return false;
+  const blocks = i.warnings.filter((w) => w.severity === "block");
+  return blocks.some((w) => w.code === "time.past") && blocks.every((w) => w.field === "time");
+}
+
 /** Block warnings a line can be cleared from in one tap with "Already posted on <Platform>: drop it". */
 const DROP_INLINE_CODES: ReadonlySet<Warning["code"]> = new Set<Warning["code"]>(["caption.missing", "duplicate.clip"]);
 
@@ -178,6 +190,8 @@ export interface PlatformEntry {
   fix: string | null;
   /** "Already posted on <Platform>: drop it" applies (a draft or approved line the app still controls). */
   canDropPosted?: boolean;
+  /** F30 "Move to next open slot" applies: a draft blocked only by its past time (isPastFixable). Stays a draft. */
+  pastFix?: boolean;
   /**
    * Show that action inline, with this reason next to it: a needs-fix line blocked by an empty caption/title
    * or a duplicate clip, or an approved line that is a duplicate clip. null otherwise.
@@ -269,6 +283,7 @@ function platformEntry(i: BatchItemView, timeZone: string, now: Date): PlatformE
     fix,
     canDropPosted,
     dropInline,
+    pastFix: isPastFixable(i, now),
     text: { caption: i.caption, title: i.title },
     warnings: i.warnings,
     canApprove: state === "needs-approval",
@@ -387,6 +402,24 @@ export function approveAllView(entries: Entry[]): ApproveAllView {
   const groups = PLATFORMS.filter((pl) => by.has(pl)).map((platform) => ({ platform, lines: by.get(platform)! }));
   return { total: groups.reduce((n, g) => n + g.lines.length, 0), groups, notIncluded };
 }
+
+// ---------------------------------------------------------------- past drafts (F30)
+
+export interface PastFixLine {
+  itemId: string;
+  platform: Platform;
+}
+
+/** Every "Move to next open slot" line in these entries, by time (the Fix past drafts (N) count and its confirm). */
+export function pastFixLines(entries: Entry[]): PastFixLine[] {
+  return entries
+    .flatMap((e) => e.platforms.filter((p) => p.pastFix).map((p) => ({ itemId: p.itemId, platform: p.platform, at: p.scheduledFor ?? "" })))
+    .sort((a, b) => a.at.localeCompare(b.at) || a.itemId.localeCompare(b.itemId))
+    .map(({ itemId, platform }) => ({ itemId, platform }));
+}
+
+/** "Fix past drafts (3)". */
+export const pastFixLabel = (n: number) => `Fix past drafts (${n})`;
 
 /** Day Dialog order: by first time; with `draftsFirst` (`?status=draft`) the entries needing approval come first. */
 export function dayEntries(entries: Entry[], day: string, draftsFirst = false): Entry[] {
@@ -524,6 +557,8 @@ export interface CalendarState {
   approveAll: boolean;
   /** Reschedule-missed confirm: one item id, or "all". */
   reschedule: string | null;
+  /** F30 past-draft confirm (`?fixpast=`): one item id, or "all" = every past draft in view (the Day Dialog's day, else the range). */
+  fixPast: string | null;
 }
 
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
@@ -550,12 +585,13 @@ export function parseCalendarState(sp: Record<string, string | string[] | undefi
     reset: uuid(one(sp.reset)),
     approveAll: one(sp.approve) === "all",
     reschedule: one(sp.reschedule) === "all" ? "all" : uuid(one(sp.reschedule)),
+    fixPast: one(sp.fixpast) === "all" ? "all" : uuid(one(sp.fixpast)),
   };
 }
 
 /** A /calendar URL for `state` with `over` applied. Dialog params are dropped unless given in `over`. */
 export function calendarHref(state: CalendarState, over: Partial<CalendarState> = {}): string {
-  const s: CalendarState = { ...state, day: null, edit: null, move: null, reject: null, reset: null, approveAll: false, reschedule: null, ...over };
+  const s: CalendarState = { ...state, day: null, edit: null, move: null, reject: null, reset: null, approveAll: false, reschedule: null, fixPast: null, ...over };
   const q = new URLSearchParams();
   if (s.view === "week") q.set("view", "week");
   q.set("d", s.d);
@@ -568,6 +604,7 @@ export function calendarHref(state: CalendarState, over: Partial<CalendarState> 
   if (s.reset) q.set("reset", s.reset);
   if (s.approveAll) q.set("approve", "all");
   if (s.reschedule) q.set("reschedule", s.reschedule);
+  if (s.fixPast) q.set("fixpast", s.fixPast);
   return `/calendar?${q.toString()}`;
 }
 
@@ -611,13 +648,15 @@ export interface CardLinks {
   reset: (itemId: string, day?: string | null) => string;
   /** Opens the "Auto-schedule at nearest slot" confirm for one missed post. */
   reschedule: (itemId: string, day?: string | null) => string;
+  /** F30: opens the "Move to next open slot" confirm for one past draft. */
+  fixPast: (itemId: string, day?: string | null) => string;
   handoff: string;
 }
 
 /** Links for cards outside the calendar (Home): each opens its dialog on the calendar week of the post. */
 export function linksFromHome(today: string): CardLinks {
   const state = (day: string | null | undefined): CalendarState => ({
-    view: "week", d: day ?? today, day: null, drafts: false, showRejected: false, edit: null, move: null, reject: null, reset: null, approveAll: false, reschedule: null,
+    view: "week", d: day ?? today, day: null, drafts: false, showRejected: false, edit: null, move: null, reject: null, reset: null, approveAll: false, reschedule: null, fixPast: null,
   });
   const dayOfKey = (key: string) => {
     const d = key.slice(key.lastIndexOf("|") + 1);
@@ -629,6 +668,7 @@ export function linksFromHome(today: string): CardLinks {
     reject: (key) => calendarHref(state(dayOfKey(key)), { reject: key }),
     reset: (itemId, day) => calendarHref(state(day), { reset: itemId }),
     reschedule: (itemId, day) => calendarHref(state(day), { reschedule: itemId }),
+    fixPast: (itemId, day) => calendarHref(state(day), { fixPast: itemId }),
     handoff: "/platforms/snapchat",
   };
 }

@@ -45,6 +45,14 @@ describe("describeAlert", () => {
     expect(d.actions.some((a) => a.kind === "link")).toBe(true);
   });
 
+  it("drafts-rolled (F30): says they are still drafts and opens the drafts in the calendar", () => {
+    const d = describeAlert(view({ kind: "drafts-rolled", source: "all", platform: null, batchId: null, batchItemId: null, message: "Moved 6 drafts you hadn't approved to the next open slots." }), NOW, TZ);
+    expect(d.title).toBe("Drafts you hadn't approved moved to the next open slots");
+    expect(d.body).toContain("Moved 6 drafts");
+    expect(d.why).toMatch(/still drafts/);
+    expect(d.actions).toEqual([{ kind: "link", label: "Open drafts in the calendar", href: "/calendar?status=draft" }]);
+  });
+
   it("reply-ready: comment + draft quote, Approve & send and Open in Inbox", () => {
     const d = describeAlert(view({ kind: "reply-ready", source: "instagram", platform: null, batchId: null, batchItemId: null, commentId: COMMENT, commentPlatform: "instagram", commentText: "Love this!", draftReply: "Thank you!" }), NOW, TZ);
     expect(d.title).toBe("Reply drafted for a comment on Instagram");

@@ -21,6 +21,7 @@ import { blocklistFromEnv, engagementStartupLine, registerEngagementJobs, triage
 import { registerDailyInstagramJob } from "./jobs/daily-instagram.js";
 import { registerWeeklyDraftJob } from "./jobs/weekly-draft.js";
 import { registerIgCatchupJob } from "./jobs/ig-catchup.js";
+import { registerRollPastDraftsJob } from "./jobs/roll-past-drafts.js";
 import { pgFfmpegLock } from "./jobs/ffmpeg-lock.js";
 
 if (process.env.NODE_ENV !== "production") {
@@ -88,6 +89,11 @@ await registerWeeklyDraftJob(boss, pool, timeZone);
 // Daily Instagram top-up (F20 D): 17:00 creator-local, tops tomorrow up to the daily minimum with template-captioned drafts
 // (never approved). Own tables only, so it runs in dry-run too. No zone → not scheduled.
 await registerDailyInstagramJob(boss, pool, timeZone);
+
+// F30 roll-past-drafts: hourly, drafts (status 'draft' only) more than 15 min past their time move to the next open
+// slots and STAY drafts (never approved); one 'drafts-rolled' alert per run that moved anything. Paused by
+// settings.roll_past_drafts = false (default on). Own tables only, so it runs in dry-run too. No zone → not scheduled.
+await registerRollPastDraftsJob(boss, pool, timeZone);
 
 // Own media tables only (nothing is published), so these run in dry-run too.
 const mediaStorage = r2StorageFromEnv(process.env);
