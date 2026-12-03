@@ -59,7 +59,7 @@ export default async function ReviewPage({ searchParams }: { searchParams: Searc
         </InlineNotice>
       ) : null}
       {data === null ? (
-        <InlineNotice tone="danger">Review couldn&apos;t load. If you just deployed, apply migrations 0019 and 0020 (docs/runbooks/migrations.md).</InlineNotice>
+        <InlineNotice tone="danger">Review couldn&apos;t load. If you just deployed, apply migrations 0019, 0020 and 0022 (docs/runbooks/migrations.md).</InlineNotice>
       ) : (
         <>
           <EditJobs initial={data.jobs} />

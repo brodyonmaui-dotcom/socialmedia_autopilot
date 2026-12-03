@@ -1,5 +1,5 @@
 /** Pure helpers for /styles (F27 A2): the form ↔ EditStyle mapping, plain-words bounds, small labels. No DB, no React. */
-import { parseStyle, STYLE_BOUNDS, STYLE_TYPES, type EditStyle, type StyleType } from "@autopilot/media/src/style.js";
+import { HOOK_FONT_LABEL, parseStyle, STYLE_BOUNDS, STYLE_TYPES, type EditStyle, type StyleType } from "@autopilot/media/src/style.js";
 
 export const STYLE_TYPE_LABEL: Record<StyleType, string> = { workout: "Workout", physique: "Physique" };
 
@@ -36,7 +36,12 @@ export interface StyleFormValues {
   hookOn: boolean;
   hookPosition: "top" | "center";
   hookDuration: string;
+  /** F32 font id for the hook text. */
+  hookFont: EditStyle["hookText"]["font"];
 }
+
+/** The hook text's fonts for the picker (F32 ids, plain names). */
+export const HOOK_FONT_OPTIONS = STYLE_BOUNDS.hookFonts.map((id) => ({ id, label: HOOK_FONT_LABEL[id] }));
 
 const n = (x: number) => String(Number(x.toFixed(2)));
 const pct = (x: number) => String(Math.round(x * 100));
@@ -60,6 +65,7 @@ export function formValues(s: EditStyle): StyleFormValues {
     hookOn: s.hookText.on,
     hookPosition: s.hookText.position,
     hookDuration: n(s.hookText.durationS),
+    hookFont: s.hookText.font ?? "classic",
   };
 }
 
@@ -102,7 +108,7 @@ export function styleFromForm(type: StyleType, get: Get): { ok: true; style: Edi
     speed: f.speed,
     originalVolume: f.originalVolumePct! / 100,
     music,
-    hookText: { on: get("hookOn") === "on", position: get("hookPosition") === "center" ? "center" : "top", durationS: f.hookDuration },
+    hookText: { on: get("hookOn") === "on", position: get("hookPosition") === "center" ? "center" : "top", durationS: f.hookDuration, font: get("hookFont") || "classic" },
     fit: get("fit") === "fit" ? "fit" : "fill",
   });
 }

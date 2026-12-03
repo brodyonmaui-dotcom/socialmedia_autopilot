@@ -11,3 +11,5 @@ export * from "./settings.js";
 export * from "./refresh.js";
 export * from "./fixture.js";
 export * from "./style-ai.js";
+export * from "./feedback-ai.js";
+export * from "./vision-ai.js";

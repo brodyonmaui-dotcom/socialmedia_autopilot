@@ -4,7 +4,7 @@ import { useState, type ReactNode } from "react";
 import { useFormStatus } from "react-dom";
 import type { EditStyle } from "@autopilot/media/src/style.js";
 import { saveStyleAction } from "../../app/styles/actions.js";
-import { beatNote, BOUNDS_TEXT, formValues, STYLE_TYPE_LABEL } from "../../lib/styles/form.js";
+import { beatNote, BOUNDS_TEXT, formValues, HOOK_FONT_OPTIONS, STYLE_TYPE_LABEL } from "../../lib/styles/form.js";
 import { Button, InlineNotice, Input, Select, Toggle } from "../ui/index.js";
 
 function Save() {
@@ -98,10 +98,18 @@ export function StyleForm({ style, sounds }: { style: EditStyle; sounds: Array<{
           </Select>
           <Input label="Shown for (s)" name="hookDuration" defaultValue={v.hookDuration} type="number" inputMode="decimal" step="any" disabled={!hook} helper={BOUNDS_TEXT.hook} />
         </div>
+        <Select label="Text font" name="hookFont" defaultValue={v.hookFont} disabled={!hook} helper="Instagram-style lettering. Studio shows each font.">
+          {HOOK_FONT_OPTIONS.map((f) => (
+            <option key={f.id} value={f.id}>
+              {f.label}
+            </option>
+          ))}
+        </Select>
         {!hook ? (
           <>
             <input type="hidden" name="hookPosition" value={v.hookPosition} />
             <input type="hidden" name="hookDuration" value={v.hookDuration} />
+            <input type="hidden" name="hookFont" value={v.hookFont} />
           </>
         ) : null}
       </Group>

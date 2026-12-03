@@ -13,6 +13,9 @@ const m = vi.hoisted(() => ({
   queueAutoEdit: vi.fn(),
   approveAndSchedule: vi.fn(),
   redirect: vi.fn(),
+  feedbackContext: vi.fn(),
+  redoWithFeedback: vi.fn(),
+  interpretFeedback: vi.fn(),
 }));
 
 vi.mock("../../../lib/auth/require.js", () => ({ requireSession: m.requireSession }));
@@ -20,7 +23,11 @@ vi.mock("../../../lib/db.js", () => ({ getPool: m.getPool }));
 vi.mock("next/navigation", () => ({ redirect: m.redirect }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@autopilot/db", () => ({ applyCreatorLifecycle: m.applyCreatorLifecycle }));
-vi.mock("@autopilot/media/src/auto-edit-store.js", () => ({
+vi.mock("@autopilot/research", () => ({ interpretFeedback: m.interpretFeedback, blocklistFromEnv: () => [] }));
+vi.mock("@autopilot/media/src/auto-edit-store.js", async () => ({
+  ...(await vi.importActual<object>("@autopilot/media/src/feedback.js")),
+  feedbackContext: m.feedbackContext,
+  redoWithFeedback: m.redoWithFeedback,
   listReviewItems: m.listReviewItems,
   redoAutoEdit: m.redoAutoEdit,
   discardAutoEdit: m.discardAutoEdit,
@@ -51,6 +58,7 @@ describe("review actions", () => {
     const calls = [
       actions.approveReviewAction(form({ mediaId: ID, platform: "instagram" })),
       actions.redoReviewAction(ID),
+      actions.redoWithFeedbackAction(ID, { feedback: "x", chips: ["reps"], remember: true }),
       actions.discardReviewAction(ID),
       actions.pollEditsAction([ID]),
       actions.judgeCaptionAction("x"),
@@ -107,6 +115,33 @@ describe("review actions", () => {
     m.discardAutoEdit.mockResolvedValue({ ok: false, error: "Already gone." });
     expect(await actions.discardReviewAction(ID)).toEqual({ ok: false, error: "Already gone." });
     expect(await actions.redoReviewAction("bad")).toMatchObject({ ok: false });
+  });
+
+  it("redo with feedback: reads it with the video's context, queues with Remember (default on), answers in plain words", async () => {
+    const ctx = { ok: true, autoEditId: "a1", type: "workout", style: { type: "workout" }, rules: { requireReps: false }, context: { shotSources: [] } };
+    m.feedbackContext.mockResolvedValue(ctx);
+    m.interpretFeedback.mockResolvedValue({ styleChanges: {}, rules: { requireReps: true }, note: "Show the reps", source: "keywords", reason: null });
+    m.redoWithFeedback.mockResolvedValue({ ok: true, id: "j2", existing: false, remembered: true, summary: ["Only moments where you're doing reps"] });
+    const r = await actions.redoWithFeedbackAction(ID, { feedback: " Show the reps ", chips: ["reps", "bogus"] });
+    expect(r).toMatchObject({ ok: true, id: "j2" });
+    expect((r as { note: string }).note).toMatch(/^Making a new version.*Only moments where you're doing reps.*remember/);
+    expect(m.interpretFeedback.mock.calls[0]![0]).toMatchObject({ feedback: "Show the reps", chips: ["reps"], type: "workout" });
+    expect(m.redoWithFeedback.mock.calls[0]![1]).toMatchObject({ mediaId: ID, feedback: "Show the reps", chips: ["reps"], remember: true, interpretation: { rules: { requireReps: true } } });
+    await actions.redoWithFeedbackAction(ID, { chips: [], remember: false });
+    expect(m.interpretFeedback).toHaveBeenCalledTimes(1); // nothing to read: a plain redo
+    expect(m.redoWithFeedback.mock.calls[1]![1]).toMatchObject({ remember: false, interpretation: null });
+  });
+
+  it("redo with feedback: refuses too-long text and videos that can't be redone; a crash is a fixed message", async () => {
+    expect(await actions.redoWithFeedbackAction(ID, { feedback: "x".repeat(501) })).toMatchObject({ ok: false, error: expect.stringMatching(/500/) });
+    expect(await actions.redoWithFeedbackAction("nope", {})).toMatchObject({ ok: false });
+    m.feedbackContext.mockResolvedValue({ ok: false, error: "Only auto edits can be redone. Open it in Studio instead." });
+    expect(await actions.redoWithFeedbackAction(ID, { feedback: "faster" })).toEqual({ ok: false, error: "Only auto edits can be redone. Open it in Studio instead." });
+    expect(m.redoWithFeedback).not.toHaveBeenCalled();
+    m.feedbackContext.mockRejectedValue(new Error("password=hunter2"));
+    const r = await actions.redoWithFeedbackAction(ID, { feedback: "faster" });
+    expect(r).toMatchObject({ ok: false });
+    expect(JSON.stringify(r)).not.toContain("hunter2");
   });
 
   it("Library 'Make an edit': queues manual origin with the chosen type and redirects to Review with a note", async () => {

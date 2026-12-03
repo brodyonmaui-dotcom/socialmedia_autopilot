@@ -8,12 +8,21 @@
  *     and a beat grid every cut, and the end, sits on a beat (snapped to the 30 fps frame grid).
  *  3. Shots are shared out over the clips in order; inside a clip each shot takes the best window of its stretch of
  *     the clip (action: most motion = the reps; steady: least motion, then best lit = the pose), in clip order.
- *  4. Hook text from the start, the sound + volumes from the style, cover = the peak-motion (action) or the
- *     best-lit (steady) frame of the edit.
+ *  4. Hook text from the start (in the style's font), the sound + volumes from the style, cover = the peak-motion
+ *     (action) or the best-lit (steady) frame of the edit.
+ *
+ * Editor rules (F31, feedback.ts): with `requireReps` / `avoidTransitions` each clip is first cut down to the stretches
+ * the rules allow (periodicity.ts: periodic motion = reps, aperiodic + high = walking; vision labels when cached:
+ * no "walking"/"setup" frame), and those stretches are planned like clips of their own. Too little allowed footage
+ * makes the edit shorter, down to lengthS[0], or fails in plain words; it never pads with what the rules left out.
+ * `avoidSourceIds` drops those clips. Without rules the plan is exactly the F27 one.
  */
 import { EDL_LIMITS, parseEdl, type Edl, type EdlClip, type EdlSpeed } from "./edl.js";
 import { seededRandom } from "./edit-hooks.js";
+import { DEFAULT_EDITOR_RULES, mergeRules, rulesActive, rulesNeedWindows, type EditorRules } from "./feedback.js";
+import { classifyMotion, trueRuns } from "./periodicity.js";
 import type { EditStyle } from "./style.js";
+import { visionBlockedMask, visionRepMask, type VisionActivity, type VisionFrame } from "./vision.js";
 
 export interface AutoEditClip {
   mediaId: string;
@@ -27,6 +36,8 @@ export interface AutoEditClip {
   /** Recording order: media created_at (ISO), then the file name. */
   createdAt?: string | null;
   name?: string | null;
+  /** Cached vision labels of the clip (vision.ts), when the rules needed them and AI is set up. */
+  vision?: readonly VisionFrame[] | null;
 }
 
 export interface AutoEditPlanInput {
@@ -38,6 +49,8 @@ export interface AutoEditPlanInput {
   soundId?: string | null;
   hook?: string | null;
   seed: number;
+  /** What the editor has learned for the type (feedback.ts); absent = none. */
+  rules?: Partial<EditorRules> | null;
 }
 
 /** Why a plan couldn't be made, in plain words (stored as the auto edit's error). */
@@ -283,6 +296,56 @@ function pickWindows(c: Prepared, srcLens: number[], pick: EditStyle["pick"], rn
   return starts;
 }
 
+/** Action score of one stretch: the 90th percentile motion inside it (steady: the clip scorer, already span-bound). */
+function segmentScore(c: Prepared, pick: EditStyle["pick"], shotS: number): number {
+  if (pick !== "action") return clipScore(c, pick, shotS);
+  const a = Math.max(0, Math.floor(c.lo * c.fps));
+  const b = Math.min(c.motion.length, Math.max(a + 1, Math.ceil(c.hi * c.fps)));
+  const s = c.motion.slice(a, b).sort((x, y) => x - y);
+  return s[Math.floor(0.9 * (s.length - 1))] ?? 0;
+}
+
+/**
+ * The stretches of a clip the rules allow, in seconds inside [lo, hi] (pure). requireReps: periodic, moving motion in
+ * a run of at least minRepWindowS, or within a second of a frame vision labelled "rep"; never within reach of a
+ * "walking"/"setup" frame. avoidTransitions: no aperiodic, high motion, no "walking" frame.
+ */
+export function allowedSegments(
+  c: { motion: readonly number[]; fps: number; lo: number; hi: number; vision?: readonly VisionFrame[] | null },
+  rules: EditorRules,
+  minSegS: number,
+): Array<[number, number]> {
+  const n = c.motion.length;
+  const cls = classifyMotion(c.motion, c.fps, { minRepWindowS: rules.minRepWindowS });
+  const frames = c.vision ?? null;
+  const visRep = frames?.length ? visionRepMask(frames, n, c.fps) : null;
+  const kinds: VisionActivity[] = rules.requireReps ? ["walking", "setup"] : ["walking"];
+  const blocked = frames?.length ? visionBlockedMask(frames, n, c.fps, kinds) : null;
+  const ok = c.motion.map((_, i) => {
+    if (rules.requireReps && !(cls.rep[i] || visRep?.[i])) return false;
+    if (rules.avoidTransitions && cls.transition[i]) return false;
+    return !blocked?.[i];
+  });
+  const out: Array<[number, number]> = [];
+  for (const [a, b] of trueRuns(ok)) {
+    const lo = Math.max(c.lo, a / c.fps);
+    const hi = Math.min(c.hi, b / c.fps);
+    if (hi - lo >= minSegS - 1e-9) out.push([r3(lo), r3(hi)]);
+  }
+  return out;
+}
+
+/** The plain reason when the rules leave too little footage. */
+function rulesShortError(rules: EditorRules, style: EditStyle, foundS: number): AutoEditPlanError {
+  const found = foundS > 0 ? ` (about ${Math.floor(foundS)} seconds found)` : "";
+  const need = `a ${Number(style.lengthS[0].toFixed(1))}-second edit`;
+  return new AutoEditPlanError(
+    rules.requireReps
+      ? `Not enough reps found in these clips for ${need}${found}. Add clips with more sets in them, or lower the style's shortest length.`
+      : `Not enough footage left once the walking between machines is cut out, for ${need}${found}. Add more clips, or lower the style's shortest length.`,
+  );
+}
+
 /** Plans one edit. Throws AutoEditPlanError in plain words when the clips can't make one. */
 export function planAutoEdit(input: AutoEditPlanInput): Edl {
   const { style } = input;
@@ -300,13 +363,45 @@ export function planAutoEdit(input: AutoEditPlanInput): Edl {
     })
     .filter((c) => c.motion.length > 1 && c.motion.length === c.luma.length && c.hi - c.lo >= Math.max(0.5, shotLo * speed * 0.5));
   if (!usable.length) throw new AutoEditPlanError("None of these clips is long enough to use.");
-  for (const c of usable) c.score = clipScore(c, style.pick, Math.min(shotLo * speed, c.hi - c.lo));
-  let chosen = usable;
-  if (usable.length > style.maxClips) {
-    chosen = [...usable]
-      .sort((a, b) => b.score * (1 + (rng() - 0.5) * 0.1) - a.score * (1 + (rng() - 0.5) * 0.1) || a.order - b.order)
-      .slice(0, style.maxClips)
-      .sort((a, b) => a.order - b.order);
+  const rules: EditorRules | null = input.rules ? mergeRules(DEFAULT_EDITOR_RULES, input.rules) : null;
+  const windowRules = !!rules && rulesNeedWindows(rules);
+  let pool = usable;
+  if (rules && rulesActive(rules) && rules.avoidSourceIds.length) {
+    const avoid = new Set(rules.avoidSourceIds);
+    pool = usable.filter((c) => !avoid.has(c.mediaId.toLowerCase()));
+    if (!pool.length) throw new AutoEditPlanError("Every clip here is one you asked the editor to leave out. Pick other clips.");
+  }
+  let chosen: Prepared[];
+  if (rules && windowRules) {
+    // F31: each clip cut down to the stretches the rules allow; the best maxClips clips (by their best stretch) kept.
+    const minSeg = Math.max(0.5, shotLo * speed * 0.5, rules.requireReps ? rules.minRepWindowS : 0);
+    const perClip = pool
+      .map((c) => {
+        const segs = allowedSegments(c, rules, minSeg).map((seg) => ({ ...c, lo: seg[0], hi: seg[1] }));
+        for (const sg of segs) sg.score = segmentScore(sg, style.pick, Math.min(shotLo * speed, sg.hi - sg.lo));
+        return { c, segs, best: Math.max(-Infinity, ...segs.map((sg) => sg.score)) };
+      })
+      .filter((x) => x.segs.length);
+    if (!perClip.length) throw rulesShortError(rules, style, 0);
+    let keep = perClip;
+    if (perClip.length > style.maxClips) {
+      keep = [...perClip]
+        .sort((a, b) => b.best * (1 + (rng() - 0.5) * 0.1) - a.best * (1 + (rng() - 0.5) * 0.1) || a.c.order - b.c.order)
+        .slice(0, style.maxClips)
+        .sort((a, b) => a.c.order - b.c.order);
+    }
+    chosen = keep.flatMap((x) => x.segs).map((sg, order) => ({ ...sg, order }));
+    const found = chosen.reduce((sum, c) => sum + (c.hi - c.lo) / speed, 0);
+    if (found * 0.92 < style.lengthS[0] - 1e-6) throw rulesShortError(rules, style, found);
+  } else {
+    for (const c of pool) c.score = clipScore(c, style.pick, Math.min(shotLo * speed, c.hi - c.lo));
+    chosen = pool;
+    if (pool.length > style.maxClips) {
+      chosen = [...pool]
+        .sort((a, b) => b.score * (1 + (rng() - 0.5) * 0.1) - a.score * (1 + (rng() - 0.5) * 0.1) || a.order - b.order)
+        .slice(0, style.maxClips)
+        .sort((a, b) => a.order - b.order);
+    }
   }
 
   // 2. Sound and beats (output timeline: the sound is read from offsetS, which is its first beat when early).
@@ -401,13 +496,15 @@ export function planAutoEdit(input: AutoEditPlanInput): Edl {
 
   // 5. Hook text, sound, cover.
   const total = cum;
+  // The rules never pad: a plan that came out under the style's shortest length (allowing a beat) fails instead.
+  if (rules && windowRules && total < style.lengthS[0] - 0.75) throw rulesShortError(rules, style, total);
   const texts: Edl["texts"] = [];
   const hook = (input.hook ?? "").replace(/\s+/g, " ").trim();
   if (style.hookText.on && hook) {
     const words = hook.split(" ");
     let text = "";
     for (const w of words) if ([...`${text} ${w}`.trim()].length <= EDL_LIMITS.maxTextChars) text = `${text} ${w}`.trim();
-    if (text) texts.push({ text, startS: 0, endS: r3(Math.min(style.hookText.durationS, total)), position: style.hookText.position, style: "bold" });
+    if (text) texts.push({ text, startS: 0, endS: r3(Math.min(style.hookText.durationS, total)), position: style.hookText.position, style: "bold", font: style.hookText.font ?? "classic" });
   }
   let coverS: number | null = null;
   let bestV = -Infinity;

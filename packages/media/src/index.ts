@@ -23,3 +23,7 @@ export * from "./autoedit.js";
 export * from "./sessions.js";
 export * from "./style-learn.js";
 export * from "./auto-edit-store.js";
+export * from "./periodicity.js";
+export * from "./vision.js";
+export * from "./vision-frames.js";
+export * from "./feedback.js";

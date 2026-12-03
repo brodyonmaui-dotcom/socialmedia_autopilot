@@ -1,0 +1,31 @@
+/**
+ * Pure helpers for the Redo sheet on /review (F31): the chips, the counter and the note after a tap. No DB, no React.
+ * The chip list comes from packages/media feedback.ts (via auto-edit-store, the only media file the web may import
+ * for this), so the sheet and the interpretation always agree.
+ */
+import { FEEDBACK_CHIPS, FEEDBACK_MAX_CHARS, type FeedbackChipId } from "@autopilot/media/src/auto-edit-store.js";
+
+export const REDO_CHIPS: ReadonlyArray<{ id: FeedbackChipId; label: string }> = FEEDBACK_CHIPS;
+export const REDO_MAX_CHARS = FEEDBACK_MAX_CHARS;
+export const REDO_PLACEHOLDER = "For example: show the actual sets, skip me walking to the next machine.";
+
+/** Toggles one chip, keeping the sheet's order (pure). */
+export function toggleChip(list: readonly FeedbackChipId[], id: FeedbackChipId): FeedbackChipId[] {
+  const on = !list.includes(id);
+  return REDO_CHIPS.map((c) => c.id).filter((c) => (c === id ? on : list.includes(c)));
+}
+
+/** "120/500" under the box; null until something is typed. */
+export function charCount(text: string): string | null {
+  const n = [...text].length;
+  return n ? `${n}/${REDO_MAX_CHARS}` : null;
+}
+
+/** The line shown on the card after Redo (pure). */
+export function redoNote(r: { existing: boolean; remembered: boolean; summary: readonly string[]; notes?: readonly string[] }): string {
+  if (r.existing) return "A new version is already being made. It shows up here when it's done.";
+  const what = r.summary.length ? ` Changes: ${r.summary.join(" · ")}.` : "";
+  const kept = r.remembered ? " Future edits will remember this." : "";
+  const extra = r.notes?.length ? ` ${r.notes.join(" ")}` : "";
+  return `Making a new version. It shows up here when it's done.${what}${kept}${extra}`;
+}

@@ -1,7 +1,21 @@
 "use server";
 
 import { applyCreatorLifecycle } from "@autopilot/db";
-import { autoEditStatus, discardAutoEdit, listReviewItems, previewAutoPick, queueAutoEdit, queueAutoPick, redoAutoEdit, type AutoEditJob, type AutoPickPreview } from "@autopilot/media/src/auto-edit-store.js";
+import {
+  autoEditStatus,
+  discardAutoEdit,
+  feedbackContext,
+  listReviewItems,
+  parseFeedbackInput,
+  previewAutoPick,
+  queueAutoEdit,
+  queueAutoPick,
+  redoAutoEdit,
+  redoWithFeedback,
+  type AutoEditJob,
+  type AutoPickPreview,
+} from "@autopilot/media/src/auto-edit-store.js";
+import { blocklistFromEnv, interpretFeedback } from "@autopilot/research";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireSession } from "../../lib/auth/require.js";
@@ -11,6 +25,7 @@ import type { ClipText } from "../../lib/library/add-to-calendar.js";
 import { approveAndSchedule, scheduleNote } from "../../lib/library/approve-and-schedule.js";
 import { isUuid } from "../../lib/library/data.js";
 import { judgeCaption } from "../../lib/review/load.js";
+import { redoNote } from "../../lib/review/redo.js";
 import { parseApproveInput } from "../../lib/review/view.js";
 
 /**
@@ -68,6 +83,38 @@ export async function redoReviewAction(mediaId: string): Promise<Result<{ id: st
     return r.ok ? { ok: true, id: r.id } : { ok: false, error: r.error };
   } catch (err) {
     console.error(`review redo failed: ${(err as Error).name}`);
+    return { ok: false, error: FAILED };
+  }
+}
+
+/**
+ * F31 Redo with feedback: the words (≤ 500 characters) and chips are read (Haiku when ANTHROPIC_API_KEY is set,
+ * else keywords; on any AI failure only the chips), then the redo is queued with them. "Remember" (default on) also
+ * saves the changes to the type, with the settings audit. The new edit lands in Review like every other.
+ */
+export async function redoWithFeedbackAction(mediaId: string, input: { feedback?: string; chips?: string[]; remember?: boolean }): Promise<Result<{ id: string; note: string }>> {
+  await requireSession();
+  if (!isUuid(mediaId)) return { ok: false, error: "That video wasn't found." };
+  const fb = parseFeedbackInput({ feedback: input?.feedback, chips: input?.chips });
+  if (!fb.ok) return fb;
+  try {
+    const pool = getPool();
+    const ctx = await feedbackContext(pool, mediaId);
+    if (!ctx.ok) return { ok: false, error: ctx.error };
+    const interp =
+      fb.feedback || fb.chips.length
+        ? await interpretFeedback(
+            { feedback: fb.feedback, chips: fb.chips, style: ctx.style, rules: ctx.rules, type: ctx.type, context: ctx.context },
+            { apiKey: process.env.ANTHROPIC_API_KEY?.trim() || undefined, db: pool, blocklist: blocklistFromEnv(process.env) },
+          )
+        : null;
+    const r = await redoWithFeedback(pool, { mediaId, feedback: fb.feedback, chips: fb.chips, interpretation: interp, remember: input?.remember !== false });
+    refresh();
+    if (!r.ok) return { ok: false, error: r.error };
+    const notes = [...(interp?.skipped ?? []), ...(interp?.reason ? [interp.reason] : [])];
+    return { ok: true, id: r.id, note: redoNote({ existing: r.existing, remembered: r.remembered, summary: r.summary, notes }) };
+  } catch (err) {
+    console.error(`review redo-feedback failed: ${(err as Error).name}`);
     return { ok: false, error: FAILED };
   }
 }

@@ -1,5 +1,6 @@
 import { AppFrame } from "../../components/AppFrame.js";
 import { loadFrameCounts } from "../../components/frame-counts.js";
+import { LearnedPanel } from "../../components/styles/LearnedPanel.js";
 import { LearnPanel } from "../../components/styles/LearnPanel.js";
 import { RefinePanel } from "../../components/styles/RefinePanel.js";
 import { StyleForm } from "../../components/styles/StyleForm.js";
@@ -54,13 +55,16 @@ export default async function StylesPage({ searchParams }: { searchParams: Searc
         </InlineNotice>
       ) : null}
       {d === null ? (
-        <InlineNotice tone="danger">Styles couldn&apos;t load. If you just deployed, apply migration 0020 (docs/runbooks/migrations.md).</InlineNotice>
+        <InlineNotice tone="danger">Styles couldn&apos;t load. If you just deployed, apply migrations 0020 and 0022 (docs/runbooks/migrations.md).</InlineNotice>
       ) : (
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-12 lg:gap-4">
           <Card title={`${name} style`} titleId="style" subtitle="The settings every new edit follows." className="lg:col-span-7" key={`form-${type}`}>
             <StyleForm key={`${type}-${JSON.stringify(d.style)}`} style={d.style} sounds={d.sounds} />
           </Card>
           <div className="flex flex-col gap-3 lg:col-span-5 lg:gap-4 [&>section]:h-auto [&>section]:shrink-0">
+            <Card title="What the editor has learned" titleId="learned" subtitle="From your Redo feedback. Remove anything that's wrong.">
+              <LearnedPanel key={`learned-${type}`} type={type} learned={d.learned} />
+            </Card>
             <Card title="Learn from examples" titleId="learn" subtitle="Show it videos you like.">
               <LearnPanel key={`learn-${type}`} type={type} learn={d.learn} candidates={d.candidates} />
             </Card>

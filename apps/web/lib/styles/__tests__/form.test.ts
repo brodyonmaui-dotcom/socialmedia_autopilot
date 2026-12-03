@@ -1,6 +1,6 @@
 import { DEFAULT_STYLES } from "@autopilot/media/src/style.js";
 import { describe, expect, it } from "vitest";
-import { beatNote, formValues, learnPhase, parseTopUp, styleFromForm, topUpText, typeFromParam } from "../form.js";
+import { beatNote, formValues, HOOK_FONT_OPTIONS, learnPhase, parseTopUp, styleFromForm, topUpText, typeFromParam } from "../form.js";
 
 const getter = (o: Record<string, string>) => (k: string) => o[k] ?? null;
 const base = (type: "workout" | "physique" = "workout") => {
@@ -33,6 +33,12 @@ describe("formValues ↔ styleFromForm", () => {
     expect(styleFromForm("workout", getter({ ...base(), lengthMin: "30", lengthMax: "20" })).ok).toBe(false);
     expect(styleFromForm("workout", getter({ ...base(), maxClips: "13" }))).toMatchObject({ ok: false, error: expect.stringContaining("1 to 12") });
     expect(styleFromForm("workout", getter({ ...base(), speed: "2" }))).toMatchObject({ ok: false, error: "Speed must be 0.75×, 1× or 1.25×." });
+  });
+  it("the hook font: kept, defaulted to classic, refused when unknown", () => {
+    expect(styleFromForm("workout", getter({ ...base(), hookFont: "neon" }))).toMatchObject({ ok: true, style: { hookText: { font: "neon" } } });
+    expect(styleFromForm("workout", getter({ ...base(), hookFont: "" }))).toMatchObject({ ok: true, style: { hookText: { font: "classic" } } });
+    expect(styleFromForm("workout", getter({ ...base(), hookFont: "comic" }))).toEqual({ ok: false, error: "Pick a text font from the list." });
+    expect(HOOK_FONT_OPTIONS.map((f) => f.id)).toEqual(["classic", "modern", "strong", "typewriter", "neon", "serif"]);
   });
   it("accepts a decimal comma", () => {
     expect(styleFromForm("workout", getter({ ...base(), shotMin: "0,8" }))).toMatchObject({ ok: true, style: { shotS: [0.8, 2.2] } });

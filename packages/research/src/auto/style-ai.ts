@@ -99,7 +99,8 @@ export function styleFromReply(current: EditStyle, r: RefineReply): { ok: true; 
     speed: r.speed,
     originalVolume: r.originalVolume,
     music: r.musicMode === "library" ? { mode: "library", soundId, volume: r.musicVolume } : { mode: r.musicMode },
-    hookText: { on: r.hookOn, position: r.hookPosition, durationS: r.hookDurationS },
+    // The font isn't one of the AI's settings (F31/F32): it always stays the creator's choice.
+    hookText: { on: r.hookOn, position: r.hookPosition, durationS: r.hookDurationS, font: current.hookText.font },
     fit: r.fit,
   });
 }
