@@ -32,11 +32,18 @@ and approves nothing: the export shows up in **Ready to post**, where you watch 
 
 ## Worker image
 
-`apps/worker/Dockerfile` installs `font-dejavu` (Alpine) for the text. Default font:
-`/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf` (and `DejaVuSans.ttf` for plain). To use another TTF, set the env
-names `STUDIO_FONT_PATH` (bold) and optionally `STUDIO_FONT_PLAIN_PATH` in `.env`, then
-`docker compose up -d --build` in `infra/`. A missing font fails the export in plain words ("The text font is
-missing in the worker").
+Text fonts (F32) are six open-licensed lookalikes of Instagram's text styles, shipped in `assets/fonts/` (OFL, see
+`assets/fonts/README.md`): classic (Poppins), modern (Bebas Neue), strong (Anton), typewriter (Courier Prime), neon
+(Pacifico, with a glow pass), serif (DM Serif Display). `apps/worker/Dockerfile` copies them to `/app/assets/fonts`;
+`packages/media/src/edl-run.ts` maps font id to file (`STUDIO_FONT_FILES`). Override the folder with `STUDIO_FONT_DIR`.
+The web preview loads the same TTFs from `apps/web/public/fonts/` (a byte-identical copy, checked by a test; update
+both when a font changes) via `components/studio/studio-fonts.css`. A text without a font renders as classic.
+
+`apps/worker/Dockerfile` also installs `font-dejavu` (Alpine) as the fallback: if a shipped font file is missing the
+text falls back to `/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf` (and `DejaVuSans.ttf` for plain). Override that pair
+with `STUDIO_FONT_PATH` (bold) and optionally `STUDIO_FONT_PLAIN_PATH` in `.env`, then
+`docker compose up -d --build` in `infra/`. With neither the fonts nor DejaVu the export fails in plain words ("The
+text font is missing in the worker").
 
 ## When an export fails
 

@@ -1,0 +1,10 @@
+/* F32: the Studio text fonts, the same TTFs the worker renders with (assets/fonts, copied to public/fonts; OFL, see
+   public/fonts/OFL-*.txt). The URL carries the app basePath (/app) because next does not rewrite url() in CSS. */
+@font-face { font-family: "AP Classic"; src: url("/app/fonts/Poppins-Regular.ttf") format("truetype"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "AP Classic"; src: url("/app/fonts/Poppins-Bold.ttf") format("truetype"); font-weight: 700; font-style: normal; font-display: swap; }
+@font-face { font-family: "AP Modern"; src: url("/app/fonts/BebasNeue-Regular.ttf") format("truetype"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "AP Strong"; src: url("/app/fonts/Anton-Regular.ttf") format("truetype"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "AP Typewriter"; src: url("/app/fonts/CourierPrime-Regular.ttf") format("truetype"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "AP Typewriter"; src: url("/app/fonts/CourierPrime-Bold.ttf") format("truetype"); font-weight: 700; font-style: normal; font-display: swap; }
+@font-face { font-family: "AP Neon"; src: url("/app/fonts/Pacifico-Regular.ttf") format("truetype"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "AP Serif"; src: url("/app/fonts/DMSerifDisplay-Regular.ttf") format("truetype"); font-weight: 400; font-style: normal; font-display: swap; }
