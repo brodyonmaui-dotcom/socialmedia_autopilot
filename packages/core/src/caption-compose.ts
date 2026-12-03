@@ -53,6 +53,50 @@ export function maxSimilarity(caption: string, recent: Iterable<string>): number
   return max;
 }
 
+/**
+ * F33: what an auto-edit template's caption leads with (docs/voice.md voice; docs/design/F33.md "Captions"):
+ *  - split breakdown: "My current four-day split…" (the number spelled out: no digits in a caption line);
+ *  - day breakdown: "<Day> day, full workout…";
+ *  - gym edit: no lead, a hook line from the bank as usual.
+ * The day name comes from the exercise vocabulary or the creator's split (place-checked when saved).
+ */
+export interface CaptionTemplateContext {
+  kind: "split-breakdown" | "day-breakdown" | "gym-edit";
+  /** Split breakdown: the number of training days shown (3..6). */
+  days?: number;
+  /** Day breakdown: the day's name ("Push", "Back & Biceps"). */
+  dayName?: string;
+}
+
+const NUMBER_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven"] as const;
+const SPLIT_LEADS = ["My current {n}-day split…", "My current {n}-day split, still tweaking it…", "My current {n}-day split, nothing fancy…", "My current {n}-day split, for now…"] as const;
+const DAY_LEADS = ["{d} day, full workout…", "{d} day, full workout, nothing skipped…", "{d} day, full workout, no shortcuts…", "{d} day, full workout, slow and honest…"] as const;
+
+/** Every lead line a template may use (lint tests, the AI prefix check). Empty for a gym edit. Pure. */
+export function templateCaptionLeads(t: CaptionTemplateContext | null | undefined): string[] {
+  if (!t) return [];
+  if (t.kind === "split-breakdown") {
+    const n = Math.round(Number(t.days));
+    if (!(n >= 1 && n < NUMBER_WORDS.length)) return [];
+    return SPLIT_LEADS.map((l) => l.replace("{n}", NUMBER_WORDS[n]!));
+  }
+  if (t.kind === "day-breakdown") {
+    const d = (t.dayName ?? "").replace(/\s+/g, " ").trim().replace(/\s+day$/i, "");
+    if (!d || d.length > 30 || /[#@\d]/.test(d)) return [];
+    // Sentence case in a caption: "Back & biceps day, full workout…".
+    const name = d[0]!.toUpperCase() + d.slice(1).toLowerCase();
+    return DAY_LEADS.map((l) => l.replace("{d}", name));
+  }
+  return [];
+}
+
+/** The fixed start a template caption must keep ("My current four-day split", "Push day, full workout"), or null. */
+export function templateCaptionPrefix(t: CaptionTemplateContext | null | undefined): string | null {
+  const first = templateCaptionLeads(t)[0];
+  if (!first) return null;
+  return first.replace(/…$/, "");
+}
+
 export interface TemplateCaptionInput {
   group: CaptionGroup;
   platform: Platform;
@@ -63,6 +107,8 @@ export interface TemplateCaptionInput {
   /** Tag sets of the platform's last posts. */
   recentHashtagSets?: ReadonlyArray<readonly string[]>;
   seed: string;
+  /** F33: an auto-edit template's pattern; its lead line replaces the hook. */
+  template?: CaptionTemplateContext | null;
 }
 
 /** The text part (no tags) for one attempt. */
@@ -70,8 +116,9 @@ function compose(i: TemplateCaptionInput, attempt: number, preferFreshHook: Set<
   const bank = CAPTION_BANK[i.group];
   const topic = contextTopicFor(i.clipContext);
   const base = `${i.seed}|${i.platform}|${attempt}`;
+  const leads = templateCaptionLeads(i.template);
   const pool = preferFreshHook ? bank.hooks.filter((h) => !preferFreshHook.has(h)) : bank.hooks;
-  const hooks = pool.length ? pool : bank.hooks;
+  const hooks = leads.length ? leads : pool.length ? pool : bank.hooks;
   const hook = hooks[h32(base + "h") % hooks.length]!;
   if (i.platform === "tiktok" || i.platform === "snapchat") return hook; // one-liner version
   const useTopic = topic && topic.group === i.group && h32(base + "t") % 5 < 3; // 60 % of captions name the topic when the clip says so

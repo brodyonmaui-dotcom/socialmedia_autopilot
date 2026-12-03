@@ -65,6 +65,14 @@ export interface TextLayout {
   bold: boolean;
   font: FontId;
 }
+/** Colour grade (F33): none, or a mild moody contrast/saturation curve over the whole video (texts stay ungraded). */
+export const EDL_GRADES = ["none", "moody"] as const;
+export type EdlGrade = (typeof EDL_GRADES)[number];
+/** The ffmpeg filter per grade (mild on purpose: a little more contrast, less saturation, slightly darker mids). */
+export const EDL_GRADE_FILTERS: Record<Exclude<EdlGrade, "none">, string> = {
+  moody: "eq=contrast=1.08:brightness=-0.02:saturation=0.82,curves=m='0/0.02 0.5/0.46 1/0.97'",
+};
+
 export interface EdlSound {
   soundId: string;
   offsetS: number;
@@ -82,6 +90,8 @@ export interface Edl {
   originalVolume: number;
   /** Poster frame on the output timeline. */
   coverS: number | null;
+  /** F33: colour grade. Missing = none (every EDL made before F33). */
+  grade?: EdlGrade;
 }
 
 export const EDL_LIMITS = {
@@ -89,7 +99,8 @@ export const EDL_LIMITS = {
   maxDurationS: 90,
   /** Pieces on the timeline (Studio and auto edits alike, F27: a beat-cut edit has one per shot). */
   maxClips: 40,
-  maxTexts: 10,
+  /** F33: a split breakdown's running tally needs up to ~45 (titles, day headers, pills, one per tally line). */
+  maxTexts: 60,
   maxTextChars: 80,
   /** Shortest piece of a clip on the output timeline (a split can't leave a zero-frame sliver). */
   minPieceS: 0.1,
@@ -223,7 +234,10 @@ export function parseEdl(raw: unknown): { ok: true; edl: Edl } | { ok: false; er
     if (!isNum(v.coverS) || v.coverS < 0 || v.coverS >= total) return no("The cover frame must be inside the video.");
     coverS = r3(v.coverS);
   }
-  return { ok: true, edl: { v: 1, fit: v.fit, clips, texts, sound, originalVolume: r3(v.originalVolume), coverS } };
+  if (v.grade != null && !(EDL_GRADES as readonly unknown[]).includes(v.grade)) return no("Pick a colour look from the list.");
+  // Only a real grade is kept, so an EDL without one reads back exactly as before.
+  const grade = v.grade === "moody" ? { grade: "moody" as const } : {};
+  return { ok: true, edl: { v: 1, fit: v.fit, clips, texts, sound, originalVolume: r3(v.originalVolume), coverS, ...grade } };
 }
 
 // ---------- ffmpeg args (pure) ----------
@@ -425,6 +439,11 @@ function drawtexts(t: EdlText, fontPath: string): string[] {
   return [...glow, ...L.lines.map((line, k) => one(line, k, look, L.color))];
 }
 
+/** The grade's filters (pure): none → []. */
+export function gradeFilters(grade: EdlGrade | null | undefined): string[] {
+  return grade && grade !== "none" ? [EDL_GRADE_FILTERS[grade]] : [];
+}
+
 /** The whole graph up to `[v_out]` and `[a_mix]` (pure). */
 export function edlGraph(edl: Edl, inputs: Omit<EdlInputs, "outPath">): { video: string[]; audio: string[]; durationS: number } {
   const n = edl.clips.length;
@@ -450,7 +469,9 @@ export function edlGraph(edl: Edl, inputs: Omit<EdlInputs, "outPath">): { video:
   const texts = edl.texts.flatMap((t) =>
     drawtexts(t, inputs.fontFor ? inputs.fontFor(t.font ?? "classic", t.style === "bold") : t.style === "bold" ? inputs.fontPath : plain),
   );
-  video.push(`${pairs}concat=n=${n}:v=1:a=1[v_cat][a_cat]`, `[v_cat]${texts.length ? texts.join(",") : "null"}[v_out]`);
+  // F33: the grade goes on the picture before the texts, so labels stay pure white.
+  const look = [...gradeFilters(edl.grade), ...texts];
+  video.push(`${pairs}concat=n=${n}:v=1:a=1[v_cat][a_cat]`, `[v_cat]${look.length ? look.join(",") : "null"}[v_out]`);
 
   audio.push(`[a_cat]volume=${f(edl.originalVolume)}[a_orig]`);
   if (edl.sound) {

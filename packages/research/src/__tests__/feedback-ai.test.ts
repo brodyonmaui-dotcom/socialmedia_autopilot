@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { EXERCISES } from "@autopilot/core";
 import { DEFAULT_EDITOR_RULES, DEFAULT_STYLES, type EditorRules, type EditStyle, type FeedbackInput } from "@autopilot/media";
 import { spendKey, type CaptionDb } from "../auto/caption-ai.js";
 import { buildFeedbackMessage, FEEDBACK_AI_MODEL, FEEDBACK_SYSTEM_PROMPT, interpretFeedback, safeNote } from "../auto/feedback-ai.js";
@@ -204,12 +205,29 @@ describe("labelVisionFrames (fake client)", () => {
     expect(called).toBe(false);
   });
 
-  it("exercise names: short generic words only", () => {
-    expect(safeExercise("Lat Pulldown")).toBe("lat pulldown");
+  it("exercise names: only the vocabulary (F33), mapped to its ids; places and unknown words are dropped", () => {
+    expect(safeExercise("Lat Pulldown")).toBe("lat-pulldown");
+    expect(safeExercise("lat-pulldown")).toBe("lat-pulldown");
     expect(safeExercise("bench press at 24 Hour Fitness")).toBeUndefined();
     expect(safeExercise("x".repeat(60))).toBeUndefined();
     expect(safeExercise("")).toBeUndefined();
     expect(safeExercise("planet fitness")).toBeUndefined();
-    expect(safeExercise("smith machine squat")).toBe("smith machine squat");
+    expect(safeExercise("smith machine squat")).toBe("smith-squat");
+    expect(safeExercise("RDL")).toBe("romanian-deadlift");
+    expect(safeExercise("zumba")).toBeUndefined();
+    expect(safeExercise("squat", ["squat"])).toBeUndefined(); // a blocklisted term never reaches the cache
+  });
+
+  it("F33: the prompt lists every vocabulary id and the posing activity; posing frames are kept", async () => {
+    for (const e of EXERCISES) expect(VISION_SYSTEM_PROMPT).toContain(`${e.id} (${e.name})`);
+    expect(VISION_SYSTEM_PROMPT).toMatch(/"posing"/);
+    const r = await labelVisionFrames(frames, {
+      apiKey: "k",
+      db: fakeDb(),
+      now: NOW,
+      client: fakeClient({ frames: [{ frame: 1, activity: "posing", exercise: "" }, { frame: 2, activity: "rep", exercise: "incline-dumbbell-press" }, { frame: 3, activity: "rep", exercise: "underwater basket weaving" }] }),
+    });
+    expect(r).toMatchObject({ ok: true, frames: [{ t: 0.5, activity: "posing" }, { t: 1.5, activity: "rep", exercise: "incline-dumbbell-press" }, { t: 2.5, activity: "rep" }] });
+    expect((r as { frames: Array<{ exercise?: string }> }).frames[2]!.exercise).toBeUndefined();
   });
 });

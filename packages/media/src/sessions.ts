@@ -3,7 +3,12 @@
  * auto-pick turns sessions into edit requests: one workout edit per session with ≥ 4 clips, one physique edit per
  * physique clip. Pure grouping + one db helper (an AutoEditDb, so the web's server actions and the worker share it).
  * No node:* imports: the web may deep-import `@autopilot/media/src/sessions.js`.
+ *
+ * F33 templates: a clip held by an edit only blocks other edits of the SAME template (a day breakdown and a gym edit
+ * may show the same set), and a split breakdown (a recap of the last days) may also use clips that are already
+ * `used` (posted in another edit). Every other template needs unsorted (`new`) clips as before.
  */
+import type { EditTemplate } from "./template-settings.js";
 
 /** Minimal db shape (a pg Pool/client works). */
 export interface AutoEditDb {
@@ -129,8 +134,17 @@ const HIDDEN_SQL = `(
  */
 export const AUTO_EDIT_SOURCE_SQL = (a = "m") => `(${a}.lifecycle = 'new' and (${a}.role = 'raw' or (${a}.role = 'final' and ${a}.video_type in ('workout','physique'))))`;
 
-export function isAutoEditSource(c: { role: unknown; lifecycle: unknown; videoType: unknown }): boolean {
-  return c.lifecycle === "new" && (c.role === "raw" || (c.role === "final" && (c.videoType === "workout" || c.videoType === "physique")));
+/** The lifecycles a template's sources may have: a split breakdown also recaps clips already posted in another edit. */
+export const templateSourceLifecycles = (template: EditTemplate = "montage"): readonly string[] => (template === "split-breakdown" ? ["new", "used"] : ["new"]);
+
+/** AUTO_EDIT_SOURCE_SQL per template (F33). The template is one of the fixed ids, never user text. */
+export const autoEditSourceSql = (a = "m", template: EditTemplate = "montage"): string =>
+  template === "split-breakdown"
+    ? `(${a}.lifecycle in ('new','used') and (${a}.role = 'raw' or (${a}.role = 'final' and ${a}.video_type in ('workout','physique'))))`
+    : AUTO_EDIT_SOURCE_SQL(a);
+
+export function isAutoEditSource(c: { role: unknown; lifecycle: unknown; videoType: unknown }, template: EditTemplate = "montage"): boolean {
+  return templateSourceLifecycles(template).includes(String(c.lifecycle)) && (c.role === "raw" || (c.role === "final" && (c.videoType === "workout" || c.videoType === "physique")));
 }
 
 /**
@@ -138,17 +152,19 @@ export function isAutoEditSource(c: { role: unknown; lifecycle: unknown; videoTy
  * file; not an example video; not itself an edit (Studio, reel, auto); and not a source of a non-failed auto edit
  * whose result isn't archived (queued and running edits hold their sources too).
  */
-export const AUTO_EDIT_POOL_SQL = `select m.id, m.video_type, m.pillar, coalesce(m.captured_at, m.created_at) as recorded_at, m.source_path,
-       m.folder, m.duration_s, m.poster_key
+export const autoEditPoolSql = (template: EditTemplate = "montage"): string => `select m.id, m.video_type, m.pillar, coalesce(m.captured_at, m.created_at) as recorded_at, m.source_path,
+       m.folder, m.duration_s, m.poster_key, m.lifecycle
   from media m
- where ${AUTO_EDIT_SOURCE_SQL("m")}
+ where ${autoEditSourceSql("m", template)}
    and m.video_type in ('workout','physique')
    and m.status <> 'archived' and coalesce(m.r2_key, '') <> ''
    and m.example_for is null
    and not exists (select 1 from media_edits e where e.result_media_id = m.id)
    and not ${HIDDEN_SQL}
    and not exists (select 1 from auto_edits a left join media r on r.id = a.result_media_id
-                    where m.id = any(a.source_ids) and a.status <> 'failed' and (r.id is null or r.lifecycle <> 'archived'))`;
+                    where m.id = any(a.source_ids) and a.status <> 'failed' and (r.id is null or r.lifecycle <> 'archived')
+                      and a.template = '${template === "montage" || template === "gym-edit" || template === "day-breakdown" || template === "split-breakdown" ? template : "montage"}')`;
+export const AUTO_EDIT_POOL_SQL = autoEditPoolSql("montage");
 
 const fileName = (p: unknown) => (typeof p === "string" ? p.split(/[\\/]/).pop() || null : null);
 
@@ -166,9 +182,9 @@ export function poolClipFromRow(r: Record<string, unknown>): PoolClip {
   };
 }
 
-/** Every clip in the pool (recording order). `onlyIds` narrows it (tests, "Pick clips"). */
-export async function loadAutoEditPool(db: AutoEditDb, opts: { onlyIds?: string[] } = {}): Promise<PoolClip[]> {
+/** Every clip in the pool (recording order) for a template (default the F27 montage). `onlyIds` narrows it (tests, "Pick clips"). */
+export async function loadAutoEditPool(db: AutoEditDb, opts: { onlyIds?: string[]; template?: EditTemplate } = {}): Promise<PoolClip[]> {
   const only = opts.onlyIds ?? null;
-  const { rows } = await db.query(`${AUTO_EDIT_POOL_SQL} and ($1::uuid[] is null or m.id = any($1::uuid[])) order by recorded_at, m.source_path, m.id`, [only]);
+  const { rows } = await db.query(`${autoEditPoolSql(opts.template ?? "montage")} and ($1::uuid[] is null or m.id = any($1::uuid[])) order by recorded_at, m.source_path, m.id`, [only]);
   return (rows as Array<Record<string, unknown>>).map(poolClipFromRow);
 }

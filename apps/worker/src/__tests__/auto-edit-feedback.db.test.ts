@@ -22,6 +22,8 @@ import {
   type EditStyle,
   type MediaStorage,
   type QaResult,
+  setAutoEditMinQueue,
+  VISION_VERSION,
 } from "@autopilot/media";
 import { interpretFeedback } from "@autopilot/research";
 import { cachedVision, ensureVisionLabels, labelPoolVisionOnce, runAutoEditOnce, type AutoEditRunner } from "../jobs/auto-edit.js";
@@ -222,7 +224,7 @@ describe.skipIf(!url)("auto-edit Redo with feedback (db, fake storage and runner
     expect(calls).toBe(1);
     // Cached with cost and model, next to the motion profile (which stays).
     const c = await cachedVision(db, id, key);
-    expect(c).toMatchObject({ v: 1, model: "claude-haiku-5-5", key });
+    expect(c).toMatchObject({ v: VISION_VERSION, model: "claude-haiku-5-5", key });
     expect(c!.costCents).toBeGreaterThan(0);
     expect((await db.query(`select count(*)::int as n from media_analysis where media_id = $1 and summary ? 'motion' and summary ? 'vision'`, [id])).rows[0].n).toBe(1);
     // A replaced file (another r2_key) is a new version: asked again. Without a key nothing is asked at all.
@@ -243,13 +245,21 @@ describe.skipIf(!url)("auto-edit Redo with feedback (db, fake storage and runner
     expect(await ensureVisionLabels({ ...d, aiClient: junk }, { id: sources[2]!, r2Key: "library/junk.mp4", durationS: 12 }, async () => src, dir)).toEqual([]);
     expect(down).toBe(3);
 
-    // Background: only while a type's rules need windows; then the unlabelled pool clips of that type, once each.
+    // Background: only while a type's rules need windows (or, F33, while the daily top-up makes templates, which
+    // need the exercise labels); then the unlabelled pool clips of that type, once each.
     const fresh = [await clip("v0"), await clip("v1")];
+    await setAutoEditMinQueue(db, 0); // the top-up off: no templates
     expect(await labelPoolVisionOnce({ ...d, onlyIds: fresh })).toBe(0); // no rules after the reset
     await setEditorRules(db, "workout", { requireReps: true });
     expect(await labelPoolVisionOnce({ ...d, onlyIds: fresh }, 5)).toBe(2);
     expect(calls).toBe(4);
     expect(await labelPoolVisionOnce({ ...d, onlyIds: fresh }, 5)).toBe(0);
     expect(calls).toBe(4);
+    // F33: no rules, but the top-up makes templates (its default): the workout pool is labelled ahead of time.
+    await resetEditorRules(db, "workout");
+    await setAutoEditMinQueue(db, 4);
+    const more = [await clip("v2"), await clip("v3")];
+    expect(await labelPoolVisionOnce({ ...d, onlyIds: more }, 5)).toBe(2);
+    expect(calls).toBe(6);
   });
 });

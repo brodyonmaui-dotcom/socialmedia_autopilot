@@ -23,13 +23,39 @@ import {
   type FeedbackContext,
   type FeedbackInterpretation,
 } from "./feedback.js";
-import { autoPickRequests, groupSessions, isAutoEditSource, loadAutoEditPool, type AutoPickRequest, type PoolClip, type AutoEditDb } from "./sessions.js";
+import { autoPickRequests, groupSessions, isAutoEditSource, loadAutoEditPool, templateSourceLifecycles, type AutoPickRequest, type PoolClip, type AutoEditDb } from "./sessions.js";
 import { isStyleType, parseStyle, styleDiff, styleKey, styleOrDefault, type EditStyle, type StyleChange, type StyleType } from "./style.js";
 import type { StyleMeasurement } from "./style-learn.js";
+import {
+  AUTO_EDIT_DAILY_KEY,
+  AutoEditDailySchema,
+  autoEditDailyOrDefault,
+  GYM_SPLIT_KEY,
+  gymSplitOrEmpty,
+  isEditTemplate,
+  isGymTemplate,
+  parseGymSplit,
+  parseTemplateOptions,
+  TEMPLATE_LABELS,
+  templateKey,
+  templateOptionsOrDefault,
+  type AutoEditDaily,
+  type EditTemplate,
+  type GymSplit,
+  type GymTemplate,
+  type TemplateOptions,
+} from "./template-settings.js";
+import { captionTemplateFor, type TemplateInfo } from "./templates.js";
+import { loadPoolFacts, templatePickRequests, type TemplatePickDay, type TemplatePickExercise } from "./templates-pick.js";
+import type { CaptionTemplateContext } from "@autopilot/core";
 
 export type { AutoEditDb } from "./sessions.js";
 // F31: the chips, rules and sentences, for the web (which may only deep-import this file and style.ts).
 export * from "./feedback.js";
+// F33: template ids, options, the split and the daily defaults (zod + core only), for the web.
+export * from "./template-settings.js";
+export type { TemplateInfo, TemplateDayInfo, TemplateExerciseInfo } from "./templates.js";
+export type { TemplatePickDay, TemplatePickExercise } from "./templates-pick.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const isUuid = (s: unknown): s is string => typeof s === "string" && UUID.test(s);
@@ -120,6 +146,10 @@ export interface QueueAutoEditInput {
   /** F31 Redo with feedback: the creator's words and how they were read. */
   feedback?: string | null;
   feedbackParsed?: unknown;
+  /** F33: the template (default the F27 beat montage). Templates are made as Workout edits. */
+  template?: EditTemplate;
+  /** F33: the template's options for this request. Default: the saved ones (settings template.<id>). */
+  templateOptions?: TemplateOptions;
 }
 
 export type QueueResult = { ok: true; id: string; existing: boolean } | { ok: false; error: string };
@@ -131,6 +161,9 @@ export type QueueResult = { ok: true; id: string; existing: boolean } | { ok: fa
  * returns the waiting one.
  */
 export async function queueAutoEdit(db: AutoEditDb, input: QueueAutoEditInput): Promise<QueueResult> {
+  const template: EditTemplate = input.template ?? "montage";
+  if (!isEditTemplate(template)) return { ok: false, error: "Pick a template from the list." };
+  if (isGymTemplate(template) && input.videoType !== "workout") return { ok: false, error: `${TEMPLATE_LABELS[template]} edits are made from Workout clips.` };
   if (!isStyleType(input.videoType)) return { ok: false, error: "Auto edits are for Workout and Physique videos." };
   const ids = [...new Set((input.sourceIds ?? []).map((s) => String(s).toLowerCase()))];
   if (!ids.length) return { ok: false, error: "Pick at least one clip." };
@@ -143,16 +176,16 @@ export async function queueAutoEdit(db: AutoEditDb, input: QueueAutoEditInput): 
     if (!r || r.status === "archived" || !r.r2_key) return { ok: false, error: "A clip you picked isn't in the library any more." };
     if (r.example_for) return { ok: false, error: "A clip you picked is a style example, not your footage." };
     if (r.lifecycle === "ready") return { ok: false, error: "A clip you picked is filed Ready to post (a finished video), so it isn't used as footage." };
-    if (r.lifecycle !== "new") return { ok: false, error: `A clip you picked is ${String(r.lifecycle)}, so it can't be edited again.` };
+    if (!templateSourceLifecycles(template).includes(String(r.lifecycle))) return { ok: false, error: `A clip you picked is ${String(r.lifecycle)}, so it can't be edited again.` };
     if (r.video_type === "yap" || r.video_type === "trading") return { ok: false, error: `A clip you picked is typed ${r.video_type === "yap" ? "Yap" : "Trading"}, not gym footage.` };
-    if (!isAutoEditSource({ role: r.role, lifecycle: r.lifecycle, videoType: r.video_type }))
+    if (!isAutoEditSource({ role: r.role, lifecycle: r.lifecycle, videoType: r.video_type }, template))
       return { ok: false, error: "A clip you picked is a finished video without a Workout or Physique type. Set its type in Sort your library first." };
   }
   const same = await db.query(
     `select id from auto_edits where status in ('queued','running') and video_type = $1
-        and source_ids @> $2::uuid[] and source_ids <@ $2::uuid[] and replaces is not distinct from $3::uuid
+        and source_ids @> $2::uuid[] and source_ids <@ $2::uuid[] and replaces is not distinct from $3::uuid and template = $4
       order by requested_at limit 1`,
-    [input.videoType, ids, input.replaces ?? null],
+    [input.videoType, ids, input.replaces ?? null, template],
   );
   if (same.rows[0]) return { ok: true, id: String(same.rows[0].id), existing: true };
   let style: EditStyle;
@@ -170,10 +203,30 @@ export async function queueAutoEdit(db: AutoEditDb, input: QueueAutoEditInput): 
     rules = r.rules;
   } else rules = await getEditorRules(db, input.videoType);
   const feedback = typeof input.feedback === "string" && input.feedback.trim() ? input.feedback.trim().slice(0, 500) : null;
+  let options: TemplateOptions | null = null;
+  if (isGymTemplate(template)) {
+    if (input.templateOptions) {
+      const o = parseTemplateOptions(template, input.templateOptions);
+      if (!o.ok) return o;
+      options = o.options;
+    } else options = await getTemplateOptions(db, template);
+  }
   const ins = await db.query(
-    `insert into auto_edits (video_type, source_ids, style, seed, origin, replaces, rules, feedback, feedback_parsed)
-     values ($1, $2::uuid[], $3::jsonb, $4, $5, $6, $7::jsonb, $8, $9::jsonb) returning id`,
-    [input.videoType, ids, JSON.stringify(style), seed, input.origin ?? "manual", input.replaces ?? null, JSON.stringify(rules), feedback, input.feedbackParsed == null ? null : JSON.stringify(input.feedbackParsed)],
+    `insert into auto_edits (video_type, source_ids, style, seed, origin, replaces, rules, feedback, feedback_parsed, template, template_options)
+     values ($1, $2::uuid[], $3::jsonb, $4, $5, $6, $7::jsonb, $8, $9::jsonb, $10, $11::jsonb) returning id`,
+    [
+      input.videoType,
+      ids,
+      JSON.stringify(style),
+      seed,
+      input.origin ?? "manual",
+      input.replaces ?? null,
+      JSON.stringify(rules),
+      feedback,
+      input.feedbackParsed == null ? null : JSON.stringify(input.feedbackParsed),
+      template,
+      options ? JSON.stringify(options) : null,
+    ],
   );
   return { ok: true, id: String(ins.rows[0].id), existing: false };
 }
@@ -192,10 +245,69 @@ export interface AutoPickPreview {
   folder: string | null;
   videoType: StyleType;
   clips: AutoPickPreviewClip[];
+  /** F33: the template (montage for the F27 auto-pick). */
+  template: EditTemplate;
+  /** F33: the title it would carry ("Push Day", "My 4-Day Workout Split"); null for a gym edit or a montage. */
+  title?: string | null;
+  /** F33 day breakdown (and gym edit when known): the exercises and the labels they would get. */
+  exercises?: TemplatePickExercise[];
+  /** F33 split breakdown: the training days it would use, in order. */
+  days?: TemplatePickDay[];
 }
 
-/** What auto-pick would make right now (the "Make edits" sheet). `timeZone` = TZ_CREATOR (session days); `onlyIds` narrows the pool (tests). */
-export async function previewAutoPick(db: AutoEditDb, opts: { timeZone?: string; limit?: number; onlyIds?: string[] } = {}): Promise<{ poolSize: number; edits: AutoPickPreview[] }> {
+export interface AutoPickOptions {
+  timeZone?: string;
+  limit?: number;
+  onlyIds?: string[];
+  /** F33: which template (default the F27 beat montage). */
+  template?: EditTemplate;
+  /** F33: "now" for the split's last 10 days (tests). */
+  now?: Date;
+  /** F33: clips another request of the same run already took (the top-up). */
+  exclude?: ReadonlySet<string>;
+}
+
+/** Template-aware requests (F33): from the template's pool, its cached understanding and the creator's split. */
+async function templateRequests(db: AutoEditDb, template: GymTemplate, opts: AutoPickOptions) {
+  const pool = await loadAutoEditPool(db, { onlyIds: opts.onlyIds, template });
+  const sessions = groupSessions(pool, { timeZone: opts.timeZone });
+  const rules = await getEditorRules(db, "workout");
+  const facts = await loadPoolFacts(db, pool, { minRepWindowS: rules.minRepWindowS });
+  const split = await getGymSplit(db);
+  const limit = template === "gym-edit" ? (opts.limit ?? AUTO_PICK_LIMIT) : Math.min(1, opts.limit ?? 1);
+  const r = templatePickRequests(template, sessions, facts, { limit, now: opts.now, split, exclude: opts.exclude, timeZone: opts.timeZone });
+  return { pool, r };
+}
+
+/**
+ * What auto-pick would make right now (the "Make edits" sheet). `timeZone` = TZ_CREATOR (session days); `onlyIds`
+ * narrows the pool (tests). F33 `template`: a day breakdown shows the session and its exercises with their labels, a
+ * split breakdown the training days, a gym edit the clips; `reason` says why nothing would be made.
+ */
+export async function previewAutoPick(db: AutoEditDb, opts: AutoPickOptions = {}): Promise<{ poolSize: number; edits: AutoPickPreview[]; reason?: string | null }> {
+  const template = opts.template ?? "montage";
+  if (isGymTemplate(template)) {
+    const { pool, r } = await templateRequests(db, template, opts);
+    const byId = new Map<string, PoolClip>(pool.map((c) => [c.mediaId, c]));
+    return {
+      poolSize: pool.length,
+      reason: r.reason,
+      edits: r.requests.map((q) => ({
+        sessionKey: q.sessionKey,
+        day: q.day,
+        folder: q.folder,
+        videoType: "workout",
+        template,
+        title: q.title,
+        ...(q.exercises ? { exercises: q.exercises } : {}),
+        ...(q.days ? { days: q.days } : {}),
+        clips: q.sourceIds.map((id) => {
+          const c = byId.get(id)!;
+          return { mediaId: id, name: c.name, durationS: c.durationS, posterUrl: c.posterKey ? posterUrl(id) : null };
+        }),
+      })),
+    };
+  }
   const pool = await loadAutoEditPool(db, { onlyIds: opts.onlyIds });
   const sessions = groupSessions(pool, { timeZone: opts.timeZone });
   const workout = await getStyle(db, "workout");
@@ -211,6 +323,7 @@ export async function previewAutoPick(db: AutoEditDb, opts: { timeZone?: string;
         day: s.day,
         folder: s.folder,
         videoType: r.videoType,
+        template: "montage" as const,
         clips: r.sourceIds.map((id) => {
           const c = byId.get(id)!;
           return { mediaId: id, name: c.name, durationS: c.durationS, posterUrl: c.posterKey ? posterUrl(id) : null };
@@ -220,19 +333,35 @@ export async function previewAutoPick(db: AutoEditDb, opts: { timeZone?: string;
   };
 }
 
-/** Auto-pick: one edit per session (see sessions.ts), queued now. Returns what was queued. */
+/**
+ * Auto-pick, queued now: one edit per session (see sessions.ts) for the montage; F33 templates: the day breakdown of
+ * the latest session with 5+ exercises, the split breakdown of the last 10 days, or the best single clips as gym
+ * edits. Returns what was queued (each with its template) and, when nothing fit, `reason`.
+ */
 export async function queueAutoPick(
   db: AutoEditDb,
-  opts: { timeZone?: string; limit?: number; origin?: AutoEditOrigin; onlyIds?: string[] } = {},
-): Promise<{ queued: Array<AutoPickRequest & { id: string }>; errors: string[] }> {
+  opts: AutoPickOptions & { origin?: AutoEditOrigin } = {},
+): Promise<{ queued: Array<AutoPickRequest & { id: string; template: EditTemplate; likelyUsed?: string[] }>; errors: string[]; reason?: string | null }> {
+  const template = opts.template ?? "montage";
+  if (isGymTemplate(template)) {
+    const { r } = await templateRequests(db, template, opts);
+    const queued: Array<AutoPickRequest & { id: string; template: EditTemplate; likelyUsed?: string[] }> = [];
+    const errors: string[] = [];
+    for (const q of r.requests) {
+      const res = await queueAutoEdit(db, { videoType: "workout", sourceIds: q.sourceIds, origin: opts.origin ?? "auto-pick", template });
+      if (res.ok) queued.push({ videoType: "workout", sourceIds: q.sourceIds, sessionKey: q.sessionKey, id: res.id, template, likelyUsed: q.likelyUsed });
+      else errors.push(res.error);
+    }
+    return { queued, errors, reason: r.reason };
+  }
   const pool = await loadAutoEditPool(db, { onlyIds: opts.onlyIds });
   const workout = await getStyle(db, "workout");
   const reqs = autoPickRequests(groupSessions(pool, { timeZone: opts.timeZone }), { workoutMaxClips: workout.maxClips, limit: opts.limit ?? AUTO_PICK_LIMIT });
-  const queued: Array<AutoPickRequest & { id: string }> = [];
+  const queued: Array<AutoPickRequest & { id: string; template: EditTemplate }> = [];
   const errors: string[] = [];
   for (const r of reqs) {
     const q = await queueAutoEdit(db, { videoType: r.videoType, sourceIds: r.sourceIds, origin: opts.origin ?? "auto-pick" });
-    if (q.ok) queued.push({ ...r, id: q.id });
+    if (q.ok) queued.push({ ...r, id: q.id, template: "montage" });
     else errors.push(q.error);
   }
   return { queued, errors };
@@ -263,10 +392,18 @@ export interface ReviewItem {
   redoPending: boolean;
   /** F31: the creator's words this edit was redone with (null = none). */
   feedback: string | null;
+  /** F33: the template it was made with ("montage" for F27 edits and non-auto videos). */
+  template: EditTemplate;
+  /** F33: its plain name for the card ("Day breakdown"). */
+  templateLabel: string;
+  /** F33: what the template made (title, days, exercises and labels); null for a montage. */
+  templateInfo: TemplateInfo | null;
+  /** F33: pass to composeTemplateCaption / composeCaption as `template` (null = the usual hook captions). */
+  captionTemplate: CaptionTemplateContext | null;
 }
 
 const REVIEW_SQL = `select m.id, m.video_type, m.duration_s, m.poster_key, coalesce(m.lifecycle_at, m.created_at) as at,
-       a.id as auto_edit_id, a.source_ids, a.style, a.feedback, e.params as edl,
+       a.id as auto_edit_id, a.source_ids, a.style, a.feedback, a.template, a.template_options, a.template_info, e.params as edl,
        exists (select 1 from auto_edits x where a.id is not null and x.replaces = a.id and x.status in ('queued','running')) as redo_pending
   from media m
   left join lateral (select a.* from auto_edits a where a.result_media_id = m.id order by a.finished_at desc nulls last, a.requested_at desc limit 1) a on true
@@ -285,7 +422,10 @@ export async function listReviewItems(db: AutoEditDb, opts: { limit?: number; me
     const parsed = r.edl == null ? null : parseEdl(r.edl);
     const edl = parsed?.ok ? parsed.edl : null;
     const style = r.style ? parseStyle(r.style) : null;
-    const musicMode = style?.ok ? style.style.music.mode : null;
+    const template: EditTemplate = isEditTemplate(r.template) ? r.template : "montage";
+    const options = isGymTemplate(template) ? templateOptionsOrDefault(template, r.template_options) : null;
+    const musicMode = options ? options.music.mode : style?.ok ? style.style.music.mode : null;
+    const info = options && r.template_info && typeof r.template_info === "object" ? (r.template_info as TemplateInfo) : null;
     const d = Number(r.duration_s);
     return {
       mediaId: id,
@@ -296,13 +436,18 @@ export async function listReviewItems(db: AutoEditDb, opts: { limit?: number; me
       clipUrl: clipUrl(id),
       hook: edl?.texts[0]?.text ?? null,
       musicMode,
-      tiktokAsDraft: musicMode === "in-app",
+      // F33 templates: TikTok goes to the inbox (a trending sound added there) unless the creator turned that off.
+      tiktokAsDraft: musicMode === "in-app" || (options?.tiktokDraft ?? false),
       soundId: edl?.sound?.soundId ?? null,
       sourceIds: Array.isArray(r.source_ids) ? (r.source_ids as unknown[]).map(String) : [],
       edl,
       createdAt: iso(r.at)!,
       redoPending: r.redo_pending === true,
       feedback: typeof r.feedback === "string" && r.feedback ? r.feedback : null,
+      template,
+      templateLabel: TEMPLATE_LABELS[template],
+      templateInfo: info,
+      captionTemplate: captionTemplateFor(info),
     };
   });
 }
@@ -324,6 +469,8 @@ export interface AutoEditJob {
   replaces: string | null;
   requestedAt: string;
   finishedAt: string | null;
+  /** F33: the template. */
+  template: EditTemplate;
 }
 
 const jobFromRow = (r: Record<string, unknown>): AutoEditJob => ({
@@ -337,6 +484,7 @@ const jobFromRow = (r: Record<string, unknown>): AutoEditJob => ({
   replaces: r.replaces ? String(r.replaces) : null,
   requestedAt: iso(r.requested_at)!,
   finishedAt: iso(r.finished_at),
+  template: isEditTemplate(r.template) ? r.template : "montage",
 });
 
 /** Edits being made (queued/running) and the ones that failed in the last day ("Making 2 edits…", errors). */
@@ -357,15 +505,18 @@ export async function autoEditStatus(db: AutoEditDb, ids: string[]): Promise<Aut
   return (rows as Array<Record<string, unknown>>).map(jobFromRow);
 }
 
-/** Redo: same sources, the current style, a new seed. The old video stays in Review until the new one is ready. */
+/**
+ * Redo: same sources, the current style, a new seed. The old video stays in Review until the new one is ready.
+ * F33: a template edit stays the same template (with the template's current options).
+ */
 export async function redoAutoEdit(db: AutoEditDb, mediaId: string, rng: () => number = Math.random): Promise<QueueResult> {
   if (!isUuid(mediaId)) return { ok: false, error: "That video isn't in Review." };
   const { rows } = await db.query(
-    `select a.id, a.video_type, a.source_ids, a.seed, m.lifecycle from auto_edits a join media m on m.id = a.result_media_id
+    `select a.id, a.video_type, a.source_ids, a.seed, a.template, m.lifecycle from auto_edits a join media m on m.id = a.result_media_id
       where a.result_media_id = $1 and a.status = 'done' order by a.finished_at desc nulls last limit 1`,
     [mediaId],
   );
-  const a = rows[0] as { id: string; video_type: StyleType; source_ids: string[]; seed: number; lifecycle: string } | undefined;
+  const a = rows[0] as { id: string; video_type: StyleType; source_ids: string[]; seed: number; lifecycle: string; template: unknown } | undefined;
   if (!a) return { ok: false, error: "Only auto edits can be redone. Open it in Studio instead." };
   if (a.lifecycle !== "review") return { ok: false, error: `This video is ${a.lifecycle} now, so it can't be redone.` };
   const pending = await db.query(`select id from auto_edits where replaces = $1 and status in ('queued','running') order by requested_at limit 1`, [a.id]);
@@ -373,7 +524,7 @@ export async function redoAutoEdit(db: AutoEditDb, mediaId: string, rng: () => n
   let seed = newSeed(rng);
   if (seed === Number(a.seed)) seed = (seed % 2_147_483_646) + 1;
   // The sources are held by the edit being redone, so check them as a redo (they may be new or ready only).
-  return queueAutoEdit(db, { videoType: a.video_type, sourceIds: a.source_ids.map(String), origin: "redo", seed, replaces: String(a.id) });
+  return queueAutoEdit(db, { videoType: a.video_type, sourceIds: a.source_ids.map(String), origin: "redo", seed, replaces: String(a.id), template: isEditTemplate(a.template) ? a.template : "montage" });
 }
 
 /** Discard: the video is archived (never deleted); its sources go back to the pool. */
@@ -528,11 +679,11 @@ export async function redoWithFeedback(db: AutoEditDb, input: RedoFeedbackInput)
   if (!fb.ok) return fb;
   return withTx(db, async (q) => {
     const { rows } = await q.query(
-      `select a.id, a.video_type, a.source_ids, a.seed, m.lifecycle from auto_edits a join media m on m.id = a.result_media_id
+      `select a.id, a.video_type, a.source_ids, a.seed, a.template, m.lifecycle from auto_edits a join media m on m.id = a.result_media_id
         where a.result_media_id = $1 and a.status = 'done' order by a.finished_at desc nulls last limit 1`,
       [input.mediaId],
     );
-    const a = rows[0] as { id: string; video_type: StyleType; source_ids: string[]; seed: number; lifecycle: string } | undefined;
+    const a = rows[0] as { id: string; video_type: StyleType; source_ids: string[]; seed: number; lifecycle: string; template: unknown } | undefined;
     if (!a) return { ok: false as const, error: "Only auto edits can be redone. Open it in Studio instead." };
     if (a.lifecycle !== "review") return { ok: false as const, error: `This video is ${a.lifecycle} now, so it can't be redone.` };
     const pending = await q.query(`select id from auto_edits where replaces = $1 and status in ('queued','running') order by requested_at limit 1`, [a.id]);
@@ -546,6 +697,14 @@ export async function redoWithFeedback(db: AutoEditDb, input: RedoFeedbackInput)
     const rules = mergeRules(savedRules, interp.rules ?? {}, interp.note);
     let seed = newSeed(input.rng);
     if (seed === Number(a.seed)) seed = (seed % 2_147_483_646) + 1;
+    // F33: a template edit is redone as the same template; "Different song" / "No text" reach its options too.
+    const template: EditTemplate = isEditTemplate(a.template) ? a.template : "montage";
+    let templateOptions: TemplateOptions | undefined;
+    if (isGymTemplate(template)) {
+      const saved = await getTemplateOptions(q, template);
+      const music = interp.styleChanges?.music;
+      templateOptions = { ...saved, ...(music ? { music } : {}), ...(interp.styleChanges?.hookText?.on === false ? { lowerThird: false, subtitle: false } : {}) };
+    }
     const queued = await queueAutoEdit(q, {
       videoType: type,
       sourceIds: a.source_ids.map(String),
@@ -554,6 +713,8 @@ export async function redoWithFeedback(db: AutoEditDb, input: RedoFeedbackInput)
       replaces: String(a.id),
       style,
       rules,
+      template,
+      templateOptions,
       feedback: fb.feedback || null,
       feedbackParsed: {
         chips: fb.chips,
@@ -584,6 +745,74 @@ export async function redoWithFeedback(db: AutoEditDb, input: RedoFeedbackInput)
     }
     return { ok: true as const, id: queued.id, existing: queued.existing, remembered, summary };
   });
+}
+
+// ---------- F33: templates, the split, the daily defaults ----------
+
+/** A template's saved options (settings template.<id>), else its defaults. */
+export async function getTemplateOptions(db: AutoEditDb, template: GymTemplate): Promise<TemplateOptions> {
+  return templateOptionsOrDefault(template, await readSetting(db, templateKey(template)));
+}
+
+/** All three templates' options (the Styles page). */
+export async function getAllTemplateOptions(db: AutoEditDb): Promise<Record<GymTemplate, TemplateOptions>> {
+  return {
+    "split-breakdown": await getTemplateOptions(db, "split-breakdown"),
+    "day-breakdown": await getTemplateOptions(db, "day-breakdown"),
+    "gym-edit": await getTemplateOptions(db, "gym-edit"),
+  };
+}
+
+/** Validates (a sound that exists) and saves a template's options, with the settings audit when they changed. */
+export async function setTemplateOptions(db: AutoEditDb, template: GymTemplate, raw: unknown): Promise<{ ok: true; options: TemplateOptions } | { ok: false; error: string }> {
+  if (!isGymTemplate(template)) return { ok: false, error: "Pick a template from the list." };
+  const p = parseTemplateOptions(template, raw);
+  if (!p.ok) return p;
+  if (p.options.music.mode === "library" && p.options.music.soundId) {
+    const s = await db.query("select 1 from sounds where id = $1 and archived_at is null", [p.options.music.soundId]);
+    if (!s.rows.length) return { ok: false, error: "That sound isn't in Sounds any more. Pick another one." };
+  }
+  const before = await getTemplateOptions(db, template);
+  if (JSON.stringify(before) === JSON.stringify(p.options)) return { ok: true, options: p.options };
+  await writeSetting(db, templateKey(template), p.options);
+  await writeAudit(db, `${TEMPLATE_LABELS[template]} settings changed`);
+  return { ok: true, options: p.options };
+}
+
+/** The creator's split (settings gym_split); { split: [] } = none (day names are inferred). */
+export async function getGymSplit(db: AutoEditDb): Promise<GymSplit> {
+  return gymSplitOrEmpty(await readSetting(db, GYM_SPLIT_KEY));
+}
+
+/**
+ * Saves the split ("My split" on Styles), with the settings audit. `placeSafe` is the caption lint's place check
+ * (packages/research placeSafe): a day name that names a place is refused (the location boundary).
+ */
+export async function setGymSplit(db: AutoEditDb, raw: unknown, opts: { placeSafe?: (text: string) => boolean } = {}): Promise<{ ok: true; split: GymSplit } | { ok: false; error: string }> {
+  const p = parseGymSplit(raw);
+  if (!p.ok) return p;
+  const bad = opts.placeSafe ? p.split.split.findIndex((d) => !opts.placeSafe!(d.name)) : -1;
+  if (bad >= 0) return { ok: false, error: `Day ${bad + 1}: the name looks like it names a place. Use a training name like “Push” or “Legs”.` };
+  const before = await getGymSplit(db);
+  if (JSON.stringify(before) === JSON.stringify(p.split)) return { ok: true, split: p.split };
+  await writeSetting(db, GYM_SPLIT_KEY, p.split);
+  await writeAudit(db, p.split.split.length ? `Training split changed (${p.split.split.length} days)` : "Training split cleared");
+  return { ok: true, split: p.split };
+}
+
+/** What the daily top-up makes (settings auto_edit_daily), else the F33 defaults. */
+export async function getAutoEditDaily(db: AutoEditDb): Promise<AutoEditDaily> {
+  return autoEditDailyOrDefault(await readSetting(db, AUTO_EDIT_DAILY_KEY));
+}
+
+export async function setAutoEditDaily(db: AutoEditDb, raw: unknown): Promise<{ ok: true; daily: AutoEditDaily } | { ok: false; error: string }> {
+  const r = AutoEditDailySchema.safeParse(raw ?? {});
+  if (!r.success) return { ok: false, error: "Those top-up settings couldn't be read." };
+  const before = await getAutoEditDaily(db);
+  if (JSON.stringify(before) === JSON.stringify(r.data)) return { ok: true, daily: r.data };
+  await writeSetting(db, AUTO_EDIT_DAILY_KEY, r.data);
+  await writeAudit(db, "Daily auto edits changed");
+  return { ok: true, daily: r.data };
 }
 
 // ---------- Learn from examples ----------

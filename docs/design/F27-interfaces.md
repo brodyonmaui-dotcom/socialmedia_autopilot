@@ -61,3 +61,38 @@ These come from `@autopilot/media`:
 - `hookFor(type, seed, recent)` and `HOOK_BANK`.
 - `groupSessions`, `autoPickRequests` and `loadAutoEditPool`.
 - `edlCutTimes`.
+
+## Templates (F33: split breakdown, day breakdown, gym edit)
+Status: built (engine), 2026-12-03. Spec: [F33.md](F33.md). Every template result is a normal auto edit: it lands in
+Review (lifecycle `review`), Redo / Redo with feedback / Discard / Edit in Studio work as above, and nothing is
+scheduled or approved.
+
+Imports:
+- DB helpers: `@autopilot/media/src/auto-edit-store.js` (it re-exports everything in `template-settings.js`).
+- Template ids, options, the split and the daily defaults: `@autopilot/media/src/template-settings.js` (zod + core
+  only: client components may import it). Muscle names: `MUSCLES` from `@autopilot/core`.
+
+| Function | Returns / does |
+|---|---|
+| `previewAutoPick(db, { timeZone, template?, limit?, now? })` | `{ poolSize, edits: AutoPickPreview[], reason? }`. `template`: `"split-breakdown" \| "day-breakdown" \| "gym-edit" \| "montage"` (default montage = the F27 sheet). Each preview now has `template`, `title` ("Push Day", "My 4-Day Workout Split", null), `exercises?` (`[{ id, name, sets, reps, label }]`: the day's exercises and the label each gets, "Lat Pulldown\n4 × 10") and `days?` (`[{ sessionKey, day, name, muscles, exercises }]` in split order). `reason` says in plain words why nothing would be made. Day breakdown = the latest session with ≥ 5 distinct exercises (1 edit); split breakdown = the last 10 days' sessions, 3–6 days (1 edit); gym edit = the best single clips not used yet (up to `limit`). |
+| `queueAutoPick(db, { timeZone, template?, limit?, origin? })` | Queues those: `{ queued: [{ id, template, videoType, sourceIds, sessionKey }], errors, reason? }` |
+| `queueAutoEdit(db, { videoType: "workout", sourceIds, template?, templateOptions?, origin?, seed? })` | "Pick clips" with a template. Templates are Workout edits. A split breakdown may also use clips that are already `used` (a recap); the others need unsorted clips as before. Returns `{ ok, id, existing } \| { ok: false, error }`. |
+| `redoAutoEdit(db, mediaId)` / `redoWithFeedback(db, …)` | Unchanged signatures; a template edit is redone as the same template with the template's current options ("Different song" also reaches its sound). |
+| `listReviewItems(db, …)` | `ReviewItem` adds `template`, `templateLabel` ("Day breakdown"), `templateInfo` (`TemplateInfo`: `title`, `dayName`, `muscles`, `exercises`, `days`, `exercise`, `reps`, `durationS`; null for a montage) and `captionTemplate`. For templates `tiktokAsDraft` is true by default (the TikTok post goes to the inbox to add a trending sound) and `musicMode` comes from the template's options. |
+| `listAutoEditJobs(db)` / `autoEditStatus(db, ids)` | `AutoEditJob` adds `template`. |
+| `getGymSplit(db)` / `setGymSplit(db, split, { placeSafe })` | "My split" on Styles: `{ split: [{ name, muscles: Muscle[] }] }` in training order, ≤ 7 days, names ≤ 24 characters, 1–6 muscles. Pass `placeSafe` from `@autopilot/research`: a name that names a place is refused. `{ ok, split } \| { ok: false, error }`, settings audit. `{ split: [] }` = none (day names are inferred). |
+| `getTemplateOptions(db, template)` / `getAllTemplateOptions(db)` / `setTemplateOptions(db, template, options)` | Per-template toggles and sound: `TemplateOptions { music, tiktokDraft, grade, outro, setsReps, subtitle, tally, lowerThird }` (each planner reads its own: gym edit grade + lowerThird; day breakdown subtitle + setsReps + outro + grade; split tally + grade). `music` is the `EditStyle` music union. Settings audit. |
+| `getAutoEditDaily(db)` / `setAutoEditDaily(db, daily)` | What the 03:30 top-up makes: `{ dayBreakdown, gymEdit, splitWeekly, montage }`, default `{ true, true, true, false }`. `auto_edit_min_queue` (0 = off) still gates it. |
+
+Pure helpers (`template-settings.js`): `EDIT_TEMPLATES`, `GYM_TEMPLATES` (picker order), `TEMPLATE_LABELS`,
+`isEditTemplate`, `DEFAULT_TEMPLATE_OPTIONS`, `parseTemplateOptions`, `GYM_SPLIT_BOUNDS`, `parseGymSplit`,
+`DEFAULT_AUTO_EDIT_DAILY`.
+
+Captions: pass `template: item.captionTemplate` to `composeTemplateCaption` (`@autopilot/core`) or `composeCaption`
+(`@autopilot/research`). Split → "My current four-day split…", day → "Push day, full workout…", gym edit → a hook line;
+the hashtags as before.
+
+Studio: EDL v1 gains `grade?: "none" | "moody"` (missing = none; a moody EDL keeps its grade when re-exported only if
+Studio passes the field through) and `EDL_LIMITS.maxTexts` is now 60 (a split breakdown carries up to ~37 texts).
+Studio's own editor limit (`apps/web/lib/studio/editor-state.ts` `LIMITS.maxTexts`) is still 10: raise it to
+`EDL_LIMITS.maxTexts`, or opening a split breakdown in Studio drops its texts past the tenth.

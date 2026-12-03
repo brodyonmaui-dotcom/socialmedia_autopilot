@@ -267,6 +267,9 @@ importers:
 
   packages/media:
     dependencies:
+      '@autopilot/core':
+        specifier: workspace:*
+        version: link:../core
       '@aws-sdk/client-s3':
         specifier: ^3.700.0
         version: 3.1166.0

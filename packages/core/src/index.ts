@@ -16,3 +16,4 @@ export * from "./hashtags.js";
 export * from "./caption-compose.js";
 export * from "./judge.js";
 export * from "./lifecycle.js";
+export * from "./exercises.js";
