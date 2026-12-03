@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { createTikTokCommentSource } from "@autopilot/adapters";
 import {
   DEFAULT_ENGAGEMENT,
+  createRulesOnlyTriageClient,
   normalizeEngagement,
   type ActionKind,
   type CommentSource,
@@ -178,6 +180,117 @@ describe("engagement triage", () => {
       expect(tick.skipped["dry-run"]).toBe(1);
     }
     expect(yt.calls).toEqual([]);
+    expect(store.actions[0]!.status).toBe("planned");
+  });
+});
+
+describe("flirty/complimentary comments (thumbs-up policy), TikTok via Zernio", () => {
+  const tt = (id: string, text: string, p: Partial<InboundComment> = {}) =>
+    comment(id, text, { platform: "tiktok", platformMediaId: "7301000000000000001", platformCommentId: `7301000000000000001:${id}`, ...p });
+  const LIVE = normalizeEngagement({ mode: { tiktok: "live" } });
+  const cases: Array<[string, string]> = [
+    ["8001", "you're so hot"],
+    ["8002", "fine af 😍"],
+    ["8003", "🤤🤤"],
+    ["8004", "👅💦"],
+    ["8005", "🍑🔥"],
+  ];
+
+  it("gets 👍 without calling the AI; hostile, explicit, questions and promo keep their old path", async () => {
+    const store = new JobStore();
+    store.settings = LIVE;
+    await store.upsertComments([
+      ...cases.map(([id, text]) => tt(id, text)),
+      tt("9001", "you're so hot send nudes"),
+      tt("9002", "hot af 🤡"),
+      tt("9003", "so hot, where do you train?"),
+      tt("9004", "fine af, dm us to be featured"),
+      tt("9005", "kys 😍"),
+      tt("9006", "great lift"),
+    ]);
+    const ai = countingTriage({ bucket: "flag", reply: null, confidence: 0.9, reasons: ["unsure"] });
+    const r = await runEngagementTriageWith(store, ai.client, { blocklist: [], now: NOW, log: quiet });
+    const byId = (id: string) => store.triaged.get(store.comments.find((x) => x.c.platformCommentId.endsWith(`:${id}`))!.id)!;
+    for (const [id] of cases) expect(byId(id)).toMatchObject({ bucket: "simple_positive", reply: "👍", model: "rules" });
+    expect(byId("9003").bucket).toBe("flag");
+    expect(byId("9004").bucket).toBe("spam_promo");
+    expect(byId("9005").bucket).toBe("hide_flag");
+    // explicit, hostile and plain comments went to the (fake) AI, which flagged them: never a 👍
+    expect(ai.calls()).toBe(3);
+    for (const id of ["9001", "9002", "9006"]) expect(byId(id).reply).not.toBe("👍");
+    expect(r.planned).toBe(cases.length);
+    expect(store.actions.filter((a) => a.status === "planned").map((a) => a.text)).toEqual(cases.map(() => "👍"));
+  });
+
+  it("an AI that drafts 👍 on its own is accepted for clean comments and flagged for explicit ones", async () => {
+    const store = new JobStore();
+    store.settings = LIVE;
+    await store.upsertComments([tt("1", "queen energy 💅"), tt("2", "send pics 😍")]);
+    const ai = countingTriage({ bucket: "simple_positive", reply: "👍", confidence: 0.95, reasons: ["flirty"] });
+    await runEngagementTriageWith(store, ai.client, { blocklist: [], now: NOW, log: quiet });
+    const [a, b] = [...store.triaged.values()];
+    expect(a).toMatchObject({ bucket: "simple_positive", reply: "👍" });
+    expect(b).toMatchObject({ bucket: "flag", reply: "👍" });
+    expect(b!.reasons.join(" ")).toMatch(/thumbs-up not allowed: explicit/);
+  });
+
+  it("rules-only (no key) still gets 👍 as a planned (not shadow) row on a live platform", async () => {
+    const store = new JobStore();
+    store.settings = LIVE;
+    await store.upsertComments([tt("1", "you're so hot")]);
+    await runEngagementTriageWith(store, createRulesOnlyTriageClient(), { blocklist: [], now: NOW, log: quiet });
+    expect(store.actions.map((a) => [a.status, a.text])).toEqual([["planned", "👍"]]);
+  });
+
+  it("shadow mode stores the 👍 as a shadow draft", async () => {
+    const store = new JobStore();
+    await store.upsertComments([tt("1", "🔥")]);
+    await runEngagementTriageWith(store, countingTriage().client, { blocklist: [], now: NOW, log: quiet });
+    expect(store.actions.map((a) => [a.status, a.text])).toEqual([["shadow", "👍"]]);
+  });
+
+  it("send path: the TikTok source replies 👍 under the top-level comment through Zernio once, and a rerun doesn't resend", async () => {
+    const BASE = "https://zernio.com/api/v1";
+    const POST = "7301000000000000001";
+    const TOP = "7302000000000000555";
+    const posts: Array<{ url: string; body: Record<string, unknown>; key: string | undefined }> = [];
+    const threadBody = { comments: [{ id: TOP, message: "you're so hot", createdTime: "2026-12-03T10:00:00Z", from: { id: "tt_fan", username: "fan" }, replies: [], canReply: true }], pagination: { hasMore: false } };
+    const fetchImpl = async (url: string, init?: RequestInit): Promise<Response> => {
+      if ((init?.method ?? "GET") === "GET" && url.startsWith(`${BASE}/inbox/comments/${POST}?`)) return new Response(JSON.stringify(threadBody), { status: 200 });
+      if (init?.method === "POST" && url === `${BASE}/inbox/comments/${POST}`) {
+        posts.push({ url, body: JSON.parse(String(init.body)), key: (init.headers as Record<string, string>)["Idempotency-Key"] });
+        return new Response(JSON.stringify({ success: true, data: { commentId: "7302000000000000777", isReply: true } }), { status: 200 });
+      }
+      throw new Error(`unexpected fetch ${init?.method ?? "GET"} ${url}`);
+    };
+    const src = createTikTokCommentSource({ apiKey: "sk_fake_zernio", accountId: "acct_tt_fake", fetch: fetchImpl, log: quiet });
+    const store = new JobStore();
+    store.settings = LIVE;
+    await store.upsertComments([tt(TOP, "you're so hot", { platformCommentId: `${POST}:${TOP}`, authorId: "tt_fan" })]);
+    await runEngagementTriageWith(store, countingTriage().client, { blocklist: [], now: NOW, log: quiet });
+    expect(store.actions.map((a) => [a.status, a.text])).toEqual([["planned", "👍"]]);
+    const sources = new Map<EngagementPlatform, CommentSource>([["tiktok", src]]);
+    const later = () => new Date(NOW.getTime() + 20 * 60_000);
+    const tick = await runEngagementSendWith(store, sources, { dryRun: false, live: true, killEnv: false, log: quiet, now: later });
+    expect(tick.sent).toBe(1);
+    expect(posts).toHaveLength(1);
+    expect(posts[0]!.body).toEqual({ accountId: "acct_tt_fake", commentId: TOP, message: "👍" });
+    expect(posts[0]!.key).toBeTruthy();
+    expect(store.actions[0]!.status).toBe("sent");
+    await runEngagementSendWith(store, sources, { dryRun: false, live: true, killEnv: false, log: quiet, now: later });
+    expect(posts).toHaveLength(1);
+  });
+
+  it("held while dry-run / killed: nothing leaves, the row stays planned", async () => {
+    const store = new JobStore();
+    store.settings = LIVE;
+    await store.upsertComments([tt("1", "😍")]);
+    await runEngagementTriageWith(store, countingTriage().client, { blocklist: [], now: NOW, log: quiet });
+    const t = source("tiktok", []);
+    const later = () => new Date(NOW.getTime() + 20 * 60_000);
+    expect((await runEngagementSendWith(store, new Map([["tiktok" as const, t.s]]), { dryRun: true, live: true, killEnv: false, log: quiet, now: later })).skipped["dry-run"]).toBe(1);
+    expect((await runEngagementSendWith(store, new Map([["tiktok" as const, t.s]]), { dryRun: false, live: true, killEnv: true, log: quiet, now: later })).skipped.killed).toBe(1);
+    expect(t.calls).toEqual([]);
     expect(store.actions[0]!.status).toBe("planned");
   });
 });

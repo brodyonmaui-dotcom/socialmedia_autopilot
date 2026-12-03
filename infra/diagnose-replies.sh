@@ -390,6 +390,132 @@ SQL_REPLIES
   return 0
 }
 
+# ----------------------------------------------------------------------------------- 5b. TikTok (Zernio)
+# Every gate a TikTok comment passes before a reply leaves, in order (file:line in docs/runbooks/engagement.md "Why TikTok didn't reply"):
+#   env keys -> Business-app connection -> poll -> triage (rules-only drafts are shadow) -> planner (per-person, human replied)
+#   -> mode live -> DRY_RUN + WORKER_LIVE -> kill switch -> veto window / caps -> thread check -> Zernio POST.
+TT_VERDICT=""
+tt_say() { [ -n "$TT_VERDICT" ] || TT_VERDICT="$1"; }
+section_tiktok() {
+  echo "== 5b. TikTok replies via Zernio (last 7 days; no comment text, no handles)"
+  out=$(psql_ro <<'SQL_TIKTOK'
+with c as (
+  select c.id, c.commented_at from comments c
+   where c.platform = 'tiktok' and not c.is_own and c.fetched_at > now() - interval '7 days'
+), t as (
+  select c.id, tr.bucket, tr.model, a.id as aid, a.status, a.origin, a.last_error, a.not_before
+    from c
+    left join comment_triage tr on tr.comment_id = c.id
+    left join engagement_actions a on a.comment_id = c.id and a.kind = 'reply'
+)
+select line from (
+  select 1 as part, format('POLL_AGE_MIN %s', coalesce((select floor(extract(epoch from now() - polled_at) / 60)::bigint::text from engagement_cursors where platform = 'tiktok'), 'never')) as line
+  union all
+  select 1, format('POLL_AT %s', coalesce((select to_char(polled_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI"Z"') from engagement_cursors where platform = 'tiktok'), '-'))
+  union all
+  select 1, format('NEWEST_COMMENT %s', coalesce((select to_char(max(commented_at) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI"Z"') from comments where platform = 'tiktok' and not is_own), '-'))
+  union all
+  select 2, format('SEEN7 %s', (select count(*) from c))
+  union all
+  select 2, format('UNTRIAGED %s', (select count(*) from t where bucket is null))
+  union all
+  select 3, format('BUCKET|%s|%s|%s', coalesce(bucket, 'untriaged'), coalesce(model, '-'), count(*)) from t group by bucket, model
+  union all
+  select 4, format('ACTION|%s|%s|%s', status, origin, count(*)) from t where aid is not null group by status, origin
+  union all
+  select 5, format('NOREPLY|%s|%s', bucket, count(*)) from t where aid is null and bucket in ('simple_positive', 'negative') group by bucket
+  union all
+  select 6, format('HELD|%s|%s', h.r, count(*))
+    from (select coalesce(nullif(left(regexp_replace(last_error, '\s+', ' ', 'g'), 100), ''), 'no reason stored (auto rows log it as [engage] skip)') as r
+            from t where status = 'planned' and not_before < now()) h
+   group by h.r
+  union all
+  select 7, format('FAILCLS|%s|%s', f.cls, count(*))
+    from (select case
+             when last_error is null or last_error = '' then 'no-error-text'
+             when last_error ~* 'PLATFORM_LIMITATION' then 'PLATFORM_LIMITATION (not a Business-app connection)'
+             when last_error ~* 'comment gone|no longer exist|not found|deleted' then 'comment-gone'
+             when last_error ~* '\m(401|403)\M|token|oauth|unauthori[sz]ed|forbidden|expired|invalid_grant|permission|scope' then 'auth'
+             when last_error ~* '\m429\M|quota|rate.?limit|too many' then 'rate-or-quota'
+             when last_error ~* 'timeout|timed out|abort|network|econnreset|etimedout' then 'timeout'
+             when last_error ~* '\m5[0-9][0-9]\M' then 'platform-5xx'
+             when last_error ~* '\m4[0-9][0-9]\M' then 'rejected-4xx'
+             else 'other'
+           end as cls
+          from t where status in ('failed', 'unknown')) f
+   group by f.cls
+  union all
+  select 8, format('STATUS_AT %s', coalesce((select value->>'updatedAt' from settings where key = 'engagement_status'), 'never'))
+  union all
+  select 8, format('STATUS source=%s canReply=%s live=%s killed=%s waiting=%s lastSent=%s held=%s err=%s why=%s',
+      coalesce(value #>> '{platforms,tiktok,source}', '-'), coalesce(value #>> '{platforms,tiktok,canReply}', '-'),
+      coalesce(value #>> '{platforms,tiktok,live}', '-'), coalesce(value #>> '{platforms,tiktok,killed}', '-'),
+      coalesce(value #>> '{platforms,tiktok,waiting}', '-'), coalesce(value #>> '{platforms,tiktok,lastSentAt}', '-'),
+      left(regexp_replace(coalesce(value #>> '{platforms,tiktok,lastHeldReason}', '-'), '\s+', ' ', 'g'), 100),
+      left(regexp_replace(coalesce(value #>> '{platforms,tiktok,lastError}', '-'), '\s+', ' ', 'g'), 100),
+      left(regexp_replace(coalesce(value #>> '{platforms,tiktok,replyUnavailableReason}', '-'), '\s+', ' ', 'g'), 100))
+    from settings where key = 'engagement_status'
+) x
+order by part, line;
+SQL_TIKTOK
+)
+  rc=$?
+  if [ $rc -ne 0 ]; then echo "  tiktok: n/a ($(first_err "$out"))"; tt_say "n/a: TikTok query failed (db unreadable)"; return 0; fi
+  age=$(count_of "$out" POLL_AGE_MIN); seen=$(count_of "$out" SEEN7); untri=$(count_of "$out" UNTRIAGED)
+  echo "  mode=$TT_MODE · keys: ZERNIO_API_KEY=$EFF_ZK ZERNIO_TIKTOK_ACCOUNT_ID=$EFF_ZA · ANTHROPIC_API_KEY=$EFF_AI · DRY_RUN=$EFF_DRY WORKER_LIVE=$EFF_LIVE kill(env)=$EFF_KILL kill(settings)=$SETTINGS_KILLED"
+  echo "  last poll: $(count_of "$out" POLL_AT) (${age:-?} min ago; the worker polls TikTok every 15 min) · newest TikTok comment stored: $(count_of "$out" NEWEST_COMMENT)"
+  echo "  comments seen in 7 days: ${seen:-0} · not yet triaged: ${untri:-0}"
+  echo "  triage buckets (bucket model n; model rules = a pre-rule, rules-only = no ANTHROPIC key when triaged):"
+  printf '%s\n' "$out" | sed -n 's/^BUCKET|//p' | tr '|' ' ' | redact | indent | indent
+  echo "  reply actions (status origin n):"
+  printf '%s\n' "$out" | sed -n 's/^ACTION|//p' | tr '|' ' ' | indent | indent
+  echo "  praise with no reply row at all (per-person limit, human replied, mode off; the creator never sees these):"
+  printf '%s\n' "$out" | sed -n 's/^NOREPLY|//p' | tr '|' ' ' | indent | indent
+  echo "  planned and past their veto window, by stored reason:"
+  printf '%s\n' "$out" | sed -n 's/^HELD|//p' | awk -F'|' '{ print $NF, $1 }' | redact | cut -c1-200 | indent | indent
+  echo "  failed / unknown by error class:"
+  printf '%s\n' "$out" | sed -n 's/^FAILCLS|//p' | awk -F'|' '{ print $NF, $1 }' | indent | indent
+  echo "  engagement_status (written by the send tick, $(count_of "$out" STATUS_AT)):"
+  printf '%s\n' "$out" | grep '^STATUS ' | redact | cut -c1-300 | indent | indent
+  tlog() { printf '%s\n' "$LOGS" | grep -F -- "$1"; }
+  # Both of these only count since the worker's last start (a restart re-reads the env and re-tries the source).
+  since_start() { printf '%s\n' "$LOGS" | awk -v pat="$1" '/worker started ·/ { n = 0 } index($0, pat) { n++ } END { print n + 0 }'; }
+  n_unavail=$(since_start 'tiktok comments: source unavailable')
+  n_pollfail=$(tlog '[engage] poll tiktok FAILED' | grep -c .)
+  n_skip=$(tlog '[engage] skip tiktok' | grep -c .)
+  n_wait=$(tlog '[engage] waiting tiktok' | grep -c .)
+  n_rulesonly=$(since_start 'triage: rules-only drafts')
+  echo "  worker log 24 h: source unavailable (since last start)=$n_unavail · poll FAILED=$n_pollfail · skip lines=$n_skip · waiting lines=$n_wait · rules-only (since last start)=$n_rulesonly"
+  echo "  last tiktok poll/skip lines (redacted):"
+  tlog 'tiktok' | grep -E 'poll tiktok|source unavailable|skip tiktok|waiting tiktok|FAILED tiktok|UNKNOWN tiktok' | tail -n 5 | redact | cut -c1-240 | indent | indent
+  sums() { printf '%s\n' "$out" | awk -F'|' -v tag="$1" -v f2="$2" -v f3="$3" '$1 == tag && (f2 == "" || $2 == f2) && (f3 == "" || $3 == f3) { s += $NF } END { print s + 0 }'; }
+  planned=$(sums ACTION planned); shadow=$(sums ACTION shadow); sent=$(sums ACTION sent); failed=$(sums ACTION failed); unknown=$(sums ACTION unknown)
+  rulesonly=$(printf '%s\n' "$out" | awk -F'|' '$1 == "BUCKET" && $2 == "simple_positive" && $3 == "rules-only" { s += $NF } END { print s + 0 }')
+  flagged=$(sums BUCKET flag); positive=$(sums BUCKET simple_positive)
+  statusline=$(printf '%s\n' "$out" | grep '^STATUS source=' | head -1)
+  # First blocking gate wins (same order a comment travels).
+  if [ "$TT_MODE" != live ]; then tt_say "mode is $TT_MODE (Inbox mode toggle): TikTok drafts are 'shadow' and never send; needs the creator's OK to go live"
+  elif [ "$EFF_ZK" != set ] || [ "$EFF_ZA" != set ]; then tt_say "ZERNIO_API_KEY / ZERNIO_TIKTOK_ACCOUNT_ID missing: TikTok comment source is a stub (no polling, no replies)"
+  elif [ "$n_unavail" -gt 0 ]; then tt_say "Zernio says the TikTok account is not a Business-app connection (PLATFORM_LIMITATION): reconnect it via the Business app in Zernio, then restart the worker (the source stays off until restart)"
+  elif [ "$n_pollfail" -gt 0 ] && [ "${seen:-0}" = 0 ]; then tt_say "TikTok poll failing ($n_pollfail FAILED line(s) in 24 h, see the lines above) and no comments stored"
+  elif [ "$age" = never ]; then tt_say "TikTok was never polled (no engagement_cursors row): worker not polling, or the source is a stub"
+  elif [ "${seen:-0}" = 0 ]; then tt_say "no TikTok comments stored in 7 days (polled ${age} min ago): none arrived, or Zernio returns none for the 10 newest posts"
+  elif [ "$EFF_DRY" != false ] || [ "$EFF_LIVE" != 1 ]; then tt_say "worker in dry-run (DRY_RUN=$EFF_DRY, WORKER_LIVE=$EFF_LIVE): planned replies are held as dry-run"
+  elif [ "$EFF_KILL" = true ] || [ "$SETTINGS_KILLED" = true ]; then tt_say "kill switch is on (env or Inbox): planned replies are held"
+  elif [ "$n_rulesonly" -gt 0 ] && [ "$EFF_AI" = set ]; then tt_say "the running worker still logs 'rules-only drafts' although ANTHROPIC_API_KEY is in the env: it was started before the key was set; recreate it (cd infra && docker compose up -d worker)"
+  elif [ "$planned" = 0 ] && [ "$sent" = 0 ] && [ "$shadow" -gt 0 ] && [ "$rulesonly" -gt 0 ]; then tt_say "all $shadow TikTok drafts are 'shadow' from rules-only triage (no ANTHROPIC_API_KEY when they were triaged): shadow rows never send; only comments triaged after the key + live mode get 'planned'"
+  elif [ "$planned" = 0 ] && [ "$sent" = 0 ] && [ "$shadow" -gt 0 ]; then tt_say "all $shadow TikTok drafts are 'shadow' (comments were triaged before the mode went live): shadow rows never send; new comments plan as 'planned'"
+  elif [ "$planned" = 0 ] && [ "$sent" = 0 ] && [ "${flagged:-0}" -gt 0 ] && [ "${positive:-0}" = 0 ]; then tt_say "every TikTok comment was flagged (Needs you), none triaged as praise: nothing is drafted for them"
+  elif printf '%s\n' "$statusline" | grep -q 'source=false\|canReply=false'; then tt_say "engagement_status says the TikTok source can't reply: $(printf '%s\n' "$statusline" | sed -n 's/.* why=//p' | redact)"
+  elif [ "$failed" -gt 0 ] && [ "$sent" = 0 ]; then tt_say "$failed TikTok repl(ies) failed, none sent: $(printf '%s\n' "$out" | sed -n 's/^FAILCLS|//p' | awk -F'|' '{ printf "%s x%s; ", $1, $2 }')"
+  elif [ "$unknown" -gt 0 ] && [ "$sent" = 0 ]; then tt_say "$unknown TikTok repl(ies) in unknown (timeout/5xx after the POST; never resent): check the thread on TikTok"
+  elif [ "$planned" -gt 0 ] && [ "$sent" = 0 ]; then tt_say "$planned TikTok repl(ies) planned but none sent: held by the veto window, caps or a gate (see skip lines: $n_skip in 24 h)"
+  elif [ "$sent" -gt 0 ]; then tt_say "ok: $sent TikTok repl(ies) sent in 7 days (planned $planned, shadow $shadow, failed $failed)"
+  else tt_say "no TikTok reply rows in 7 days although $seen comments were stored: all fell to Needs you / per-person limit (see buckets and 'no reply row' above)"
+  fi
+  return 0
+}
+
 # --------------------------------------------------------------------------------------------- 6. pg-boss
 section_pgboss() {
   echo "== 6. pg-boss (queue engagement-send)"
@@ -461,7 +587,8 @@ SQL_PGBOSS_FAILED
 
 print_verdict() {
   echo "== VERDICT (in check order; fix the first one first)"
-  if [ -z "$VERDICTS" ]; then echo "  ok: nothing obviously wrong was found"; return; fi
+  [ -z "$TT_VERDICT" ] || echo "  TikTok: $TT_VERDICT"
+  if [ -z "$VERDICTS" ]; then echo "  ok: nothing else obviously wrong was found"; return; fi
   printf '%s' "$VERDICTS" | awk 'NF { print "  " ++i ". " $0 }'
 }
 
@@ -472,6 +599,7 @@ main() {
   section_settings
   section_logs
   section_replies
+  section_tiktok
   section_pgboss
   print_verdict
 }

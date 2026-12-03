@@ -2,6 +2,7 @@ export * from "./types.js";
 export * from "./settings.js";
 export * from "./pools.js";
 export * from "./rules.js";
+export * from "./compliment.js";
 export * from "./rotation.js";
 export * from "./planner.js";
 export * from "./triage-anthropic.js";

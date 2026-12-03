@@ -1,4 +1,5 @@
 import { lintText } from "@autopilot/research";
+import { isThumbsUp, thumbsUpBlocker } from "./compliment.js";
 import type { EngagementPlatform, InboundComment, PromoAccount, TriageResult } from "./types.js";
 
 /**
@@ -237,6 +238,16 @@ export function postRules(r: TriageResult, c: InboundComment, blocklist: string[
   }
   if (r.bucket === "flag" || r.bucket === "hide_flag") return r;
   const toFlag = (reasons: string[]): TriageResult => ({ ...r, bucket: "flag", reasons: [...r.reasons, ...reasons] });
+  // The fixed thumbs-up (flirty/complimentary policy): 0 words by design, so the 2-8 word rule doesn't apply; the
+  // comment itself must still be free of anything explicit, hostile, negated or money-related.
+  if (r.bucket === "simple_positive" && isThumbsUp(r.reply)) {
+    const reasons: string[] = [];
+    if (r.refused) reasons.push("model refused");
+    if (!(r.confidence >= MIN_CONFIDENCE)) reasons.push("low confidence");
+    const blocker = thumbsUpBlocker(c.text);
+    if (blocker) reasons.push(`thumbs-up not allowed: ${blocker}`);
+    return reasons.length ? toFlag(reasons) : r;
+  }
   if (r.reply === null || r.reply.trim() === "") return toFlag(["no draft"]);
 
   const reply = r.reply;
