@@ -261,3 +261,26 @@ export function matchSplitDay(split: readonly SplitDay[], sets: ReadonlyArray<{ 
 
 /** "N – CHEST" (a split breakdown's tally line). */
 export const tallyLine = (sets: number, muscle: Muscle): string => `${sets} – ${muscle.toUpperCase()}`;
+
+const DAY_WORDS: Array<[RegExp, string]> = [
+  [/\bback\s*(?:&|and|n)\s*bi(?:cep)?s?\b/i, "Back & Biceps"],
+  [/\bchest\s*(?:&|and|n)\s*tri(?:cep)?s?\b/i, "Chest & Triceps"],
+  [/\bfull[\s-]*body\b/i, "Full Body"],
+  [/\bupper(?:[\s-]*body)?\b/i, "Upper Body"],
+  [/\blower(?:[\s-]*body)?\b/i, "Lower Body"],
+  [/\bpush\b/i, "Push"],
+  [/\bpull\b/i, "Pull"],
+  [/\blegs?\b/i, "Leg"],
+  [/\barms?\b/i, "Arm"],
+  [/\bchest\b/i, "Chest"],
+  [/\bback\b/i, "Back"],
+  [/\bshoulders?\b/i, "Shoulder"],
+  [/\bglutes?\b/i, "Glute"],
+];
+
+/** A day name a clip or folder name says ("leg day full log.mp4" → "Leg"), or null. Only these training words. Pure. */
+export function dayNameFromText(text: string | null | undefined): string | null {
+  const t = (text ?? "").replace(/[_.]+/g, " ");
+  for (const [re, name] of DAY_WORDS) if (re.test(t)) return name;
+  return null;
+}

@@ -24,7 +24,7 @@ import { seededRandom } from "./edit-hooks.js";
 import { DEFAULT_EDITOR_RULES, mergeRules, type EditorRules } from "./feedback.js";
 import { classifyMotion, repBoundaries, repsIn, stretchPeriod } from "./periodicity.js";
 import { groupSessions, type PoolClip, type Session } from "./sessions.js";
-import type { GymSplit, GymTemplate, TemplateOptions } from "./template-settings.js";
+import { DEFAULT_TEMPLATE_PARAMS, type GymSplit, type GymTemplate, type TemplateOptions, type TemplateParamsMap } from "./template-settings.js";
 import { clipExercise, posingWindows } from "./vision.js";
 
 const FPS_OUT = EDL_LIMITS.fps;
@@ -329,6 +329,8 @@ export function captionTemplateFor(info: TemplateInfo | null | undefined): Capti
 
 interface PlanCommon {
   clips: TemplateClip[];
+  /** F33 template parameters (settings template_params.<id>, learned from examples); absent = the spec's numbers. */
+  params?: Partial<TemplateParamsMap[GymTemplate]> | null;
   options: TemplateOptions;
   /** The bed the job resolved from options.music (null = none). */
   soundId?: string | null;
@@ -351,33 +353,34 @@ export interface GymEditInput extends PlanCommon {
  */
 export function planGymEdit(input: GymEditInput): TemplatePlan {
   const rng = seededRandom(input.seed);
+  const G = { ...DEFAULT_TEMPLATE_PARAMS["gym-edit"], ...(input.params as Partial<TemplateParamsMap["gym-edit"]> | null | undefined) };
   const facts = clipFacts(input.clips, input.rules).filter((f) => f.videoType !== "physique");
   const cands = facts
     .flatMap((f) => f.sets.map((s) => ({ f, s, len: r3(s.b - s.a) })))
-    .filter((x) => x.len >= GYM_EDIT.minS - 1e-6 && (x.s.reps != null ? x.s.reps >= GYM_EDIT.minReps : x.len >= GYM_EDIT.lengthS[0]));
+    .filter((x) => x.len >= GYM_EDIT.minS - 1e-6 && (x.s.reps != null ? x.s.reps >= G.minReps : x.len >= G.lengthS[0]));
   if (!cands.length)
     throw new AutoEditPlanError(
       "None of these clips has a clean set of at least 4 reps (about 8–12 seconds of reps, no walking or setup), so there's no gym edit to make. Pick a clip with a full set in it.",
     );
-  const pick = pickSeeded(cands, (x) => Math.min(x.s.reps ?? Math.round(x.len / 2.5), GYM_EDIT.maxReps) + x.s.effort / 5, rng)!;
+  const pick = pickSeeded(cands, (x) => Math.min(x.s.reps ?? Math.round(x.len / 2.5), G.maxReps) + x.s.effort / 5, rng)!;
   const P = pick.s.periodS;
   let len: number;
   let k: number | null = null;
   if (P) {
-    k = clamp(Math.round(10 / P), GYM_EDIT.minReps, GYM_EDIT.maxReps);
-    while (k > GYM_EDIT.minReps && k * P > GYM_EDIT.lengthS[1]) k--;
-    while (k < GYM_EDIT.maxReps && k * P < GYM_EDIT.lengthS[0] && (k + 1) * P <= pick.len + 1e-6) k++;
+    k = clamp(Math.round(10 / P), G.minReps, G.maxReps);
+    while (k > G.minReps && k * P > G.lengthS[1]) k--;
+    while (k < G.maxReps && k * P < G.lengthS[0] && (k + 1) * P <= pick.len + 1e-6) k++;
     while (k > 1 && k * P > pick.len + 1e-6) k--;
-    len = Math.min(k * P, GYM_EDIT.capS, pick.len);
-    if (len < GYM_EDIT.minS) len = Math.min(pick.len, GYM_EDIT.lengthS[0]);
+    len = Math.min(k * P, G.capS, pick.len);
+    if (len < GYM_EDIT.minS) len = Math.min(pick.len, G.lengthS[0]);
   } else len = Math.min(pick.len, 10);
-  const win = windowIn(pick.f, [pick.s.a, pick.s.b], len, { boundaries: pick.s.boundaries, snapOut: P ? 0.45 * P : undefined, maxLen: GYM_EDIT.capS, rng }) ?? windowIn(pick.f, [pick.s.a, pick.s.b], Math.min(len, pick.len));
+  const win = windowIn(pick.f, [pick.s.a, pick.s.b], len, { boundaries: pick.s.boundaries, snapOut: P ? 0.45 * P : undefined, maxLen: G.capS, rng }) ?? windowIn(pick.f, [pick.s.a, pick.s.b], Math.min(len, pick.len));
   if (!win) throw new AutoEditPlanError("The set in this clip couldn't be cut cleanly for a gym edit. Pick another clip.");
-  const [inS, outS] = win[1] - win[0] > GYM_EDIT.capS ? [win[0], r3(win[0] + GYM_EDIT.capS)] : win;
+  const [inS, outS] = win[1] - win[0] > G.capS ? [win[0], r3(win[0] + G.capS)] : win;
   const tl = timeline([{ mediaId: pick.f.mediaId, inS, outS }]);
   const T = tl.total;
   const reps = P ? Math.max(1, Math.round((outS - inS) / P)) : null;
-  const sound = bed(input.options, input.soundId, dropOffset(input.drop, T));
+  const sound = bed(input.options, input.soundId, dropOffset(input.drop, T, G.dropAt));
   const texts: EdlText[] = [];
   if (input.options.lowerThird && pick.f.exercise) texts.push(text(pick.f.exercise.name.toUpperCase(), 0.3, T, TEMPLATE_TEXT.gymLine.y, TEMPLATE_TEXT.gymLine.size));
   // Cover: the hardest moment of the set.
@@ -501,48 +504,51 @@ export interface DayBreakdownInput extends PlanCommon {
  */
 export function planDayBreakdown(input: DayBreakdownInput): TemplatePlan {
   const rng = seededRandom(input.seed);
+  const D = { ...DAY_BREAKDOWN, ...DEFAULT_TEMPLATE_PARAMS["day-breakdown"], ...(input.params as Partial<TemplateParamsMap["day-breakdown"]> | null | undefined) };
+  const minHookS = Math.min(DAY_BREAKDOWN.minHookS, D.hookS);
+  const minOutroS = Math.min(DAY_BREAKDOWN.minOutroS, D.outroS);
   const o = input.options;
   const facts = clipFacts(input.clips, input.rules);
-  const all = sessionExercises(facts, DAY_BREAKDOWN.minShotS, input.setCounts, rng);
+  const all = sessionExercises(facts, D.minShotS, input.setCounts, rng);
   if (!facts.some((f) => f.exercise))
     throw new AutoEditPlanError(
       "Couldn't tell which exercises these clips show, so there's no day breakdown to make. Exercise names come from the AI labels (ANTHROPIC_API_KEY) or from clip names like “Bench press”.",
     );
   let xs = all.filter((x) => x.best);
-  if (xs.length < DAY_BREAKDOWN.minExercises) {
+  if (xs.length < D.minExercises) {
     const names = all.map((x) => x.ex.name).join(", ");
     throw new AutoEditPlanError(
-      `A day breakdown needs at least ${DAY_BREAKDOWN.minExercises} different exercises with a clean set each (${DAY_BREAKDOWN.minShotS}+ seconds of reps). This session has ${xs.length}${names ? ` (seen: ${names})` : ""}.`,
+      `A day breakdown needs at least ${D.minExercises} different exercises with a clean set each (${D.minShotS}+ seconds of reps). This session has ${xs.length}${names ? ` (seen: ${names})` : ""}.`,
     );
   }
-  if (xs.length > DAY_BREAKDOWN.maxExercises) {
-    const keep = new Set([...xs].sort((a, b) => b.best!.s.b - b.best!.s.a + b.best!.s.effort / 5 - (a.best!.s.b - a.best!.s.a + a.best!.s.effort / 5) || a.first - b.first).slice(0, DAY_BREAKDOWN.maxExercises));
+  if (xs.length > D.maxExercises) {
+    const keep = new Set([...xs].sort((a, b) => b.best!.s.b - b.best!.s.a + b.best!.s.effort / 5 - (a.best!.s.b - a.best!.s.a + a.best!.s.effort / 5) || a.first - b.first).slice(0, D.maxExercises));
     xs = xs.filter((x) => keep.has(x));
   }
   const used: Used = new Map();
   const n = xs.length;
   // Pose hook/outro when the session has poses; the length decides the shot length per exercise.
-  const hookPose = poseWindow(facts, DAY_BREAKDOWN.hookS, DAY_BREAKDOWN.minHookS, used);
+  const hookPose = poseWindow(facts, D.hookS, minHookS, used);
   if (hookPose) markUsed(used, hookPose.f.mediaId, hookPose.w[0], hookPose.w[1]);
-  const outroPose = o.outro ? poseWindow(facts, DAY_BREAKDOWN.outroS, DAY_BREAKDOWN.minOutroS, used) : null;
+  const outroPose = o.outro ? poseWindow(facts, D.outroS, minOutroS, used) : null;
   if (outroPose) markUsed(used, outroPose.f.mediaId, outroPose.w[0], outroPose.w[1]);
-  const hookLen = hookPose ? hookPose.w[1] - hookPose.w[0] : DAY_BREAKDOWN.hookS;
+  const hookLen = hookPose ? hookPose.w[1] - hookPose.w[0] : D.hookS;
   const outroLen = outroPose ? outroPose.w[1] - outroPose.w[0] : 0;
   let L = 7;
-  if (hookLen + n * L + outroLen < DAY_BREAKDOWN.lengthS[0]) L = Math.min(DAY_BREAKDOWN.shotS[1], (DAY_BREAKDOWN.lengthS[0] - hookLen - outroLen) / n);
-  if (hookLen + n * L + outroLen > DAY_BREAKDOWN.lengthS[1]) L = Math.max(DAY_BREAKDOWN.shotS[0], (DAY_BREAKDOWN.lengthS[1] - hookLen - outroLen) / n);
+  if (hookLen + n * L + outroLen < D.lengthS[0]) L = Math.min(D.shotS[1], (D.lengthS[0] - hookLen - outroLen) / n);
+  if (hookLen + n * L + outroLen > D.lengthS[1]) L = Math.max(D.shotS[0], (D.lengthS[1] - hookLen - outroLen) / n);
   const shots: Array<{ mediaId: string; inS: number; outS: number; x?: SessionExercise }> = [];
   for (const x of xs) {
     const { f, s } = x.best!;
     const len = Math.min(L, s.b - s.a);
-    const w = windowIn(f, [s.a, s.b], len, { boundaries: s.boundaries, snapOut: len >= DAY_BREAKDOWN.shotS[0] ? 0.5 : undefined, maxLen: DAY_BREAKDOWN.shotS[1], used, rng });
+    const w = windowIn(f, [s.a, s.b], len, { boundaries: s.boundaries, snapOut: len >= D.shotS[0] ? 0.5 : undefined, maxLen: D.shotS[1], used, rng });
     if (!w) continue;
     markUsed(used, f.mediaId, w[0], w[1]);
     shots.push({ mediaId: f.mediaId, inS: w[0], outS: w[1], x });
   }
-  if (shots.length < DAY_BREAKDOWN.minExercises) throw new AutoEditPlanError(`A day breakdown needs at least ${DAY_BREAKDOWN.minExercises} different exercises with a clean set each; only ${shots.length} fit.`);
+  if (shots.length < D.minExercises) throw new AutoEditPlanError(`A day breakdown needs at least ${D.minExercises} different exercises with a clean set each; only ${shots.length} fit.`);
   // Hook: the pose, else the hardest rep shot left over (never the frames an exercise shot uses).
-  const hook = hookPose ?? repWindow(facts, DAY_BREAKDOWN.hookS, used);
+  const hook = hookPose ?? repWindow(facts, D.hookS, used);
   if (hook && !hookPose) markUsed(used, hook.f.mediaId, hook.w[0], hook.w[1]);
   const seq = [...(hook ? [{ mediaId: hook.f.mediaId, inS: hook.w[0], outS: hook.w[1] }] : []), ...shots, ...(outroPose ? [{ mediaId: outroPose.f.mediaId, inS: outroPose.w[0], outS: outroPose.w[1] }] : [])];
   const tl = timeline(seq);
@@ -550,8 +556,8 @@ export function planDayBreakdown(input: DayBreakdownInput): TemplatePlan {
   const title = dayTitle(named.name);
   const firstCut = tl.ends[0]!;
   const T = tl.total;
-  const texts: EdlText[] = [text(title, 0, firstCut, TEMPLATE_TEXT.dayTitle.y, TEMPLATE_TEXT.dayTitle.size)];
-  if (o.subtitle) texts.push(text("Full Workout", 0, firstCut, TEMPLATE_TEXT.daySubtitle.y, TEMPLATE_TEXT.daySubtitle.size));
+  const texts: EdlText[] = [text(title, 0, firstCut, D.titleY, TEMPLATE_TEXT.dayTitle.size)];
+  if (o.subtitle) texts.push(text("Full Workout", 0, firstCut, r3(D.titleY + (TEMPLATE_TEXT.daySubtitle.y - TEMPLATE_TEXT.dayTitle.y)), TEMPLATE_TEXT.daySubtitle.size));
   const exercises: TemplateExerciseInfo[] = [];
   const offset = hook ? 1 : 0;
   shots.forEach((sh, i) => {
@@ -559,7 +565,7 @@ export function planDayBreakdown(input: DayBreakdownInput): TemplatePlan {
     const label = exerciseLabel(x.ex.name, x.sets, x.reps, o.setsReps);
     const start = tl.starts[i + offset]!;
     const end = tl.ends[i + offset]!;
-    texts.push(text(label, Math.min(end - 0.1, start + TEMPLATE_TEXT.dayLabel.delayS), end, TEMPLATE_TEXT.dayLabel.y, TEMPLATE_TEXT.dayLabel.size));
+    texts.push(text(label, Math.min(end - 0.1, start + D.labelDelayS), end, D.labelY, TEMPLATE_TEXT.dayLabel.size));
     exercises.push({ id: x.ex.id, name: x.ex.name, sets: x.sets, reps: x.reps, label });
   });
   const sound = bed(o, input.soundId);
@@ -609,7 +615,7 @@ export function templateSessions(clips: readonly TemplateClip[], opts: { timeZon
 export function planSplitBreakdown(input: SplitBreakdownInput): TemplatePlan {
   const rng = seededRandom(input.seed);
   const o = input.options;
-  const S = SPLIT_BREAKDOWN;
+  const S = { ...SPLIT_BREAKDOWN, ...DEFAULT_TEMPLATE_PARAMS["split-breakdown"], ...(input.params as Partial<TemplateParamsMap["split-breakdown"]> | null | undefined) };
   const facts = clipFacts(input.clips, input.rules);
   const byId = new Map(facts.map((f) => [f.mediaId, f]));
   const sessions = templateSessions(input.clips, { timeZone: input.timeZone })
@@ -684,7 +690,7 @@ export function planSplitBreakdown(input: SplitBreakdownInput): TemplatePlan {
   const T = tl.total;
   const title = `My ${N}-Day Workout Split`;
   const hookEnd = hookShots.length ? tl.ends[hookShots.length - 1]! : Math.min(1.5, tl.ends[0]!);
-  const texts: EdlText[] = [text(title, 0, hookEnd, TEMPLATE_TEXT.splitTitle.y, TEMPLATE_TEXT.splitTitle.size, { bg: "outline" })];
+  const texts: EdlText[] = [text(title, 0, hookEnd, S.titleY, TEMPLATE_TEXT.splitTitle.size, { bg: "outline" })];
   const days: TemplateDayInfo[] = [];
   let idx = hookShots.length;
   plan.forEach((p, di) => {
@@ -694,9 +700,9 @@ export function planSplitBreakdown(input: SplitBreakdownInput): TemplatePlan {
     const dayEnd = tl.ends[lastIdx]!;
     const named = nameDay(p.d.xs, split);
     const muscles = named.muscles.length ? named.muscles : dayMuscles(setsOf(p.d.xs), 3);
-    texts.push(text(`Day ${di + 1}`, dayStart, dayEnd, TEMPLATE_TEXT.splitHeader.y, TEMPLATE_TEXT.splitHeader.size, { bg: "outline" }));
+    texts.push(text(`Day ${di + 1}`, dayStart, dayEnd, S.headerY, TEMPLATE_TEXT.splitHeader.size, { bg: "outline" }));
     if (muscles.length)
-      texts.push(text(muscles.join(" / "), dayStart, dayEnd, TEMPLATE_TEXT.splitPill.y, TEMPLATE_TEXT.splitPill.size, { bg: "box", bgColor: "#FFFFFF", color: "#000000" }));
+      texts.push(text(muscles.join(" / "), dayStart, dayEnd, r3(S.headerY + (TEMPLATE_TEXT.splitPill.y - TEMPLATE_TEXT.splitHeader.y)), TEMPLATE_TEXT.splitPill.size, { bg: "box", bgColor: "#FFFFFF", color: "#000000" }));
     // The running tally: a line per muscle as its first exercise flashes, with the day's real set count for it.
     const counts = new Map(muscleSets(setsOf(p.d.xs)).map((m) => [m.muscle, m.sets]));
     const lines: string[] = [];
@@ -706,7 +712,7 @@ export function planSplitBreakdown(input: SplitBreakdownInput): TemplatePlan {
         const nSets = counts.get(m);
         if (!nSets || lines.some((l) => l.endsWith(` ${m.toUpperCase()}`)) || lines.length >= TEMPLATE_TEXT.tally.maxLines) return;
         const line = tallyLine(nSets, m);
-        texts.push(text(line, tl.starts[first + k]!, dayEnd, r3(TEMPLATE_TEXT.tally.y0 + lines.length * TEMPLATE_TEXT.tally.step), TEMPLATE_TEXT.tally.size, { bg: "outline" }));
+        texts.push(text(line, tl.starts[first + k]!, dayEnd, r3(S.tallyY0 + lines.length * TEMPLATE_TEXT.tally.step), TEMPLATE_TEXT.tally.size, { bg: "outline" }));
         lines.push(line);
       });
     }

@@ -3,7 +3,7 @@
  * ever deleted, no file is touched, and nothing here publishes. (The Touch-up "Fix it" screens were removed in
  * S1.5; the media_fixes / touchup_dismissals tables stay, and the predicates below still read them.)
  */
-import { checkFolderLabel, isLifecycle, isMediaRole, isVideoType, type Lifecycle, type MediaRole, type Platform, type VideoType } from "@autopilot/core";
+import { checkFolderLabel, isLifecycle, isMediaRole, isVideoType, NOT_EXAMPLE_SQL, type Lifecycle, type MediaRole, type Platform, type VideoType } from "@autopilot/core";
 import type { Pool } from "pg";
 import { mediaLabel } from "../batches/pg-store.js";
 import { flaggedIssues, focusHref, infoTags, issuesOf } from "./qa-issues.js";
@@ -173,8 +173,9 @@ const matchesTag = (c: LibraryClip, tag: string | undefined) => !tag || (tag ===
 // ---------- Status filters (Unsorted / Ready / Scheduled / Posted / Archived / Raw takes / All) ----------
 
 /** Unsorted: a finished clip nobody has decided about yet (the "Sort your library" queue; same rule as lib/library/sort.ts). */
-const UNSORTED_SQL = `(m.role = 'final' and m.lifecycle = 'new' and m.status <> 'archived' and coalesce(m.r2_key, '') <> '')`;
-const READY_SQL = `(m.role = 'final' and m.lifecycle = 'ready')`;
+// F33: style examples (other creators' videos) never count as unsorted or ready footage.
+const UNSORTED_SQL = `(m.role = 'final' and m.lifecycle = 'new' and ${NOT_EXAMPLE_SQL("m")} and m.status <> 'archived' and coalesce(m.r2_key, '') <> '')`;
+const READY_SQL = `(m.role = 'final' and m.lifecycle = 'ready' and ${NOT_EXAMPLE_SQL("m")})`;
 const SCHEDULED_SQL = `(m.lifecycle = 'scheduled')`;
 /** The Posted folder: filed as posted, or every post went out. */
 const POSTED_SQL = `(m.lifecycle = 'posted')`;

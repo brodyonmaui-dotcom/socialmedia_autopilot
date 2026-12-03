@@ -4,11 +4,12 @@
  * 'studio', last 14 days) that are still new, each with the template caption it would get (same pick as the worker's
  * daily-instagram). Never a scheduled, posted, used, archived or raw clip. Read-only.
  */
-import { captionGroupForClip, composeTemplateCaption, hashtagSetsOf } from "@autopilot/core";
+import { captionGroupForClip, composeTemplateCaption, hashtagSetsOf, NOT_EXAMPLE_SQL } from "@autopilot/core";
 import { hasFolderColumn, type Db } from "./data.js";
 
 /** New (recent upload / render) or filed ready, and finished: no calendar item pending, nothing went out (0019). */
-const LISTABLE_SQL = `m.role = 'final' and m.lifecycle in ('new','ready')`;
+// F33: never a style example (another creator's video).
+const LISTABLE_SQL = `m.role = 'final' and m.lifecycle in ('new','ready') and ${NOT_EXAMPLE_SQL("m")}`;
 import { mediaLabel } from "../batches/pg-store.js";
 
 export const READY_DAYS = 7;
@@ -57,7 +58,7 @@ export async function loadReadyToPost(db: Db, now: Date): Promise<ReadyClip[]> {
   const filed = (await db.query(
     `select m.id, m.source_path, m.duration_s, m.video_type as vtype, m.poster_key, ${folders ? "m.folder" : "null::text as folder"}, coalesce(m.lifecycle_at, m.created_at) as done_at
        from media m
-      where m.lifecycle = 'ready' and m.role = 'final' and m.status <> 'archived' and coalesce(m.r2_key, '') <> ''`,
+      where m.lifecycle = 'ready' and m.role = 'final' and ${NOT_EXAMPLE_SQL("m")} and m.status <> 'archived' and coalesce(m.r2_key, '') <> ''`,
   )) as { rows: Array<{ id: string; source_path: string | null; duration_s: string | number | null; vtype: string | null; poster_key: string | null; folder: string | null; done_at: Date }> };
   const seen = new Set(rows.map((r) => r.id));
   for (const r of studio.rows) if (!seen.has(r.id)) {

@@ -7,7 +7,7 @@
  * YouTube reports a duration (Instagram's Graph API has no such field), so in practice the hints come from YouTube posts.
  * Read-only here; the taps go through applyCreatorLifecycle (packages/db/src/lifecycle.ts).
  */
-import { isVideoType, type Platform, type VideoType } from "@autopilot/core";
+import { isVideoType, NOT_EXAMPLE_SQL, type Platform, type VideoType } from "@autopilot/core";
 import { mediaLabel } from "../batches/pg-store.js";
 import type { Db } from "./data.js";
 
@@ -96,7 +96,8 @@ const VISIBLE_SQL = `m.status <> 'archived' and coalesce(m.r2_key, '') <> ''
 /** Unsorted clips (finished, lifecycle 'new'), oldest first so the backlog clears in order, with posted hints. */
 export async function loadSortQueue(db: Db, o: { limit?: number } = {}): Promise<SortQueue> {
   const limit = Math.max(1, Math.min(200, o.limit ?? SORT_PAGE));
-  const where = `m.role = 'final' and m.lifecycle = 'new' and ${VISIBLE_SQL}`;
+  // F33: style examples (other creators' videos) are never sorted into the posting flow.
+  const where = `m.role = 'final' and m.lifecycle = 'new' and ${NOT_EXAMPLE_SQL("m")} and ${VISIBLE_SQL}`;
   const total = Number((await db.query(`select count(*)::int as n from media m where ${where}`)).rows[0]?.n ?? 0);
   const { rows } = (await db.query(
     `select m.id, m.source_path, m.duration_s, m.poster_key, m.folder, m.video_type, coalesce(m.captured_at, m.created_at) as at

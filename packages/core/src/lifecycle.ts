@@ -41,14 +41,22 @@ export const SCHEDULABLE_LIFECYCLES = ["new", "ready", "scheduled"] as const;
 const SCHEDULABLE = new Set<string>(SCHEDULABLE_LIFECYCLES);
 
 /** Can a new pending post be created for this clip (add to calendar, Ready to post, any picker)? */
-export function isSchedulable(role: MediaRole, lifecycle: Lifecycle): boolean {
-  return role === "final" && SCHEDULABLE.has(lifecycle);
+export function isSchedulable(role: MediaRole, lifecycle: Lifecycle, exampleFor?: string | null): boolean {
+  return role === "final" && SCHEDULABLE.has(lifecycle) && !isStyleExample(exampleFor);
 }
 
 /** Automatic pickers (weekly-draft, daily-instagram, slot filling) only take clips the creator marked ready. */
-export function isAutoPickable(role: MediaRole, lifecycle: Lifecycle): boolean {
-  return role === "final" && lifecycle === "ready";
+export function isAutoPickable(role: MediaRole, lifecycle: Lifecycle, exampleFor?: string | null): boolean {
+  return role === "final" && lifecycle === "ready" && !isStyleExample(exampleFor);
 }
+
+/**
+ * F33: a style example (media.example_for set) is ANOTHER CREATOR'S video. It is never footage and never posted:
+ * every picker, pool and auto-edit source query carries NOT_EXAMPLE_SQL, and migration 0023's guard refuses any
+ * pending post of one (AP001).
+ */
+export const NOT_EXAMPLE_SQL = (alias = "m"): string => `${alias}.example_for is null`;
+export const isStyleExample = (exampleFor: unknown): boolean => typeof exampleFor === "string" && exampleFor !== "";
 
 /** One calendar item of a clip, as the lifecycle sees it. */
 export interface ClipItemFact {

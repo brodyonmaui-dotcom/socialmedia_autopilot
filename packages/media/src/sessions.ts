@@ -8,6 +8,7 @@
  * may show the same set), and a split breakdown (a recap of the last days) may also use clips that are already
  * `used` (posted in another edit). Every other template needs unsorted (`new`) clips as before.
  */
+import { NOT_EXAMPLE_SQL } from "@autopilot/core";
 import type { EditTemplate } from "./template-settings.js";
 
 /** Minimal db shape (a pg Pool/client works). */
@@ -132,7 +133,7 @@ const HIDDEN_SQL = `(
  * Physique. Never a clip filed ready, scheduled, posted, used or archived, and never a pillar-only guess (0019
  * backfilled every older clip as role 'final', so "final + new + pillar gym" is not enough).
  */
-export const AUTO_EDIT_SOURCE_SQL = (a = "m") => `(${a}.lifecycle = 'new' and (${a}.role = 'raw' or (${a}.role = 'final' and ${a}.video_type in ('workout','physique'))))`;
+export const AUTO_EDIT_SOURCE_SQL = (a = "m") => `(${a}.lifecycle = 'new' and (${a}.role = 'raw' or (${a}.role = 'final' and ${a}.video_type in ('workout','physique'))) and ${NOT_EXAMPLE_SQL(a)})`;
 
 /** The lifecycles a template's sources may have: a split breakdown also recaps clips already posted in another edit. */
 export const templateSourceLifecycles = (template: EditTemplate = "montage"): readonly string[] => (template === "split-breakdown" ? ["new", "used"] : ["new"]);
@@ -140,11 +141,16 @@ export const templateSourceLifecycles = (template: EditTemplate = "montage"): re
 /** AUTO_EDIT_SOURCE_SQL per template (F33). The template is one of the fixed ids, never user text. */
 export const autoEditSourceSql = (a = "m", template: EditTemplate = "montage"): string =>
   template === "split-breakdown"
-    ? `(${a}.lifecycle in ('new','used') and (${a}.role = 'raw' or (${a}.role = 'final' and ${a}.video_type in ('workout','physique'))))`
-    : AUTO_EDIT_SOURCE_SQL(a);
+    ? `(${a}.lifecycle in ('new','used') and (${a}.role = 'raw' or (${a}.role = 'final' and ${a}.video_type in ('workout','physique'))) and ${NOT_EXAMPLE_SQL(a)})`
+    : template === "talking"
+      ? `(${a}.lifecycle = 'new' and ${a}.role in ('raw','final') and ${a}.video_type in ('yap','trading') and ${NOT_EXAMPLE_SQL(a)})`
+      : AUTO_EDIT_SOURCE_SQL(a);
 
-export function isAutoEditSource(c: { role: unknown; lifecycle: unknown; videoType: unknown }, template: EditTemplate = "montage"): boolean {
-  return templateSourceLifecycles(template).includes(String(c.lifecycle)) && (c.role === "raw" || (c.role === "final" && (c.videoType === "workout" || c.videoType === "physique")));
+export function isAutoEditSource(c: { role: unknown; lifecycle: unknown; videoType: unknown; exampleFor?: unknown }, template: EditTemplate = "montage"): boolean {
+  if (c.exampleFor != null && c.exampleFor !== "") return false; // another creator's video: never footage
+  if (!templateSourceLifecycles(template).includes(String(c.lifecycle))) return false;
+  if (template === "talking") return (c.role === "raw" || c.role === "final") && (c.videoType === "yap" || c.videoType === "trading");
+  return c.role === "raw" || (c.role === "final" && (c.videoType === "workout" || c.videoType === "physique"));
 }
 
 /**
@@ -156,14 +162,14 @@ export const autoEditPoolSql = (template: EditTemplate = "montage"): string => `
        m.folder, m.duration_s, m.poster_key, m.lifecycle
   from media m
  where ${autoEditSourceSql("m", template)}
-   and m.video_type in ('workout','physique')
+   and m.video_type in (${template === "talking" ? "'yap','trading'" : "'workout','physique'"})
    and m.status <> 'archived' and coalesce(m.r2_key, '') <> ''
-   and m.example_for is null
+   and ${NOT_EXAMPLE_SQL("m")}
    and not exists (select 1 from media_edits e where e.result_media_id = m.id)
    and not ${HIDDEN_SQL}
    and not exists (select 1 from auto_edits a left join media r on r.id = a.result_media_id
                     where m.id = any(a.source_ids) and a.status <> 'failed' and (r.id is null or r.lifecycle <> 'archived')
-                      and a.template = '${template === "montage" || template === "gym-edit" || template === "day-breakdown" || template === "split-breakdown" ? template : "montage"}')`;
+                      and a.template = '${(["montage", "gym-edit", "day-breakdown", "split-breakdown", "talking"] as const).includes(template) ? template : "montage"}')`;
 export const AUTO_EDIT_POOL_SQL = autoEditPoolSql("montage");
 
 const fileName = (p: unknown) => (typeof p === "string" ? p.split(/[\\/]/).pop() || null : null);

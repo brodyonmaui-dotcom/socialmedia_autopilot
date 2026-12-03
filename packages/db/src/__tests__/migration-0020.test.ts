@@ -108,7 +108,8 @@ describe.skipIf(!url)("migration 0020 (db)", () => {
     const ok = await db.query(`insert into auto_edits (video_type, source_ids, style, seed) values ('workout', $1::uuid[], '{}'::jsonb, 7) returning status, origin`, [[id]]);
     expect(ok.rows[0]).toEqual({ status: "queued", origin: "manual" });
     expect(await refused(`insert into auto_edits (video_type, source_ids, style, seed, status) values ('workout', $1::uuid[], '{}', 1, 'nope')`, [[id]])).toBe(true);
-    expect(await refused(`insert into auto_edits (video_type, source_ids, style, seed) values ('yap', $1::uuid[], '{}', 1)`, [[id]])).toBe(true);
+    // (0023 added yap and trading for the talking template.)
+    expect(await refused(`insert into auto_edits (video_type, source_ids, style, seed) values ('cooking', $1::uuid[], '{}', 1)`, [[id]])).toBe(true);
     expect(await refused(`insert into auto_edits (video_type, source_ids, style, seed) values ('workout', '{}'::uuid[], '{}', 1)`)).toBe(true);
     expect(await refused(`insert into auto_edits (video_type, source_ids, style, seed) values ('workout', $1::uuid[], '{}', 1)`, [Array(41).fill(id)])).toBe(true);
   });
@@ -147,8 +148,8 @@ describe.skipIf(!url)("migration 0020 (db)", () => {
     expect([await life(studioSrc), await life(studioRaw)]).toEqual(["new", "used"]); // 0019 behaviour unchanged
   });
 
-  it("media.example_for takes workout/physique/null only; sounds take a beat grid", async () => {
-    expect(await refused(`insert into media (content_hash, example_for) values ('mig0020-a-' || gen_random_uuid(), 'yap')`)).toBe(true);
+  it("media.example_for takes the known types/templates or null only (0023 widened it); sounds take a beat grid", async () => {
+    expect(await refused(`insert into media (content_hash, example_for) values ('mig0020-a-' || gen_random_uuid(), 'banana')`)).toBe(true);
     expect(await refused(`insert into media (content_hash, example_for) values ('mig0020-b-' || gen_random_uuid(), 'physique')`)).toBe(false);
     const s = await db.query(`insert into sounds (name, r2_key, beats, bpm) values ('t', 'sounds/mig0020-' || gen_random_uuid(), '{"v":1,"bpm":120,"beats":[0.5],"confidence":0.9}', 120) returning bpm`);
     expect(Number(s.rows[0].bpm)).toBe(120);

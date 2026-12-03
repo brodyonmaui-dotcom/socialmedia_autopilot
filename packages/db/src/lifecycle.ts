@@ -1,4 +1,5 @@
 import {
+  NOT_EXAMPLE_SQL,
   applyLifecycleEvent,
   isLifecycle,
   isMediaRole,
@@ -15,18 +16,23 @@ import type { Queryable } from "./auth-admin.js";
  * which go through the pure rules in packages/core/src/lifecycle.ts.
  */
 
-/** A finished clip that may get a new pending post (same rule as the database guard and isSchedulable). */
-export const SCHEDULABLE_SQL = (alias = "m") => `(${alias}.role = 'final' and ${alias}.lifecycle in ('new','ready','scheduled'))`;
+/**
+ * A finished clip that may get a new pending post (same rule as the database guards and isSchedulable). F33: never a
+ * style example (another creator's video; NOT_EXAMPLE_SQL, guard 0023).
+ */
+export const SCHEDULABLE_SQL = (alias = "m") => `(${alias}.role = 'final' and ${alias}.lifecycle in ('new','ready','scheduled') and ${NOT_EXAMPLE_SQL(alias)})`;
 
-/** Automatic pickers: only clips the creator marked ready (isAutoPickable). */
-export const AUTO_PICKABLE_SQL = (alias = "m") => `(${alias}.role = 'final' and ${alias}.lifecycle = 'ready')`;
+/** Automatic pickers: only clips the creator marked ready (isAutoPickable), never a style example. */
+export const AUTO_PICKABLE_SQL = (alias = "m") => `(${alias}.role = 'final' and ${alias}.lifecycle = 'ready' and ${NOT_EXAMPLE_SQL(alias)})`;
+
+export { NOT_EXAMPLE_SQL };
 
 /** The database guard refused a pending post for a posted / used / archived / raw clip (SQLSTATE AP001). */
 export function isClipLockedError(err: unknown): boolean {
   return (err as { code?: unknown } | null)?.code === "AP001";
 }
 
-export const CLIP_LOCKED_MESSAGE = "That clip is already posted, archived or a raw take, so it can't go on the calendar.";
+export const CLIP_LOCKED_MESSAGE = "That clip is already posted, archived, a raw take or a style example, so it can't go on the calendar.";
 
 /** Pending / went-out facts per clip, from its calendar items (same predicates as media_lifecycle_sync). */
 export const CLIP_FACTS_SQL = `select m.id, m.role, m.lifecycle,
