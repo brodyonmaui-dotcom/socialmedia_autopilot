@@ -21,6 +21,9 @@ export interface EdlClip {
 export const TEXT_COLORS = ["#FFFFFF", "#000000", "#FFD60A", "#FF3B30", "#34C759", "#0A84FF", "#FF2D92", "#BF5AF2"] as const;
 export const EDL_TEXT_BGS = ["none", "shadow", "outline", "box"] as const;
 export const EDL_TEXT_ALIGNS = ["left", "center", "right"] as const;
+/** Text fonts (F32): open-licensed lookalikes of Instagram's editor styles, shipped in assets/fonts. */
+export const EDL_FONTS = ["classic", "modern", "strong", "typewriter", "neon", "serif"] as const;
+export type FontId = (typeof EDL_FONTS)[number];
 export const EDL_TEXT_SIZE = { min: 0.03, max: 0.16 } as const;
 export interface EdlText {
   text: string;
