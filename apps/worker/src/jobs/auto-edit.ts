@@ -202,6 +202,7 @@ type Source = {
   captured_at: Date | string | null;
   folder: string | null;
   video_type: string | null;
+  role: string | null;
 };
 type Job = {
   id: string;
@@ -596,7 +597,7 @@ async function makeEdit(d: AutoEditDeps, job: Job, failed: (reason: string) => P
   const ids = [...new Set(job.source_ids.map(String))];
   const rows = (
     await d.db.query(
-      `select id, r2_key, duration_s, source_path, coalesce(captured_at, created_at) as recorded_at, pillar, captured_at, folder, video_type
+      `select id, r2_key, duration_s, source_path, coalesce(captured_at, created_at) as recorded_at, pillar, captured_at, folder, video_type, role
          from media m where id = any($1::uuid[]) and status <> 'archived' and coalesce(r2_key, '') <> '' and ${autoEditSourceSql("m", template)}`,
       [ids],
     )
@@ -646,9 +647,10 @@ async function makeEdit(d: AutoEditDeps, job: Job, failed: (reason: string) => P
       } satisfies TemplateClip);
     }
 
-    // F33 overlay mode: a day breakdown of ONE finished log (> 30 s with internal cuts) keeps the whole video.
+    // F33 overlay mode: a day breakdown of ONE finished log (a finished video, role 'final', > 30 s with internal
+    // cuts) keeps the whole video. A raw take never gets overlay mode (or its 180 s).
     let overlay: { cuts: number[]; silences: SilenceMap; frames: VisionFrame[] | null } | null = null;
-    if (gym === "day-breakdown" && clips.length === 1 && clips[0]!.durationS > 30) {
+    if (gym === "day-breakdown" && clips.length === 1 && clips[0]!.durationS > 30 && sources[0]!.role === "final") {
       const s0 = sources[0]!;
       const sc = await takeScenes(d, { id: s0.id, r2Key: s0.r2_key }, () => fetchClip(s0));
       if (isOverlayCandidate(clips[0]!.durationS, sc.cuts)) {

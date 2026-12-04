@@ -191,9 +191,21 @@ export function poolClipFromRow(r: Record<string, unknown>): PoolClip {
   };
 }
 
-/** Every clip in the pool (recording order) for a template (default the F27 montage). `onlyIds` narrows it (tests, "Pick clips"). */
-export async function loadAutoEditPool(db: AutoEditDb, opts: { onlyIds?: string[]; template?: EditTemplate } = {}): Promise<PoolClip[]> {
+/**
+ * Every clip in the pool (recording order) for a template (default the F27 montage). `onlyIds` narrows it (tests,
+ * "Pick clips"). F33 bounds, applied in SQL before anything heavy is read: `since` = recorded at or after it,
+ * `newest` = only the newest N by recording time.
+ */
+export async function loadAutoEditPool(db: AutoEditDb, opts: { onlyIds?: string[]; template?: EditTemplate; since?: Date | null; newest?: number | null } = {}): Promise<PoolClip[]> {
   const only = opts.onlyIds ?? null;
-  const { rows } = await db.query(`${autoEditPoolSql(opts.template ?? "montage")} and ($1::uuid[] is null or m.id = any($1::uuid[])) order by recorded_at, m.source_path, m.id`, [only]);
+  const since = opts.since ? opts.since.toISOString() : null;
+  const newest = opts.newest != null && opts.newest > 0 ? Math.floor(opts.newest) : null;
+  const { rows } = await db.query(
+    `select * from (${autoEditPoolSql(opts.template ?? "montage")} and ($1::uuid[] is null or m.id = any($1::uuid[]))
+        and ($2::timestamptz is null or coalesce(m.captured_at, m.created_at) >= $2::timestamptz)
+      order by recorded_at desc, m.source_path desc, m.id desc limit $3) p
+     order by recorded_at, source_path, id`,
+    [only, since, newest],
+  );
   return (rows as Array<Record<string, unknown>>).map(poolClipFromRow);
 }

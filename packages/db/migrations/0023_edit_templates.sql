@@ -1,7 +1,7 @@
 -- 0023: gym templates learned from example videos (F33, docs/design/F33.md): split breakdown, day breakdown, gym
 -- edit, plus the talking template for yap/trading takes; style examples (other creators' videos) can never be posted.
 -- Applied by hand on the VPS after a backup: see docs/runbooks/migrations.md and docs/runbooks/auto-edit.md.
--- Additive: one column with a constant default, three nullable columns, three checks (two of them replaced by wider
+-- Additive: one column with a constant default, four nullable columns, four checks (two of them replaced by wider
 -- ones: no existing row changes), one guard trigger, and ONE data step at the end: pending posts of clips already
 -- marked as style examples are rejected (with an event). Re-running the SQL is safe (the step then finds nothing).
 --
@@ -35,6 +35,13 @@ alter table sounds add column if not exists beat_drop jsonb;
 -- teaches. An example is never footage and never posted (every picker excludes example_for, and this guard).
 alter table media drop constraint if exists media_example_for_check;
 alter table media add constraint media_example_for_check check (example_for is null or example_for in
+  ('workout','physique','yap','trading','montage','gym-edit','day-breakdown','split-breakdown','talking'));
+
+-- Uploading a style example ("Style example (never posted)" on the Upload page): the choice is stored with the upload,
+-- and ingest creates the library row already marked and archived (never visible as an unsorted clip).
+alter table uploads add column if not exists example_for text;
+alter table uploads drop constraint if exists uploads_example_for_check;
+alter table uploads add constraint uploads_example_for_check check (example_for is null or example_for in
   ('workout','physique','yap','trading','montage','gym-edit','day-breakdown','split-breakdown','talking'));
 
 -- Guard: no pending post (any status but published / rejected) for a style example, on insert or update.

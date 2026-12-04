@@ -87,6 +87,8 @@ export interface StartInput {
   role?: unknown;
   videoType?: unknown;
   topic?: unknown;
+  /** F33: what a style example (another creator's video) teaches; absent = the creator's own video. */
+  exampleFor?: unknown;
   /** "direct" (default when the server can presign) or "proxy" (the browser's fallback when R2 refused it, e.g. no CORS rule). */
   mode?: unknown;
 }
@@ -115,11 +117,19 @@ export async function startUpload(db: Queryable, storage: MultipartStorage | nul
     return { ok: false, error: STORAGE_FAILED };
   }
   try {
-    await db.query(
-      `insert into uploads (id, original_name, size_bytes, content_type, folder, r2_key, s3_upload_id, role, video_type, topic, part_size)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-      [id, check.name, f.size, check.contentType, folder, key, s3UploadId, choices.role, choices.videoType, choices.topic, partSize],
-    );
+    // F33: an example's choice is stored with the upload (migration 0023), so ingest marks it in the same insert.
+    if (choices.exampleFor)
+      await db.query(
+        `insert into uploads (id, original_name, size_bytes, content_type, folder, r2_key, s3_upload_id, role, video_type, topic, part_size, example_for)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+        [id, check.name, f.size, check.contentType, folder, key, s3UploadId, choices.role, choices.videoType, choices.topic, partSize, choices.exampleFor],
+      );
+    else
+      await db.query(
+        `insert into uploads (id, original_name, size_bytes, content_type, folder, r2_key, s3_upload_id, role, video_type, topic, part_size)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+        [id, check.name, f.size, check.contentType, folder, key, s3UploadId, choices.role, choices.videoType, choices.topic, partSize],
+      );
   } catch (err) {
     await storage.abortMultipart(key, s3UploadId).catch(() => {});
     throw err;

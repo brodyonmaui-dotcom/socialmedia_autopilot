@@ -58,7 +58,7 @@ import {
   type GymTemplate,
   type TemplateOptions,
 } from "./template-settings.js";
-import { captionTemplateFor, type TemplateInfo } from "./templates.js";
+import { captionTemplateFor, SPLIT_BREAKDOWN, type TemplateInfo } from "./templates.js";
 import { loadPoolFacts, templatePickRequests, type TemplatePickDay, type TemplatePickExercise } from "./templates-pick.js";
 import type { TemplateMeasurement } from "./template-learn.js";
 import type { CaptionTemplateContext } from "@autopilot/core";
@@ -85,6 +85,8 @@ export const AUTO_EDIT_MIN_QUEUE_DEFAULT = 4;
 export const AUTO_EDIT_MIN_QUEUE_MAX = 20;
 /** Auto-pick asks for at most this many edits per tap. */
 export const AUTO_PICK_LIMIT = 5;
+/** F33: a template's auto-pick looks at the newest N pool clips at most (their motion/vision JSON is read). */
+export const TEMPLATE_POOL_MAX = 300;
 export type AutoEditOrigin = "manual" | "auto-pick" | "top-up" | "redo" | "preview";
 export type AutoEditStatus = "queued" | "running" | "done" | "failed";
 
@@ -292,18 +294,24 @@ export interface AutoPickOptions {
   now?: Date;
   /** F33: clips another request of the same run already took (the top-up). */
   exclude?: ReadonlySet<string>;
+  /** F33: the newest pool clips a template looks at (default TEMPLATE_POOL_MAX; tests use less). */
+  poolLimit?: number;
 }
 
 /** Talking auto-pick (F33): one edit per waiting yap/trading take, newest footage first. */
 async function talkingRequests(db: AutoEditDb, opts: AutoPickOptions) {
-  const pool = (await loadAutoEditPool(db, { onlyIds: opts.onlyIds, template: "talking" })).filter((c) => !opts.exclude?.has(c.mediaId));
+  const pool = (await loadAutoEditPool(db, { onlyIds: opts.onlyIds, template: "talking", newest: opts.poolLimit ?? TEMPLATE_POOL_MAX })).filter((c) => !opts.exclude?.has(c.mediaId));
   const picks = [...pool].sort((a, b) => Date.parse(b.recordedAt) - Date.parse(a.recordedAt)).slice(0, Math.max(0, opts.limit ?? AUTO_PICK_LIMIT));
   return { pool, picks };
 }
 
 /** Template-aware requests (F33): from the template's pool, its cached understanding and the creator's split. */
 async function templateRequests(db: AutoEditDb, template: GymTemplate, opts: AutoPickOptions) {
-  const pool = await loadAutoEditPool(db, { onlyIds: opts.onlyIds, template });
+  // Bounded in SQL before the motion/vision JSON is read: a split looks at the last 10 days only, every template at
+  // the newest TEMPLATE_POOL_MAX clips at most.
+  const now = opts.now ?? new Date();
+  const since = template === "split-breakdown" ? new Date(now.getTime() - SPLIT_BREAKDOWN.recentDays * 86_400_000) : null;
+  const pool = await loadAutoEditPool(db, { onlyIds: opts.onlyIds, template, since, newest: opts.poolLimit ?? TEMPLATE_POOL_MAX });
   const sessions = groupSessions(pool, { timeZone: opts.timeZone });
   const rules = await getEditorRules(db, "workout");
   const facts = await loadPoolFacts(db, pool, { minRepWindowS: rules.minRepWindowS });
@@ -906,16 +914,60 @@ export interface ExampleItem {
   markedAt: string;
 }
 
-/** Inside a transaction: refuse while posting; reject pending drafts (with an event); archive (posted stays posted). */
-async function markExamplesTx(q: AutoEditDb, ids: string[], exampleFor: ExampleFor): Promise<{ ok: true; marked: number; rejectedPosts: number } | { ok: false; error: string }> {
-  const busy = await q.query(`select 1 from batch_items where media_id = any($1::uuid[]) and status in ('queued','publishing','unknown') limit 1`, [ids]);
-  if (busy.rows.length) return { ok: false, error: "One of these clips is being posted right now. Wait until it's done (or check the calendar), then mark it." };
-  const rejected = await q.query(
-    `update batch_items set status = 'rejected', updated_at = now() where media_id = any($1::uuid[]) and status in ('draft','approved','failed') returning id, status`,
-    [ids],
-  );
-  for (const r of rejected.rows as Array<{ id: string }>)
-    await q.query(`insert into batch_item_events (batch_item_id, kind, to_status, detail) values ($1, 'reject', 'rejected', $2::jsonb)`, [r.id, JSON.stringify({ reason: "style-example" })]);
+export type MarkExampleResult = { ok: true; marked: number; rejectedPosts: number; derivedArchived: number } | { ok: false; error: string };
+
+/**
+ * Renders made FROM these clips (one level after another, at most 3): media derived from them, auto edits whose
+ * sources include them, Studio/auto edits whose clips include them. Posted ones are history and stay as they are.
+ */
+async function derivedOutputs(q: AutoEditDb, ids: string[]): Promise<string[]> {
+  const found = new Set<string>();
+  let frontier = ids;
+  for (let depth = 0; depth < 3 && frontier.length; depth++) {
+    const { rows } = await q.query(
+      `select distinct r.id from media r
+        where not (r.id = any($1::uuid[])) and r.lifecycle <> 'posted' and (
+          r.derived_from = any($1::uuid[])
+          or exists (select 1 from auto_edits a where a.result_media_id = r.id and a.source_ids && $1::uuid[])
+          or exists (select 1 from media_edits e where e.result_media_id = r.id and (e.source_media_id = any($1::uuid[])
+                       or exists (select 1 from jsonb_array_elements(case when jsonb_typeof(e.params->'clips') = 'array' then e.params->'clips' else '[]'::jsonb end) c
+                                   where c->>'mediaId' = any($1::text[])))))`,
+      [frontier],
+    );
+    frontier = (rows as Array<{ id: string }>).map((r) => String(r.id)).filter((id) => !found.has(id) && !ids.includes(id));
+    for (const id of frontier) found.add(id);
+  }
+  return [...found];
+}
+
+/**
+ * Inside a transaction. Every post of the clips and of their derived renders is locked (`for update`, so the outbox
+ * can't claim one meanwhile); a post already going out (publishing / unknown) refuses the whole mark in plain words.
+ * Otherwise pending posts (draft / approved / queued / failed) are rejected with an event ("style-example" for the
+ * clips, "contains-style-example" for the renders), the clips are marked and archived (posted stays posted, as
+ * history), the renders are archived, and queued auto edits that would use the clips are stopped.
+ */
+async function markExamplesTx(q: AutoEditDb, ids: string[], exampleFor: ExampleFor): Promise<MarkExampleResult> {
+  const derived = await derivedOutputs(q, ids);
+  const all = [...ids, ...derived];
+  const { rows: items } = await q.query(`select id, media_id, status from batch_items where media_id = any($1::uuid[]) order by id for update`, [all]);
+  const going = (items as Array<{ media_id: string; status: string }>).find((r) => r.status === "publishing" || r.status === "unknown");
+  if (going)
+    return {
+      ok: false,
+      error: ids.includes(String(going.media_id))
+        ? "One of these clips is being posted right now (or its post's outcome isn't known yet). Check the calendar, then mark it."
+        : "A video made from one of these clips is being posted right now (or its post's outcome isn't known yet). Check the calendar, then mark it.",
+    };
+  const pending = (items as Array<{ id: string; media_id: string; status: string }>).filter((r) => ["draft", "approved", "queued", "failed"].includes(r.status));
+  for (const r of pending) {
+    await q.query(`update batch_items set status = 'rejected', updated_at = now() where id = $1`, [r.id]);
+    await q.query(`insert into batch_item_events (batch_item_id, kind, from_status, to_status, detail) values ($1, 'reject', $2, 'rejected', $3::jsonb)`, [
+      r.id,
+      r.status,
+      JSON.stringify({ reason: ids.includes(String(r.media_id)) ? "style-example" : "contains-style-example" }),
+    ]);
+  }
   const upd = await q.query(
     `update media set example_for = $2,
             lifecycle = case when lifecycle = 'posted' then lifecycle else 'archived' end,
@@ -924,16 +976,25 @@ async function markExamplesTx(q: AutoEditDb, ids: string[], exampleFor: ExampleF
       where id = any($1::uuid[]) returning id`,
     [ids, exampleFor],
   );
-  return { ok: true, marked: upd.rows.length, rejectedPosts: rejected.rows.length };
+  const arch = derived.length
+    ? await q.query(`update media set lifecycle = 'archived', lifecycle_at = now(), updated_at = now() where id = any($1::uuid[]) and lifecycle not in ('posted','archived') returning id`, [derived])
+    : { rows: [] };
+  await q.query(
+    `update auto_edits set status = 'failed', finished_at = now(), error = 'A clip in this edit was marked as a style example (another creator''s video).'
+      where status = 'queued' and source_ids && $1::uuid[]`,
+    [ids],
+  );
+  return { ok: true, marked: upd.rows.length, rejectedPosts: pending.length, derivedArchived: arch.rows.length };
 }
 
 /**
  * "Use as style example" (Library): the clips are OTHER CREATORS' videos. They teach `exampleFor` (a template or a
  * type's style) and are never footage or posted again: example_for is set, the clip is archived (one already posted
- * stays posted, as history), pending drafts of it are rejected (with an event), and migration 0023's guard refuses
- * any new post of it. Refused while one of them is being posted. Settings audit.
+ * stays posted, as history), its pending posts are rejected (with an event), renders made from it are archived with
+ * their pending posts rejected (`derivedArchived`), and migration 0023's guard refuses any new post of it. Refused
+ * while a post of one of them (or of a render) is going out. Settings audit.
  */
-export async function markAsExample(db: AutoEditDb, mediaIds: string[], exampleFor: ExampleFor): Promise<{ ok: true; marked: number; rejectedPosts: number } | { ok: false; error: string }> {
+export async function markAsExample(db: AutoEditDb, mediaIds: string[], exampleFor: ExampleFor): Promise<MarkExampleResult> {
   if (!isExampleFor(exampleFor)) return { ok: false, error: "Pick what the example teaches (a template or a video type)." };
   const ids = [...new Set((mediaIds ?? []).map((x) => String(x).toLowerCase()))];
   if (!ids.length || ids.length > EXAMPLE_MARK_MAX) return { ok: false, error: `Pick 1 to ${EXAMPLE_MARK_MAX} videos.` };
@@ -942,7 +1003,11 @@ export async function markAsExample(db: AutoEditDb, mediaIds: string[], exampleF
   if (found.rows.length !== ids.length) return { ok: false, error: "One of those isn't in the library any more." };
   return withTx(db, async (q) => {
     const r = await markExamplesTx(q, ids, exampleFor);
-    if (r.ok) await writeAudit(q, `Marked ${r.marked} video${r.marked === 1 ? "" : "s"} as style example${r.marked === 1 ? "" : "s"} (${exampleFor}); never posted`);
+    if (r.ok)
+      await writeAudit(
+        q,
+        `Marked ${r.marked} video${r.marked === 1 ? "" : "s"} as style example${r.marked === 1 ? "" : "s"} (${exampleFor}); never posted${r.derivedArchived ? `; ${r.derivedArchived} video${r.derivedArchived === 1 ? "" : "s"} made from ${r.marked === 1 ? "it" : "them"} archived` : ""}`,
+      );
     return r;
   });
 }

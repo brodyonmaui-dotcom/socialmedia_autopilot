@@ -2,6 +2,7 @@
 // from the laptop's path: the file's BASENAME (media.source_path) and its parent directory NAME (the library
 // folder label, validated by packages/core/src/folder.ts). Never the rest of the path (location boundary).
 import { checkFolderLabel } from "@autopilot/core";
+import { isExampleFor, type ExampleFor } from "@autopilot/media/src/auto-edit-store.js";
 
 export const VIDEO_EXTS = ["mp4", "mov", "m4v"] as const;
 /** 2 GiB per file. */
@@ -103,14 +104,21 @@ export interface UploadChoices {
   role: "raw" | "final";
   videoType: "yap" | "workout" | "physique" | "trading" | null;
   topic: string | null;
+  /**
+   * F33 "Style example (never posted)": another creator's video and what it teaches. Stored with the upload; ingest
+   * creates the library row already marked and archived. null = the creator's own video.
+   */
+  exampleFor: ExampleFor | null;
 }
 
 const VIDEO_TYPE_SET = new Set(["yap", "workout", "physique", "trading"]);
 
 /** Unknown or missing values fall back to a finished video of no type; the topic is one trimmed line, ≤ TOPIC_MAX. */
-export function parseUploadChoices(raw: { role?: unknown; videoType?: unknown; topic?: unknown } | null | undefined): UploadChoices {
-  const role = raw?.role === "raw" ? "raw" : "final";
+export function parseUploadChoices(raw: { role?: unknown; videoType?: unknown; topic?: unknown; exampleFor?: unknown } | null | undefined): UploadChoices {
+  const exampleFor = isExampleFor(raw?.exampleFor) ? raw.exampleFor : null;
+  // An example is a finished video (never a raw take to edit).
+  const role = !exampleFor && raw?.role === "raw" ? "raw" : "final";
   const videoType = typeof raw?.videoType === "string" && VIDEO_TYPE_SET.has(raw.videoType) ? (raw.videoType as UploadChoices["videoType"]) : null;
   const t = typeof raw?.topic === "string" ? raw.topic.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, TOPIC_MAX).trim() : "";
-  return { role, videoType, topic: t || null };
+  return { role, videoType, topic: t || null, exampleFor };
 }

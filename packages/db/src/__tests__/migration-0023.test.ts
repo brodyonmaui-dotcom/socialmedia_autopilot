@@ -22,7 +22,7 @@ describe("migration 0023_edit_templates", () => {
     expect(sql).toContain("alter table auto_edits add column if not exists template_info jsonb;");
     expect(sql).toContain("alter table sounds add column if not exists beat_drop jsonb;");
     // Only `template` has a default (a constant: no table rewrite); the rest are nullable.
-    expect(sql.match(/add column[^;]*(not null|default)/g)).toHaveLength(1);
+    expect(sql.match(/add column[^;]*(not null|default)/g)).toHaveLength(1); // the rest (incl. uploads.example_for) nullable
   });
 
   it("examples: a wider example_for check and a guard trigger raising AP001 for any pending post of an example", () => {
@@ -50,10 +50,11 @@ describe("migration 0023_edit_templates", () => {
       .replace(/with pending as \([\s\S]*?from rejected;/, "");
     const alters = body.match(/alter table /g) ?? [];
     const guarded =
-      (body.match(/alter table (auto_edits|sounds) add column if not exists /g) ?? []).length +
-      (body.match(/alter table (auto_edits|media) add constraint /g) ?? []).length +
-      (body.match(/alter table (auto_edits|media) drop constraint if exists (auto_edits_template_check|auto_edits_video_type_check|media_example_for_check);/g) ?? []).length;
-    expect(alters.length).toBe(10);
+      (body.match(/alter table (auto_edits|sounds|uploads) add column if not exists /g) ?? []).length +
+      (body.match(/alter table (auto_edits|media|uploads) add constraint /g) ?? []).length +
+      (body.match(/alter table (auto_edits|media|uploads) drop constraint if exists (auto_edits_template_check|auto_edits_video_type_check|media_example_for_check|uploads_example_for_check);/g) ?? []).length;
+    expect(alters.length).toBe(13);
+    expect(sql).toContain("alter table uploads add column if not exists example_for text;");
     expect(guarded).toBe(alters.length);
     const dropped = body.match(/\bdr[o]p\b[^;]*;/g) ?? [];
     expect(dropped.every((d) => /^drop (constraint if exists \w+|trigger if exists batch_items_example_guard on batch_items);$/.test(d))).toBe(true);

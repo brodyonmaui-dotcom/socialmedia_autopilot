@@ -277,6 +277,8 @@ export function Uploader() {
         role: row.role ?? "final",
         videoType: row.videoType ?? null,
         ...(row.topic ? { topic: row.topic } : {}),
+        // F33: a style example is marked server-side at ingest (never visible as an ordinary clip).
+        ...(row.exampleFor ? { exampleFor: row.exampleFor } : {}),
         mode,
       });
       if (!start.ok) {
