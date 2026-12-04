@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
-import { checkUploadsAction, startUploadAction } from "../../app/library/upload-actions.js";
+import { checkUploadsAction, markUploadedExampleAction, startUploadAction } from "../../app/library/upload-actions.js";
 import type { MediaRole, VideoType } from "@autopilot/core";
 import { browserDirectDeps, DirectRefused, sendDirect, ServerError, UploadStopped, type DirectSession } from "../../lib/library/direct-upload.js";
 import {
@@ -54,6 +54,9 @@ interface Row {
   videoType?: VideoType | null;
   role?: MediaRole;
   topic?: string;
+  exampleFor?: string | null;
+  /** The example mark was sent (once). */
+  exampleSent?: boolean;
   uploadId?: string;
   partSize?: number;
   mediaId?: string;
@@ -274,6 +277,8 @@ export function Uploader() {
         role: row.role ?? "final",
         videoType: row.videoType ?? null,
         ...(row.topic ? { topic: row.topic } : {}),
+        // F33: a style example is marked server-side at ingest (never visible as an ordinary clip).
+        ...(row.exampleFor ? { exampleFor: row.exampleFor } : {}),
         mode,
       });
       if (!start.ok) {
@@ -323,7 +328,7 @@ export function Uploader() {
     setRunning(true);
     // The round's choices are stamped on each file as it starts.
     const c = choicesRef.current;
-    const stamp = (r: Row): Row => (keepChoices ? { ...r, queued: true } : { ...r, queued: true, videoType: c.videoType, role: c.role, topic: c.topic.trim() });
+    const stamp = (r: Row): Row => (keepChoices ? { ...r, queued: true } : { ...r, queued: true, videoType: c.videoType, role: c.role, topic: c.topic.trim(), exampleFor: c.exampleFor });
     const stamped = queue.map((q) => stamp(rowsRef.current.find((r) => r.key === q.key) ?? q));
     setRows((rs) => rs.map((r) => (queue.some((q) => q.key === r.key) ? { ...stamp(r), status: "waiting", progress: 0, error: undefined } : r)));
     await runPool(stamped, concurrencyFor(proxyRef.current), uploadOne, () => stoppedRef.current || haltRef.current);
@@ -413,6 +418,19 @@ export function Uploader() {
     if (doneCount > lastDone.current) router.refresh();
     lastDone.current = doneCount;
   }, [doneCount, router]);
+
+  // F33: a "Style example" upload that is Done becomes an example (archived, never posted). Sent once per row.
+  useEffect(() => {
+    for (const r of rows) {
+      if (r.status !== "done" || !r.mediaId || !r.exampleFor || r.exampleSent) continue;
+      const { key, mediaId, exampleFor } = r;
+      setRows((rs) => rs.map((x) => (x.key === key ? { ...x, exampleSent: true } : x)));
+      void markUploadedExampleAction(mediaId, exampleFor).then((res) => {
+        if (!res.ok) setMessage(res.error);
+        else router.refresh();
+      });
+    }
+  }, [rows, router]);
 
   // ---- leave warning ------------------------------------------------------------------------------------------
   const uploadingNow = rows.some((r) => r.status === "uploading");

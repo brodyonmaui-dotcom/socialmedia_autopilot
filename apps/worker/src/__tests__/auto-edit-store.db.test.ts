@@ -18,6 +18,7 @@ import {
   queueAutoEdit,
   queueAutoPick,
   requestStyleLearn,
+  setAutoEditDaily,
   setAutoEditMinQueue,
   setStyle,
   type MediaStorage,
@@ -57,7 +58,7 @@ describe.skipIf(!url)("auto-edit store (db)", () => {
     await clip("aphys", { at: "2031-02-03T08:30:00Z", type: "physique" });
     await clip("b0", { at: "2031-02-03T18:00:00Z" });
     await clip("b1", { at: "2031-02-03T18:05:00Z" });
-    // Never in the pool: trading, a posted clip, an example video, an untyped non-gym clip, a pillar-only guess
+    // Never in the montage pool: trading (F33's talking template takes it), a posted clip, an example video, an untyped non-gym clip, a pillar-only guess
     // (final, new, pillar gym, no type: what 0019 made of the old library), a typed clip filed Ready to post, an
     // untyped raw take (auto-pick never guesses a type).
     await clip("trade", { at: "2031-02-03T08:01:00Z", type: "trading" });
@@ -132,6 +133,11 @@ describe.skipIf(!url)("auto-edit store (db)", () => {
   });
 
   it("daily top-up: queues auto-pick edits up to auto_edit_min_queue; nothing when Review + Ready is full", async () => {
+    // The F27 montage top-up only. F33's defaults (montage off; day breakdown, gym edit, split, talking on) would
+    // make a gym edit of session B and a talking edit of the trading take, and each template skips itself when the
+    // whole DB holds one made in the last 20 h, so the result would depend on the dev DB. Templates:
+    // auto-edit-templates.db.test.ts. (Inside this test's transaction: rolled back.)
+    expect(await setAutoEditDaily(db, { dayBreakdown: false, gymEdit: false, splitWeekly: false, talking: false, montage: true })).toMatchObject({ ok: true });
     const have = Number(
       (
         await db.query(

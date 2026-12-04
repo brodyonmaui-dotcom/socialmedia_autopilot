@@ -80,6 +80,8 @@ interface Row {
   /** 0019 lifecycle of the clip (absent in fakes / before the migration). */
   role?: string | null;
   lifecycle?: string | null;
+  /** F33: set = a style example (another creator's video): its post is held, never claimed. */
+  example_for?: string | null;
   /** F29: Studio cover frame (media_edits.params.coverS) of the clip, seconds. */
   cover_s?: string | number | null;
 }
@@ -88,7 +90,7 @@ const iso = (v: string | Date | null | undefined): string | undefined => (v == n
 
 const SELECT = `select bi.id, bi.idempotency_key, bi.media_id, bi.platform, bi.caption, bi.title, bi.trial, bi.scheduled_for, bi.status,
   bi.attempts, bi.next_attempt_at, bi.last_error, bi.platform_post_id, bi.platform_post_url, bi.updated_at, m.r2_key,
-  m.role, m.lifecycle,
+  m.role, m.lifecycle, m.example_for,
   (select (e.params->>'coverS')::numeric from media_edits e
     where e.result_media_id = m.id and jsonb_typeof(e.params) = 'object' and e.params->>'coverS' ~ '^[0-9]+(\\.[0-9]+)?$'
     order by e.requested_at desc limit 1) as cover_s
@@ -166,8 +168,11 @@ export class PgOutboxStore implements OutboxStore {
     // Lifecycle (0019), belt and braces: the database never lets a pending post exist for a posted / used / archived
     // clip or a raw take, so this only fires after a hand edit; duplicateHold then holds the post with an alert.
     this.lockedClip.clear();
+    // F33: a style example (another creator's video, marked before migration 0023 rejected its posts, or by hand) is
+    // held like a locked clip: the 0023 guard would refuse the claim and abort the whole tick.
     for (const r of rows as Row[]) {
-      if (r.role && r.role !== "final") this.lockedClip.set(r.id, "this clip is a raw take, so it isn't posted as is");
+      if (r.example_for) this.lockedClip.set(r.id, "this clip is a style example (another creator's video), so it is never posted");
+      else if (r.role && r.role !== "final") this.lockedClip.set(r.id, "this clip is a raw take, so it isn't posted as is");
       else if (r.lifecycle && isLifecycle(r.lifecycle) && isLockedLifecycle(r.lifecycle)) this.lockedClip.set(r.id, `this clip is filed as ${r.lifecycle}, so it isn't posted again`);
     }
     if (dflt) {

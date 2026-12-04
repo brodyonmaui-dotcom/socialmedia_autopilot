@@ -201,3 +201,44 @@ describe("stateFromEdl (Edit in Studio opens an auto edit)", () => {
     expect(stateFromEdl(many, clips, sounds).state.clips).toHaveLength(40);
   });
 });
+
+describe("F33: long takes, grade, audio, many texts", () => {
+  const clips = [{ mediaId: "m1", name: "a", durationS: 200 }];
+  const text = (i: number) => ({ text: `${i} – CHEST`, startS: i, endS: i + 1, position: "center" as const, style: "bold" as const });
+  const edl = (over: Record<string, unknown> = {}) => ({ v: 1 as const, fit: "fill" as const, clips: [{ mediaId: "m1", inS: 0, outS: 120, speed: 1 as const }], texts: [], sound: null, originalVolume: 1, coverS: null, ...over });
+
+  it("a new project keeps 10 texts and 90 s", () => {
+    let s: EditorState = { ...initialState(), clips: [{ uid: "c1", mediaId: "m1", name: "a", durationS: 200, inS: 0, outS: 120, speed: 1 }] };
+    for (let i = 0; i < 12; i++) s = reducer(s, { type: "addText", at: 0 });
+    expect(s.texts).toHaveLength(10);
+    expect(problems(s)).toEqual(["Trim it to 90 seconds or less (now 120.0)."]);
+  });
+
+  it("a long EDL allows 60 texts and 180 s, and toEdl hands grade / long / audio back untouched", () => {
+    const { state } = stateFromEdl(edl({ long: true, grade: "moody", audio: "voice" }) as never, clips, []);
+    expect(state.long).toBe(true);
+    expect(problems(state)).toEqual([]);
+    let s = state;
+    for (let i = 0; i < 70; i++) s = reducer(s, { type: "addText", at: 0 });
+    expect(s.texts).toHaveLength(60);
+    const out = toEdl({ ...s, texts: s.texts.map((t) => ({ ...t, text: "x" })) });
+    expect(out).toMatchObject({ long: true, grade: "moody", audio: "voice" });
+    expect(problems({ ...state, clips: [{ ...state.clips[0]!, outS: 190 }] })).toEqual(["Trim it to 180 seconds or less (now 190.0)."]);
+  });
+
+  it("an EDL without the F33 fields reads and writes back exactly as before", () => {
+    const { state } = stateFromEdl(edl() as never, clips, []);
+    expect(state).not.toHaveProperty("long");
+    expect(toEdl(state)).not.toHaveProperty("grade");
+    expect(toEdl(state)).not.toHaveProperty("long");
+    expect(toEdl(state)).not.toHaveProperty("audio");
+  });
+
+  it("opening a split breakdown keeps all its texts (not just the first 10)", () => {
+    const { state } = stateFromEdl(edl({ texts: Array.from({ length: 34 }, (_, i) => text(i % 20)), clips: [{ mediaId: "m1", inS: 0, outS: 30, speed: 1 }] }) as never, clips, []);
+    expect(state.texts).toHaveLength(34);
+    expect(toEdl(state).texts).toHaveLength(34);
+    expect(reducer(state, { type: "addText", at: 1 }).texts).toHaveLength(35);
+    expect(restore(JSON.parse(JSON.stringify(state)), new Set(["m1"]), new Set())!.maxTexts).toBe(60);
+  });
+});

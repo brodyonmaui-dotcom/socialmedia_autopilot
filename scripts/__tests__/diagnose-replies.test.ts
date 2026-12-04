@@ -39,7 +39,7 @@ describe("diagnose-replies.sh (static)", () => {
   });
 
   it("has every SQL block the sections use", () => {
-    expect([...blocks.keys()].sort()).toEqual(["SQL_FOLDER", "SQL_MIGRATIONS", "SQL_PGBOSS", "SQL_PGBOSS_FAILED", "SQL_REPLIES", "SQL_SETTINGS"].sort());
+    expect([...blocks.keys()].sort()).toEqual(["SQL_FOLDER", "SQL_MIGRATIONS", "SQL_PGBOSS", "SQL_PGBOSS_FAILED", "SQL_REPLIES", "SQL_SETTINGS", "SQL_TIKTOK"].sort());
   });
 
   it("never selects comment text, reply text or handles", () => {
@@ -69,6 +69,14 @@ describe("diagnose-replies.sh (static)", () => {
       expect(script, p).toContain(p);
       expect(send, p).toContain(p.replace(/ $/, ""));
     }
+    // TikTok section: log lines it greps and the cursor / status keys it reads
+    expect(script).toContain("tiktok comments: source unavailable");
+    expect(src("packages/adapters/src/comments/tiktok.ts")).toContain("tiktok comments: source unavailable");
+    expect(script).toContain("[engage] poll tiktok FAILED");
+    expect(src("apps/worker/src/jobs/engagement-poll.ts")).toContain("[engage] poll ${p} FAILED");
+    expect(blocks.get("SQL_TIKTOK")).toContain("engagement_status");
+    expect(src("packages/engagement/src/status.ts")).toContain(`"engagement_status"`);
+    expect(blocks.get("SQL_TIKTOK")).toContain("'tiktok'");
     expect(src("apps/worker/src/jobs/register-engagement.ts")).toContain("engagement modes:");
     expect(src("apps/worker/src/jobs/register-engagement.ts")).toContain("triage: rules-only drafts");
   });
@@ -107,6 +115,48 @@ describe.skipIf(!url)("diagnose-replies.sh SQL (scratch DB, read-only / rolled b
       } finally {
         await client.query("rollback");
       }
+    }
+  });
+
+  it("TikTok block: poll age, buckets, actions, held reasons and error classes on seeded rows (rolled back, no text/handles)", async () => {
+    await client.query("begin");
+    try {
+      await client.query("delete from comments where platform = 'tiktok'");
+      await client.query("delete from engagement_cursors where platform = 'tiktok'");
+      await client.query("insert into engagement_cursors (platform, cursor, polled_at) values ('tiktok', '{}', now() - interval '20 minutes')");
+      const comment = async (text: string, own = false) =>
+        (await client.query("insert into comments (platform, platform_comment_id, platform_media_id, author_handle, text, is_own, commented_at) values ('tiktok', 'diagtt-' || gen_random_uuid(), 'm1', 'secrethandle', $1, $2, now()) returning id", [text, own])).rows[0].id as string;
+      const triage = (id: string, bucket: string, model: string) => client.query("insert into comment_triage (comment_id, bucket, model, reasons) values ($1, $2, $3, '{}')", [id, bucket, model]);
+      const action = (id: string, status: string, err: string | null, nb = "now() - interval '1 hour'") =>
+        client.query(`insert into engagement_actions (comment_id, kind, text, status, origin, not_before, last_error) values ($1, 'reply', 'SECRETREPLYTEXT', $2, 'auto', ${nb}, $3)`, [id, status, err]);
+      const a = await comment("SECRETCOMMENTTEXT"); await triage(a, "simple_positive", "rules-only"); await action(a, "shadow", null);
+      const b = await comment("x"); await triage(b, "simple_positive", "rules"); await action(b, "planned", null);
+      const d = await comment("x"); await triage(d, "simple_positive", "rules"); await action(d, "failed", "HTTP 400 PLATFORM_LIMITATION nope");
+      const e = await comment("x"); await triage(e, "flag", "claude-test");
+      const f = await comment("x"); await triage(f, "simple_positive", "claude-test"); // praise, no action row (per-person limit)
+      await comment("x"); // untriaged
+      await comment("own", true); // never counted
+      await client.query("insert into settings (key, value) values ('engagement_status', $1) on conflict (key) do update set value = excluded.value", [
+        JSON.stringify({ updatedAt: "2026-12-03T10:00:00Z", platforms: { tiktok: { source: false, canReply: false, live: true, killed: false, lastSentAt: null, lastHeldReason: null, lastError: null, waiting: 2, replyUnavailableReason: "TikTok isn't connected on the server" } } }),
+      ]);
+      const out = await lines("SQL_TIKTOK");
+      const text = out.join("\n");
+      expect(out).toContain("SEEN7 6");
+      expect(out).toContain("UNTRIAGED 1");
+      expect(out.some((l) => /^POLL_AGE_MIN (19|20|21)$/.test(l))).toBe(true);
+      expect(out).toContain("BUCKET|simple_positive|rules-only|1");
+      expect(out).toContain("BUCKET|simple_positive|rules|2");
+      expect(out).toContain("BUCKET|untriaged|-|1");
+      expect(out).toContain("ACTION|shadow|auto|1");
+      expect(out).toContain("ACTION|planned|auto|1");
+      expect(out).toContain("ACTION|failed|auto|1");
+      expect(out).toContain("NOREPLY|simple_positive|1");
+      expect(out.some((l) => l.startsWith("HELD|no reason stored"))).toBe(true);
+      expect(out).toContain("FAILCLS|PLATFORM_LIMITATION (not a Business-app connection)|1");
+      expect(out.some((l) => l.startsWith("STATUS source=false canReply=false live=true") && l.includes("waiting=2") && l.includes("why=TikTok isn't connected"))).toBe(true);
+      expect(text).not.toMatch(/SECRET|secrethandle/);
+    } finally {
+      await client.query("rollback");
     }
   });
 

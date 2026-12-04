@@ -223,7 +223,8 @@ export function beatDecodeArgs(input: string, maxS: number = BEAT_MAX_S): string
   return ["-hide_banner", "-nostats", "-v", "error", "-t", String(maxS), "-i", input, "-vn", "-sn", "-dn", "-ac", "1", "-ar", String(BEAT_SR), "-f", "s16le", "-"];
 }
 
-function decodePcm(input: string, maxS: number, timeoutMs: number): Promise<Uint8Array> {
+/** The first `maxS` seconds of a sound as s16le mono 22050 bytes (the caller holds the ffmpeg gate). Also F33 drop.ts. */
+export function decodePcm(input: string, maxS: number, timeoutMs: number): Promise<Uint8Array> {
   return new Promise((resolve, reject) => {
     execFile(
       "ffmpeg",

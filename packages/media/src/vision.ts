@@ -4,15 +4,20 @@
  * Import-free; the frame grab itself is vision-frames.ts (node), the Haiku call is packages/research vision-ai.ts.
  *
  * Frames come from the already-stripped library file and are written as bare JPEGs (`-map_metadata -1`, bitexact),
- * so no EXIF/GPS can reach the model (CLAUDE.md location boundary). Labels are an enum plus an optional short
- * exercise name; the labeller's prompt forbids places and its output is linted before it is cached.
+ * so no EXIF/GPS can reach the model (CLAUDE.md location boundary). Labels are an enum plus an optional exercise id
+ * from the fixed vocabulary (@autopilot/core EXERCISES, F33); the labeller's prompt forbids places and its output is
+ * linted before it is cached.
+ *
+ * F33 (version 2): the activity "posing" (hooks and outros) and exercise ids from the vocabulary. Labels cached under
+ * version 1 read as absent, so a clip is labelled again the next time an edit or the background tick needs it.
  */
+import { exerciseById, matchExercise, type Exercise } from "@autopilot/core";
 
-export const VISION_VERSION = 1;
+export const VISION_VERSION = 2;
 export const VISION_FRAME_COUNT = 6;
 /** Frame width in px (the long side follows the clip's aspect). */
 export const VISION_WIDTH = 360;
-export const VISION_ACTIVITIES = ["rep", "rest", "walking", "setup", "other"] as const;
+export const VISION_ACTIVITIES = ["rep", "rest", "walking", "setup", "posing", "other"] as const;
 export type VisionActivity = (typeof VISION_ACTIVITIES)[number];
 export const VISION_EXERCISE_MAX = 40;
 
@@ -20,6 +25,7 @@ export interface VisionFrame {
   /** Seconds into the clip. */
   t: number;
   activity: VisionActivity;
+  /** An exercise id from @autopilot/core EXERCISES (version 2), absent when unclear. */
   exercise?: string;
 }
 
@@ -91,4 +97,42 @@ export function visionBlockedMask(frames: readonly VisionFrame[], samples: numbe
 /** Per motion sample: true within ±padS of a frame labelled "rep" (pure). Lets slow reps through when the rhythm is too slow to measure. */
 export function visionRepMask(frames: readonly VisionFrame[], samples: number, fps: number, padS = 1): boolean[] {
   return visionBlockedMask(frames, samples, fps, ["rep"], padS);
+}
+
+/**
+ * The clip's exercise (pure): the id most frames name (frames labelled "rep" count double; ties go to the earliest),
+ * else what the clip's file or folder name says ("incline db press 2.MOV"), else null. Vision ids outside the
+ * vocabulary are ignored.
+ */
+export function clipExercise(frames: readonly VisionFrame[] | null | undefined, ...names: Array<string | null | undefined>): Exercise | null {
+  const votes = new Map<string, { n: number; first: number }>();
+  (frames ?? []).forEach((f, i) => {
+    const e = f.exercise ? (exerciseById(f.exercise) ?? matchExercise(f.exercise)) : null;
+    if (!e) return;
+    const v = votes.get(e.id) ?? { n: 0, first: i };
+    v.n += f.activity === "rep" ? 2 : 1;
+    votes.set(e.id, v);
+  });
+  const best = [...votes.entries()].sort((a, b) => b[1].n - a[1].n || a[1].first - b[1].first)[0];
+  if (best) return exerciseById(best[0]);
+  for (const n of names) {
+    const e = matchExercise(n);
+    if (e) return e;
+  }
+  return null;
+}
+
+/** Stretches around frames labelled "posing", ±padS, merged, inside [0, durationS] (seconds; pure). */
+export function posingWindows(frames: readonly VisionFrame[] | null | undefined, durationS: number, padS = 1.5): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  const ts = (frames ?? []).filter((f) => f.activity === "posing").map((f) => f.t).sort((a, b) => a - b);
+  for (const t of ts) {
+    const a = Math.max(0, t - padS);
+    const b = Math.min(durationS, t + padS);
+    if (b <= a) continue;
+    const last = out[out.length - 1];
+    if (last && a <= last[1]) last[1] = Math.max(last[1], b);
+    else out.push([a, b]);
+  }
+  return out.map(([a, b]) => [r2(a), r2(b)]);
 }

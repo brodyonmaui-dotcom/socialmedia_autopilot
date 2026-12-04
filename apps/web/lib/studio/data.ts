@@ -5,6 +5,7 @@
  * Nothing here publishes or approves: the worker adds a library clip, the creator approves it in Ready to post.
  */
 import type { Pool } from "pg";
+import { NOT_EXAMPLE_SQL } from "@autopilot/core";
 import { EDL_LIMITS, parseEdl, type Edl } from "@autopilot/media/src/edl.js";
 import { lintText } from "@autopilot/research";
 import { mediaLabel } from "../batches/pg-store.js";
@@ -18,8 +19,12 @@ const HIDDEN = `(
   exists (select 1 from media_fixes hf where hf.fixed_media_id = m.id and hf.status in ('queued','running','done','discarded','failed'))
   or exists (select 1 from media_fixes hk where hk.media_id = m.id and hk.status = 'kept')
 )`;
-/** A clip Studio may use: visible in the library, not archived, with a clean file in storage. */
-const ELIGIBLE = `m.status <> 'archived' and coalesce(m.r2_key, '') <> '' and not ${HIDDEN}`;
+/**
+ * A clip Studio may use: visible in the library, not archived (neither the file status nor the creator's lifecycle),
+ * with a clean file in storage, and never a style example (F33: another creator's video; a render of it would be
+ * postable).
+ */
+const ELIGIBLE = `m.status <> 'archived' and m.lifecycle <> 'archived' and ${NOT_EXAMPLE_SQL("m")} and coalesce(m.r2_key, '') <> '' and not ${HIDDEN}`;
 
 /** The edit JSON is small (≤ 10 clips + 10 texts); anything bigger is refused unread. */
 export const STUDIO_EDL_MAX_BYTES = 32_000;

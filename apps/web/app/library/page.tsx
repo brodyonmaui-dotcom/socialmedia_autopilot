@@ -221,7 +221,7 @@ async function renderLibrary(p: ReturnType<typeof parseLibraryParams>, sp: Await
       ) : (
         <>
           {p.select ? (
-            <SelectShell folders={folders.map((f) => f.folder)} canMove={foldersOn} back={back} doneHref={back}>
+            <SelectShell folders={folders.map((f) => f.folder)} canMove={foldersOn} back={back} doneHref={back} examplesView={p.status === "examples"}>
               {list}
             </SelectShell>
           ) : (

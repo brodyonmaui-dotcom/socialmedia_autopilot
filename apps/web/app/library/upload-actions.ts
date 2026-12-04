@@ -1,7 +1,9 @@
 "use server";
 
+import { isExampleFor, markAsExample } from "@autopilot/media/src/auto-edit-store.js";
 import { requireSession } from "../../lib/auth/require.js";
 import { getPool } from "../../lib/db.js";
+import { isUuid } from "../../lib/library/data.js";
 import { checkUploads, startUpload } from "../../lib/uploads/data.js";
 import { uploadDirect, uploadStorage } from "../../lib/uploads/env.js";
 
@@ -30,6 +32,8 @@ export async function startUploadAction(f: {
   role?: "raw" | "final";
   videoType?: "yap" | "workout" | "physique" | "trading" | null;
   topic?: string;
+  /** F33: "Style example (never posted)": what it teaches. The library row is created already marked and archived. */
+  exampleFor?: string | null;
   mode?: "direct" | "proxy";
 }): Promise<{ ok: true; uploadId: string; partSize: number; direct: boolean } | { ok: false; error: string }> {
   await requireSession();
@@ -40,5 +44,25 @@ export async function startUploadAction(f: {
     if ((err as { code?: string }).code === "42P01") return { ok: false, error: "Uploads aren't set up on the server yet: apply migration 0017 (docs/runbooks/uploads.md)." };
     if ((err as { code?: string }).code === "42703") return { ok: false, error: "Uploads need migration 0019 on the server (docs/runbooks/lifecycle.md)." };
     return { ok: false, error: "Something went wrong. Try again." };
+  }
+}
+
+/**
+ * F33 fallback only. The "Style example (never posted)" choice now travels with the upload (startUploadAction
+ * `exampleFor`, uploads.example_for) and ingest creates the library row already marked and archived, so this is a
+ * harmless no-op for those. It still marks a video that isn't an example yet (an upload started before that change).
+ */
+export async function markUploadedExampleAction(mediaId: string, exampleFor: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  await requireSession();
+  if (!isUuid(mediaId)) return { ok: false, error: "That video wasn't found." };
+  if (!isExampleFor(exampleFor)) return { ok: false, error: "Choose what the example teaches." };
+  try {
+    const cur = (await getPool().query(`select example_for from media where id = $1`, [mediaId])).rows[0] as { example_for: string | null } | undefined;
+    if (cur?.example_for) return { ok: true }; // already marked at ingest
+    const r = await markAsExample(getPool(), [mediaId], exampleFor);
+    return r.ok ? { ok: true } : { ok: false, error: r.error };
+  } catch (err) {
+    console.error(`upload mark-example failed: ${(err as Error).name}`);
+    return { ok: false, error: "Couldn't mark it as an example. Do it from the Library." };
   }
 }

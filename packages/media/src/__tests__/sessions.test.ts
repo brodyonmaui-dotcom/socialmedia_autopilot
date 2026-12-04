@@ -84,6 +84,14 @@ describe("isAutoEditSource (which clips are footage)", () => {
       expect(isAutoEditSource({ role: "final", lifecycle: l, videoType: "workout" })).toBe(false);
       expect(isAutoEditSource({ role: "raw", lifecycle: l, videoType: "workout" })).toBe(false);
     }
-    expect(AUTO_EDIT_SOURCE_SQL("x")).toBe("(x.lifecycle = 'new' and (x.role = 'raw' or (x.role = 'final' and x.video_type in ('workout','physique'))))");
+    expect(AUTO_EDIT_SOURCE_SQL("x")).toBe("(x.lifecycle = 'new' and (x.role = 'raw' or (x.role = 'final' and x.video_type in ('workout','physique'))) and x.example_for is null)");
+    // F33: a style example (another creator's video) is never footage, whatever else it is.
+    expect(isAutoEditSource({ role: "raw", lifecycle: "new", videoType: "workout", exampleFor: "gym-edit" })).toBe(false);
+    // F33 talking: unsorted yap/trading takes, raw or finished; a split breakdown may also recap used clips.
+    expect(isAutoEditSource({ role: "final", lifecycle: "new", videoType: "yap" }, "talking")).toBe(true);
+    expect(isAutoEditSource({ role: "raw", lifecycle: "new", videoType: "trading" }, "talking")).toBe(true);
+    expect(isAutoEditSource({ role: "raw", lifecycle: "new", videoType: "workout" }, "talking")).toBe(false);
+    expect(isAutoEditSource({ role: "final", lifecycle: "used", videoType: "workout" }, "split-breakdown")).toBe(true);
+    expect(isAutoEditSource({ role: "final", lifecycle: "used", videoType: "workout" }, "day-breakdown")).toBe(false);
   });
 });

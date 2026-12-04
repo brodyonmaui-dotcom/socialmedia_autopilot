@@ -7,6 +7,7 @@ import {
   isVideoType,
   localDate,
   localToUtc,
+  NOT_EXAMPLE_SQL,
   weekdayIndex,
   type Lifecycle,
   type MediaRole,
@@ -75,6 +76,8 @@ export interface LibraryClipRow {
   lifecycle: Lifecycle;
   /** Chosen at upload (0019); null for older clips. */
   videoType: VideoType | null;
+  /** F33: set = a style example (another creator's video): never picked. Absent in older fixtures = not one. */
+  exampleFor?: string | null;
 }
 
 /**
@@ -82,7 +85,7 @@ export interface LibraryClipRow {
  * that is new, scheduled, posted, used or archived), plus library visibility and a clean file.
  */
 export function isEligibleClip(r: LibraryClipRow): boolean {
-  return isAutoPickable(r.role, r.lifecycle) && r.status !== "archived" && !!r.r2Key && !r.supersededByKeptFix && !r.undecidedFixCopy;
+  return isAutoPickable(r.role, r.lifecycle, r.exampleFor) && r.status !== "archived" && !!r.r2Key && !r.supersededByKeptFix && !r.undecidedFixCopy;
 }
 
 const ms = (iso: string | null): number => {
@@ -136,10 +139,11 @@ export function batchReadyMessage(weekStart: string, clips: number, needCaptions
 /** Every media row with the library-visibility flags (same predicates as the library's HIDDEN). */
 export async function loadLibraryClips(db: Queryable): Promise<LibraryClipRow[]> {
   const { rows } = await db.query(
-    `select m.id, m.pillar, m.status, m.r2_key, m.captured_at, m.created_at, m.role, m.lifecycle, m.video_type,
+    `select m.id, m.pillar, m.status, m.r2_key, m.captured_at, m.created_at, m.role, m.lifecycle, m.video_type, m.example_for,
             exists (select 1 from media_fixes hk where hk.media_id = m.id and hk.status = 'kept') as superseded,
             exists (select 1 from media_fixes hf where hf.fixed_media_id = m.id and hf.status in ('queued','running','done','discarded','failed')) as undecided
-       from media m`,
+       from media m
+      where ${NOT_EXAMPLE_SQL("m")}`,
   );
   return rows.map((r) => ({
     id: String(r.id),
@@ -153,6 +157,7 @@ export async function loadLibraryClips(db: Queryable): Promise<LibraryClipRow[]>
     role: isMediaRole(r.role) ? r.role : "final",
     lifecycle: isLifecycle(r.lifecycle) ? r.lifecycle : "new",
     videoType: isVideoType(r.video_type) ? r.video_type : null,
+    exampleFor: typeof r.example_for === "string" ? r.example_for : null,
   }));
 }
 

@@ -24,6 +24,8 @@ import {
   sha256File,
   stripRemux,
   withFfmpeg,
+  isExampleFor,
+  markAsExample,
   type MediaStorage,
   type MultipartStorage,
   type ProbeResult,
@@ -171,11 +173,21 @@ export async function runMediaIngestOnce(d: MediaIngestDeps): Promise<MediaInges
     `update uploads set status = 'processing', updated_at = now()
       where id = (select id from uploads where status = 'uploaded' and ($1::uuid[] is null or id = any($1))
                    order by updated_at for update skip locked limit 1)
-      returning id, original_name, folder, r2_key, role, video_type, topic`,
+      returning id, original_name, folder, r2_key, role, video_type, topic, example_for`,
     [only],
   );
   const job = claimed.rows[0] as
-    | { id: string; original_name: string; folder: string | null; r2_key: string; role: "raw" | "final" | null; video_type: "yap" | "workout" | "physique" | "trading" | null; topic: string | null }
+    | {
+        id: string;
+        original_name: string;
+        folder: string | null;
+        r2_key: string;
+        role: "raw" | "final" | null;
+        video_type: "yap" | "workout" | "physique" | "trading" | null;
+        topic: string | null;
+        /** F33: an uploaded style example (another creator's video). */
+        example_for: string | null;
+      }
     | undefined;
   if (!job) return { kind: "idle" };
   const tag = job.id.slice(0, 8);
@@ -218,6 +230,11 @@ export async function runMediaIngestOnce(d: MediaIngestDeps): Promise<MediaInges
     let inserted = false;
     if (existing) {
       mediaId = String(existing.id); // a duplicate keeps the existing row exactly as it is (role / type / topic too)
+      // F33: the same bytes uploaded as a style example ARE another creator's video: the existing row is marked too.
+      if (job.example_for && isExampleFor(job.example_for)) {
+        const m = await markAsExample(d.db, [mediaId], job.example_for);
+        if (!m.ok) log(`[media-ingest] ${tag}: the duplicate couldn't be marked as a style example (${m.error}); mark it from the Library`);
+      }
     } else {
       const key = `library/${hash}.mp4`;
       const jpg = join(tmp, "poster.jpg");
@@ -254,9 +271,11 @@ export async function runMediaIngestOnce(d: MediaIngestDeps): Promise<MediaInges
         posterKey,
         derivedFrom: null,
         folder: job.folder,
-        role: job.role ?? "final",
+        role: job.example_for ? "final" : (job.role ?? "final"),
         videoType: job.video_type ?? null,
         topic: job.topic ?? null,
+        // F33: a style example is created marked and archived in this same insert: never visible as an unsorted clip.
+        ...(job.example_for ? { exampleFor: job.example_for, lifecycle: "archived" as const } : {}),
       });
       mediaId = row.id;
       inserted = row.inserted;

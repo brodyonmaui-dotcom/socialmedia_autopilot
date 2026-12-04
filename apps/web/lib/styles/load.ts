@@ -1,5 +1,23 @@
 /** Server-only loaders for /styles. */
-import { AUTO_EDIT_MIN_QUEUE_MAX, getAutoEditMinQueue, getEditorRules, getStyle, getStyleLearn, rulesSentences, type RuleSentence, type StyleLearnState } from "@autopilot/media/src/auto-edit-store.js";
+import {
+  AUTO_EDIT_MIN_QUEUE_MAX,
+  getAllTemplateOptions,
+  getAutoEditDaily,
+  getAutoEditMinQueue,
+  getEditorRules,
+  getGymSplit,
+  getStyle,
+  getStyleLearn,
+  getTalkingStyle,
+  getTemplateLearn,
+  listExamples,
+  rulesSentences,
+  type ExampleItem,
+  type RuleSentence,
+  type StyleLearnState,
+  type TemplateLearnState,
+} from "@autopilot/media/src/auto-edit-store.js";
+import { GYM_TEMPLATES, type AutoEditDaily, type GymSplit, type GymTemplate, type TalkingStyle, type TalkingType, type TemplateOptions } from "@autopilot/media/src/template-settings.js";
 import type { EditStyle, StyleType } from "@autopilot/media/src/style.js";
 import type { Pool } from "pg";
 import { mediaLabel } from "../batches/pg-store.js";
@@ -56,4 +74,50 @@ export async function loadStyles(pool: Pool, type: StyleType, env: NodeJS.Proces
     aiAvailable: Boolean(env.ANTHROPIC_API_KEY?.trim()),
     learned: rulesSentences(rules),
   };
+}
+
+/** What a template's "Learn from examples" panel shows: the marked examples and where the last learning is. */
+export interface TemplateLearnData {
+  examples: ExampleItem[];
+  learn: TemplateLearnState | null;
+}
+
+export interface GymTemplatesData {
+  options: Record<GymTemplate, TemplateOptions>;
+  split: GymSplit;
+  learn: Record<GymTemplate, TemplateLearnData>;
+}
+
+/** Workout tab (F33): the three templates' options, My split, and each template's examples + learning. */
+export async function loadGymTemplates(pool: Pool): Promise<GymTemplatesData> {
+  const [options, split, learned] = await Promise.all([
+    getAllTemplateOptions(pool),
+    getGymSplit(pool),
+    Promise.all(GYM_TEMPLATES.map(async (t) => [t, { examples: await listExamples(pool, t), learn: await getTemplateLearn(pool, t) }] as const)),
+  ]);
+  return { options, split, learn: Object.fromEntries(learned) as Record<GymTemplate, TemplateLearnData> };
+}
+
+export interface TalkingData {
+  style: TalkingStyle;
+  learn: TemplateLearnData;
+}
+
+/** Yap / Trading tabs (F33): the talking style and the talking template's examples + learning. */
+export async function loadTalking(pool: Pool, type: TalkingType): Promise<TalkingData> {
+  const [style, examples, learn] = await Promise.all([getTalkingStyle(pool, type), listExamples(pool, "talking"), getTemplateLearn(pool, "talking")]);
+  return { style, learn: { examples, learn } };
+}
+
+export interface DailyData {
+  daily: AutoEditDaily;
+  topUp: number;
+  topUpMax: number;
+  sounds: Array<{ id: string; name: string }>;
+}
+
+/** Every tab: what the daily top-up makes, the min queue number and the sounds list. */
+export async function loadDaily(pool: Pool): Promise<DailyData> {
+  const [daily, topUp, sounds] = await Promise.all([getAutoEditDaily(pool), getAutoEditMinQueue(pool), listSounds(pool)]);
+  return { daily, topUp, topUpMax: AUTO_EDIT_MIN_QUEUE_MAX, sounds: sounds.map((s) => ({ id: s.id, name: s.name })) };
 }

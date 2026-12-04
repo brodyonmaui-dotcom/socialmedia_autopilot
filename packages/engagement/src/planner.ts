@@ -1,3 +1,4 @@
+import { isThumbsUp } from "./compliment.js";
 import { pickReply, type RotationHistory } from "./rotation.js";
 import type { ActionHistory, EngagementSettings, InboundComment, PlannedAction, TriageResult } from "./types.js";
 
@@ -40,6 +41,10 @@ export async function planActions(
     if ((await h.repliesToAuthorSince(platform, authorId, since)).length > 0) return [{ kind: "none", reason: "per-person limit" }];
   }
   if (c.ownRepliesInThread.length > 0) return [{ kind: "none", reason: "human replied" }];
+
+  // Flirty/complimentary policy: the fixed thumbs-up is exempt from text rotation (same text to the same person or
+  // platform is fine), but the per-person window above, the hourly/daily caps and human-takeover still apply.
+  if (t.bucket === "simple_positive" && isThumbsUp(t.reply)) return [{ kind: "reply", text: t.reply!.trim(), notBefore }];
 
   const pool = t.bucket === "simple_positive" ? s.pools.positive : s.pools.negative;
   const candidates = [t.reply, ...pool].filter((x): x is string => typeof x === "string" && x.trim() !== "");

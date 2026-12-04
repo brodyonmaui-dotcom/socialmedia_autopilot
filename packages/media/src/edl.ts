@@ -65,6 +65,14 @@ export interface TextLayout {
   bold: boolean;
   font: FontId;
 }
+/** Colour grade (F33): none, or a mild moody contrast/saturation curve over the whole video (texts stay ungraded). */
+export const EDL_GRADES = ["none", "moody"] as const;
+export type EdlGrade = (typeof EDL_GRADES)[number];
+/** The ffmpeg filter per grade (mild on purpose: a little more contrast, less saturation, slightly darker mids). */
+export const EDL_GRADE_FILTERS: Record<Exclude<EdlGrade, "none">, string> = {
+  moody: "eq=contrast=1.08:brightness=-0.02:saturation=0.82,curves=m='0/0.02 0.5/0.46 1/0.97'",
+};
+
 export interface EdlSound {
   soundId: string;
   offsetS: number;
@@ -82,14 +90,29 @@ export interface Edl {
   originalVolume: number;
   /** Poster frame on the output timeline. */
   coverS: number | null;
+  /** F33: colour grade. Missing = none (every EDL made before F33). */
+  grade?: EdlGrade;
+  /**
+   * F33: a single kept take (a finished full log in overlay mode, a talking take) may run up to
+   * EDL_LIMITS.maxLongDurationS (180 s: Instagram Reels and YouTube Shorts take up to 3 minutes). Missing = 90 s.
+   */
+  long?: true;
+  /**
+   * F33: "voice" = the clip's sound is a voice: highpass ~80 Hz and a gentle compressor before loudness, and the
+   * sound bed (if any) ducked under it (sidechain). Missing = the sound as it is.
+   */
+  audio?: "voice";
 }
 
 export const EDL_LIMITS = {
   minDurationS: 3,
   maxDurationS: 90,
+  /** F33: an EDL marked `long` (one kept take: overlay mode, talking). Studio's own limits stay 90 s. */
+  maxLongDurationS: 180,
   /** Pieces on the timeline (Studio and auto edits alike, F27: a beat-cut edit has one per shot). */
   maxClips: 40,
-  maxTexts: 10,
+  /** F33: a split breakdown's running tally needs up to ~45 (titles, day headers, pills, one per tally line). */
+  maxTexts: 60,
   maxTextChars: 80,
   /** Shortest piece of a clip on the output timeline (a split can't leave a zero-frame sliver). */
   minPieceS: 0.1,
@@ -159,7 +182,8 @@ export function parseEdl(raw: unknown): { ok: true; edl: Edl } | { ok: false; er
   }
   const total = outputDuration({ clips });
   if (total < EDL_LIMITS.minDurationS) return no(`The video must be at least ${EDL_LIMITS.minDurationS} seconds long.`);
-  if (total > EDL_LIMITS.maxDurationS) return no(`The video can be at most ${EDL_LIMITS.maxDurationS} seconds long. Trim it shorter.`);
+  const maxD = v.long === true ? EDL_LIMITS.maxLongDurationS : EDL_LIMITS.maxDurationS;
+  if (total > maxD) return no(`The video can be at most ${maxD} seconds long. Trim it shorter.`);
 
   const rawTexts = v.texts ?? [];
   if (!Array.isArray(rawTexts)) return no("The text overlays couldn't be read.");
@@ -223,7 +247,12 @@ export function parseEdl(raw: unknown): { ok: true; edl: Edl } | { ok: false; er
     if (!isNum(v.coverS) || v.coverS < 0 || v.coverS >= total) return no("The cover frame must be inside the video.");
     coverS = r3(v.coverS);
   }
-  return { ok: true, edl: { v: 1, fit: v.fit, clips, texts, sound, originalVolume: r3(v.originalVolume), coverS } };
+  if (v.grade != null && !(EDL_GRADES as readonly unknown[]).includes(v.grade)) return no("Pick a colour look from the list.");
+  // Only a real grade (and the F33 flags when set) are kept, so an EDL without them reads back exactly as before.
+  const grade = v.grade === "moody" ? { grade: "moody" as const } : {};
+  if (v.audio != null && v.audio !== "voice") return no("The sound treatment couldn't be read.");
+  const extra = { ...(v.long === true ? { long: true as const } : {}), ...(v.audio === "voice" ? { audio: "voice" as const } : {}) };
+  return { ok: true, edl: { v: 1, fit: v.fit, clips, texts, sound, originalVolume: r3(v.originalVolume), coverS, ...grade, ...extra } };
 }
 
 // ---------- ffmpeg args (pure) ----------
@@ -425,6 +454,16 @@ function drawtexts(t: EdlText, fontPath: string): string[] {
   return [...glow, ...L.lines.map((line, k) => one(line, k, look, L.color))];
 }
 
+/** F33 voice polish: rumble off below ~80 Hz, a gentle compressor (loudnorm then brings it to −14 LUFS). */
+export const EDL_VOICE_FILTER = "highpass=f=80,acompressor=threshold=0.125:ratio=3:attack=15:release=250:makeup=1.5";
+/** F33: the bed ducks about 10 dB while the voice talks, and comes back slowly. */
+export const EDL_DUCK_FILTER = "sidechaincompress=threshold=0.02:ratio=6:attack=20:release=600";
+
+/** The grade's filters (pure): none → []. */
+export function gradeFilters(grade: EdlGrade | null | undefined): string[] {
+  return grade && grade !== "none" ? [EDL_GRADE_FILTERS[grade]] : [];
+}
+
 /** The whole graph up to `[v_out]` and `[a_mix]` (pure). */
 export function edlGraph(edl: Edl, inputs: Omit<EdlInputs, "outPath">): { video: string[]; audio: string[]; durationS: number } {
   const n = edl.clips.length;
@@ -450,17 +489,25 @@ export function edlGraph(edl: Edl, inputs: Omit<EdlInputs, "outPath">): { video:
   const texts = edl.texts.flatMap((t) =>
     drawtexts(t, inputs.fontFor ? inputs.fontFor(t.font ?? "classic", t.style === "bold") : t.style === "bold" ? inputs.fontPath : plain),
   );
-  video.push(`${pairs}concat=n=${n}:v=1:a=1[v_cat][a_cat]`, `[v_cat]${texts.length ? texts.join(",") : "null"}[v_out]`);
+  // F33: the grade goes on the picture before the texts, so labels stay pure white.
+  const look = [...gradeFilters(edl.grade), ...texts];
+  video.push(`${pairs}concat=n=${n}:v=1:a=1[v_cat][a_cat]`, `[v_cat]${look.length ? look.join(",") : "null"}[v_out]`);
 
-  audio.push(`[a_cat]volume=${f(edl.originalVolume)}[a_orig]`);
+  const voice = edl.audio === "voice";
+  audio.push(`[a_cat]volume=${f(edl.originalVolume)}${voice ? `,${EDL_VOICE_FILTER}` : ""}[a_orig]`);
   if (edl.sound) {
     const s = edl.sound;
     const fadeOutAt = Math.max(0, D - EDL_LIMITS.fadeOutS);
     audio.push(
       `[${n}:a:0]atrim=start=${f(s.offsetS)}:end=${f(s.offsetS + D)},asetpts=PTS-STARTPTS,${AFMT},volume=${f(s.volume)},` +
         `afade=t=in:st=0:d=${f(EDL_LIMITS.fadeInS)},afade=t=out:st=${f(fadeOutAt)}:d=${f(EDL_LIMITS.fadeOutS)}[a_snd]`,
-      `[a_orig][a_snd]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a_mix]`,
     );
+    if (voice) {
+      // F33: the bed ducks under the voice (sidechain on the polished voice), then both are mixed.
+      audio.push(`[a_orig]asplit=2[a_voice][a_key]`, `[a_snd][a_key]${EDL_DUCK_FILTER}[a_duck]`, `[a_voice][a_duck]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a_mix]`);
+    } else {
+      audio.push(`[a_orig][a_snd]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a_mix]`);
+    }
   } else {
     audio.push(`[a_orig]anull[a_mix]`);
   }

@@ -165,7 +165,7 @@ describe("labels", () => {
 
 describe("choices", () => {
   it("remembers type and role, survives junk", () => {
-    expect(parseSavedChoices(serializeChoices({ videoType: "workout", role: "raw", topic: "x" }))).toEqual({ videoType: "workout", role: "raw", topic: "" });
+    expect(parseSavedChoices(serializeChoices({ videoType: "workout", role: "raw", topic: "x" }))).toEqual({ videoType: "workout", role: "raw", topic: "", exampleFor: null });
     expect(parseSavedChoices("nope")).toEqual(DEFAULT_CHOICES);
     expect(parseSavedChoices(null)).toEqual(DEFAULT_CHOICES);
     expect(parseSavedChoices('{"videoType":"cooking","role":"x"}')).toEqual(DEFAULT_CHOICES);
@@ -216,5 +216,18 @@ describe("scheduleNote", () => {
     expect(scheduleNote({ scheduled: 1, stayed: [], skipped: 2 })).toBe("Scheduled 1 post · 2 skipped (already scheduled)");
     expect(scheduleNote({ scheduled: 0, stayed, skipped: 0 })).toContain("Nothing scheduled");
     expect(scheduleNote({ scheduled: 0, stayed: [], skipped: 0 }, false)).toMatch(/^Saved as drafts/);
+  });
+});
+
+describe("style example uploads (F33)", () => {
+  it("a style example needs no type; a normal upload still does", () => {
+    expect(startState({ ...DEFAULT_CHOICES }, 1)).toEqual({ canStart: false, hint: "Pick a type first" });
+    expect(startState({ ...DEFAULT_CHOICES, exampleFor: "day-breakdown" }, 1)).toEqual({ canStart: true, hint: null });
+    expect(startState({ ...DEFAULT_CHOICES, exampleFor: "day-breakdown" }, 0).canStart).toBe(false);
+  });
+  it("is never remembered on the device, and the done note says it is never posted", () => {
+    expect(serializeChoices({ ...DEFAULT_CHOICES, videoType: "workout", exampleFor: "talking" })).not.toContain("talking");
+    expect(parseSavedChoices(serializeChoices({ ...DEFAULT_CHOICES, exampleFor: "talking" })).exampleFor).toBeNull();
+    expect(doneNote({ status: "done", progress: 1, role: "final", exampleFor: "talking" })).toBe("In your library as a style example · never posted");
   });
 });

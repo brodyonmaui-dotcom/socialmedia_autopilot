@@ -158,3 +158,11 @@ describe("createAnthropicTriageClient", () => {
     expect(calls[0]!.options?.signal).toBeInstanceOf(AbortSignal);
   });
 });
+
+describe("triage prompt: flirty/complimentary policy", () => {
+  it("tells the model about the thumbs-up and the exclusions", async () => {
+    const { TRIAGE_SYSTEM_PROMPT } = await import("../triage-anthropic.js");
+    expect(TRIAGE_SYSTEM_PROMPT).toContain('the reply exactly "👍"');
+    expect(TRIAGE_SYSTEM_PROMPT).toMatch(/Not for anything explicit or sexual/);
+  });
+});

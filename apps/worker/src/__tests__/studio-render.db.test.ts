@@ -167,12 +167,22 @@ describe.skipIf(!url)("studio-render job, kind = 'studio' (db, fake storage + ru
     const c = await queue(edl({ clips: [{ mediaId: gone, inS: 0, outS: 4, speed: 1 }] }));
     expect(await runStudioRenderOnce({ ...base, db, onlyEditIds: [c] })).toMatchObject({ kind: "failed", reason: expect.stringMatching(/isn't in the library/) });
 
+    // F33: a style example (another creator's video) or a clip the creator archived is never Studio footage.
+    const ex = await clipRow("example");
+    await db.query("update media set example_for = 'gym-edit' where id = $1", [ex]);
+    const e = await queue(edl({ clips: [{ mediaId: ex, inS: 0, outS: 4, speed: 1 }] }));
+    expect(await runStudioRenderOnce({ ...base, db, onlyEditIds: [e] })).toMatchObject({ kind: "failed", reason: expect.stringMatching(/isn't in the library/) });
+    const filed = await clipRow("filed");
+    await db.query("update media set lifecycle = 'archived' where id = $1", [filed]);
+    const f = await queue(edl({ clips: [{ mediaId: filed, inS: 0, outS: 4, speed: 1 }] }));
+    expect(await runStudioRenderOnce({ ...base, db, onlyEditIds: [f] })).toMatchObject({ kind: "failed", reason: expect.stringMatching(/isn't in the library/) });
+
     const missing = await clipRow("nofile");
     const d = await queue(edl({ clips: [{ mediaId: missing, inS: 0, outS: 4, speed: 1 }], sound: null }));
     const r = await runStudioRenderOnce({ ...base, db, onlyEditIds: [d] });
     expect(r).toMatchObject({ kind: "failed", reason: "The Studio export failed (storage or processing error). Nothing was posted." });
     if (r.kind === "failed") expect(r.reason).not.toContain("library/");
-    expect(Number((await db.query("select count(*)::int n from media")).rows[0].n)).toBe(before + 2); // only the two fixture clips
+    expect(Number((await db.query("select count(*)::int n from media")).rows[0].n)).toBe(before + 4); // only the four fixture clips
   });
 
   it("studioSourcePath keeps only the file stem", () => {

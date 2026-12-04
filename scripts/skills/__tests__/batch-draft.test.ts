@@ -76,8 +76,9 @@ describe("createDraftBatch", () => {
       calls,
       async query(sql: string, params?: unknown[]) {
         calls.push({ sql, params });
-        if (sql.startsWith("select id, status, role, lifecycle from media"))
-          return { rows: mediaIds.map((id) => ({ id, status: archived.includes(id) ? "archived" : "ready", role: raws.includes(id) ? "raw" : "final", lifecycle: lifecycles[id] ?? "ready" })) };
+        // F33: the lookup also reads example_for (a style example is never schedulable); none of these is one.
+        if (/^select id, status, role, lifecycle(, example_for)? from media/.test(sql))
+          return { rows: mediaIds.map((id) => ({ id, status: archived.includes(id) ? "archived" : "ready", role: raws.includes(id) ? "raw" : "final", lifecycle: lifecycles[id] ?? "ready", example_for: null })) };
         if (sql.startsWith("insert into batches")) return { rows: [{ id: "batch-1" }] };
         // F26 A recentVideoUse: the uses query (media ids + platforms as arrays); the media index is empty here.
         if (/from batch_items bi\s+where bi\.media_id = any\(\$1::uuid\[\]\) and bi\.platform = any\(\$2::text\[\]\)/.test(sql)) {

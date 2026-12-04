@@ -298,3 +298,95 @@ export function classifyMotion(motion: readonly number[], fps: number, opts: { m
   for (const [a, b] of trueRuns(rough)) for (let i = Math.max(0, a - trim); i < Math.min(n, b + trim); i++) transition[i] = true;
   return { periodicity, rep, transition };
 }
+
+// ---------- Rep count (F33) ----------
+
+export interface RepStretch {
+  /** Seconds into the clip [a, b). */
+  a: number;
+  b: number;
+  /** The rhythm's period (seconds), or null when it couldn't be measured. */
+  periodS: number | null;
+  /** Periods in the stretch (its trimmed ends added back), or null without a period. */
+  reps: number | null;
+  /** Mean motion inside the stretch (how hard it moves). */
+  effort: number;
+}
+
+/**
+ * The period of one stretch of motion samples (pure): the autocorrelation peak of the stretch itself (when three
+ * periods fit), else of the 8 s window around its middle.
+ */
+export function stretchPeriod(motion: readonly number[], fps: number, a: number, b: number): number | null {
+  const i = Math.max(0, Math.floor(a * fps));
+  const j = Math.min(motion.length, Math.ceil(b * fps));
+  const own = periodicityScore(motion.slice(i, j), fps);
+  if (own.periodS && own.score >= REP_PERIODICITY_MIN * 0.8) return own.periodS;
+  const mid = Math.round((i + j) / 2);
+  const half = Math.round((PERIODICITY_WINDOW_S * fps) / 2);
+  const around = periodicityScore(motion.slice(Math.max(0, mid - half), Math.min(motion.length, mid + half)), fps);
+  return around.periodS && around.score >= REP_PERIODICITY_MIN ? around.periodS : own.periodS;
+}
+
+/**
+ * Reps in a stretch (pure): its length plus the REP_EDGE_TRIM_S classifyMotion cut off each end, over the period,
+ * rounded. null without a period.
+ */
+export function repsIn(lengthS: number, periodS: number | null): number | null {
+  if (!periodS || !(periodS > 0) || !(lengthS > 0)) return null;
+  return Math.max(1, Math.round((lengthS + 2 * REP_EDGE_TRIM_S) / periodS));
+}
+
+/**
+ * The clean rep stretches of a clip (pure), in time order: classifyMotion's rep runs (periodic, moving, ≥
+ * minRepWindowS), each with its period, rep count and effort.
+ */
+export function repStretches(motion: readonly number[], fps: number, opts: { minRepWindowS?: number } = {}): RepStretch[] {
+  const cls = classifyMotion(motion, fps, opts);
+  return trueRuns(cls.rep).map(([i, j]) => {
+    const a = Math.round((i / fps) * 1000) / 1000;
+    const b = Math.round((j / fps) * 1000) / 1000;
+    const periodS = stretchPeriod(motion, fps, a, b);
+    let s = 0;
+    for (let k = i; k < j; k++) s += motion[k]!;
+    return { a, b, periodS, reps: repsIn(b - a, periodS), effort: Math.round((s / Math.max(1, j - i)) * 100) / 100 };
+  });
+}
+
+/**
+ * Rep count per clip (F33): the number of periods in the longest clean rep stretch. null when the clip has no rep
+ * stretch with a measurable rhythm.
+ */
+export function repCount(motion: readonly number[], fps: number, opts: { minRepWindowS?: number } = {}): number | null {
+  const best = repStretches(motion, fps, opts)
+    .filter((s) => s.reps != null)
+    .sort((x, y) => y.b - y.a - (x.b - x.a))[0];
+  return best?.reps ?? null;
+}
+
+/**
+ * Rep boundaries inside [a, b] (pure): the moments the motion bottoms out between two reps (the lockout or the turn),
+ * found as the lowest smoothed sample in each period-long step. Seconds, ascending, at least 0.6 period apart.
+ */
+export function repBoundaries(motion: readonly number[], fps: number, a: number, b: number, periodS: number | null): number[] {
+  if (!periodS || !(periodS > 0)) return [];
+  const sm = localMean(motion, fps, 0.15);
+  const i0 = Math.max(0, Math.floor(a * fps));
+  const i1 = Math.min(motion.length - 1, Math.ceil(b * fps));
+  const P = Math.max(2, Math.round(periodS * fps));
+  const out: number[] = [];
+  // Local minima, then thinned to one per ~period (the lowest wins).
+  const mins: number[] = [];
+  for (let i = i0; i <= i1; i++) {
+    const v = sm[i]!;
+    const l = i > 0 ? sm[i - 1]! : Infinity;
+    const r = i + 1 < sm.length ? sm[i + 1]! : Infinity;
+    if (v <= l && v <= r) mins.push(i);
+  }
+  for (const i of mins) {
+    const last = out.length ? Math.round(out[out.length - 1]! * fps) : -Infinity;
+    if (i - last >= 0.6 * P) out.push(i / fps);
+    else if (sm[i]! < sm[last]!) out[out.length - 1] = i / fps;
+  }
+  return out.map((t) => Math.round(t * 1000) / 1000);
+}

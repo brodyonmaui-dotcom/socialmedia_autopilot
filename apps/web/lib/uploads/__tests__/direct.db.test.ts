@@ -35,9 +35,9 @@ function fakeDirect(s: FakeStorage): DirectStorage & { signed: Array<{ key: stri
 
 describe("parseUploadChoices", () => {
   it("raw / final, the four types, a one-line topic; anything else falls back", () => {
-    expect(parseUploadChoices({ role: "raw", videoType: "yap", topic: "  Why I lift\n\t early  " })).toEqual({ role: "raw", videoType: "yap", topic: "Why I lift early" });
-    expect(parseUploadChoices({ role: "admin", videoType: "vlog", topic: 5 })).toEqual({ role: "final", videoType: null, topic: null });
-    expect(parseUploadChoices(undefined)).toEqual({ role: "final", videoType: null, topic: null });
+    expect(parseUploadChoices({ role: "raw", videoType: "yap", topic: "  Why I lift\n\t early  " })).toEqual({ role: "raw", videoType: "yap", topic: "Why I lift early", exampleFor: null });
+    expect(parseUploadChoices({ role: "admin", videoType: "vlog", topic: 5 })).toEqual({ role: "final", videoType: null, topic: null, exampleFor: null });
+    expect(parseUploadChoices(undefined)).toEqual({ role: "final", videoType: null, topic: null, exampleFor: null });
     expect(parseUploadChoices({ topic: "x".repeat(500) }).topic!.length).toBe(TOPIC_MAX);
   });
 });

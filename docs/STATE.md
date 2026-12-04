@@ -1,6 +1,8 @@
-# State (read this instead of history; updated 2026-11-29)
+# State (read this instead of history; updated 2026-12-04)
 
-**2026-12-03: next PR = F30 (past drafts: Move to next open slot, Fix past drafts, hourly auto-roll of unapproved drafts) + F31 (Redo with feedback, rep detection, editor rules learned per type; migration 0022) + F32 (Instagram-style OFL fonts) + visible ⋯ dots. Migrations through 0022 (next 0023).**
+**2026-12-04: next PR = F33 (`docs/design/F33.md`): templates learned from example videos — split breakdown, day breakdown (+ overlay mode for finished full logs), gym edit, talking (yap/trading); exercise vocabulary + vision v2 (posing), rep count, drop detection, grade; template params learned from style examples; style examples (other creators' videos) locked from posting, Studio and every picker; recency first. Also the 👍 reply allowlist for compliment/emoji-only comments. Migration 0023 (next 0024), with a one-time data step. Deploy: `docs/runbooks/auto-edit.md` → Deploy (F33).**
+
+**2026-12-03: PR #40 = F30 (past drafts: Move to next open slot, Fix past drafts, hourly auto-roll of unapproved drafts) + F31 (Redo with feedback, rep detection, editor rules learned per type; migration 0022) + F32 (Instagram-style OFL fonts) + visible ⋯ dots. Migrations through 0022 (next 0023).**
 
 **2026-12-02: PR #39 = S1 + F27 auto-edit (/review, /styles) + F28 Instagram catch-up + F29 TikTok reach + Studio repair; migrations 0019–0021 (next 0022). Captions follow the creator-set video_type. Next: S2 (whisper transcript + frames → Haiku understanding) and yap/trading presets.**
 

@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { approveReviewAction, discardReviewAction, judgeCaptionAction } from "../../app/review/actions.js";
 import type { ReviewCard } from "../../lib/review/load.js";
+import { cardTemplateLines } from "../../lib/review/make.js";
 import { cardState, fmtLength, REVIEW_PLATFORMS, toggleIn, typeName, WRITE_CAPTION_NOTE, type ReviewPlatform } from "../../lib/review/view.js";
 import { Badge, ButtonLink, Chip, ChipButton, ConfirmSheet, Icon, InlineNotice, Input, PlatformLogo, Textarea } from "../ui/index.js";
 import { RedoSheet } from "./RedoSheet.js";
@@ -21,6 +22,7 @@ export function ReviewCardView({ card }: { card: ReviewCard }) {
   const seq = useRef(0);
   const state = cardState(item.redoPending);
   const len = fmtLength(item.durationS);
+  const lines = cardTemplateLines(item.templateInfo);
   const noCaptionAdvice = !card.suggestion && !caption.trim();
 
   // Re-check the caption a moment after typing stops (server-side lint: same privacy rules as the calendar).
@@ -75,12 +77,22 @@ export function ReviewCardView({ card }: { card: ReviewCard }) {
 
       <div className="flex min-w-0 flex-1 flex-col gap-4">
         <header className="flex flex-wrap items-center gap-2">
-          <h3 className="ds-heading text-ds-text">{typeName(item.videoType)} edit</h3>
+          <h3 className="ds-heading text-ds-text">{item.template === "montage" ? `${typeName(item.videoType)} edit` : item.templateLabel}</h3>
+          {item.template !== "montage" ? <Badge tone="neutral">{typeName(item.videoType)}</Badge> : null}
           {len ? <span className="ds-num text-[14px] text-ds-muted">{len}</span> : null}
           <span className="text-[14px] text-ds-muted">· {item.sourceIds.length === 1 ? "1 clip" : `${item.sourceIds.length} clips`}</span>
           {state ? <Badge tone={state.tone}>{state.label}</Badge> : null}
         </header>
-        {item.hook ? <p className="text-[14px] text-ds-muted">Text on the video: “{item.hook}”</p> : null}
+        {lines.length ? (
+          <ul aria-label="What this edit shows" className="flex flex-col gap-0.5 text-[14px] text-ds-muted">
+            {lines.map((l, i) => (
+              <li key={`${i}-${l}`} className={i === 0 && item.templateInfo?.title ? "font-semibold text-ds-text" : undefined}>
+                {l}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {item.hook && item.template === "montage" ? <p className="text-[14px] text-ds-muted">Text on the video: “{item.hook}”</p> : null}
         {item.feedback ? <p className="text-[14px] text-ds-muted">Redone with your note: “{item.feedback}”</p> : null}
 
         <fieldset className="flex flex-col gap-2">

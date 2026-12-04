@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { runChecked } from "../exec.js";
-import { asVisionLabels, VISION_VERSION, visionBlockedMask, visionFrameArgs, visionFrameTimes, visionRepMask } from "../vision.js";
+import { asVisionLabels, clipExercise, posingWindows, VISION_ACTIVITIES, VISION_VERSION, visionBlockedMask, visionFrameArgs, visionFrameTimes, visionRepMask } from "../vision.js";
 import { grabVisionFrames } from "../vision-frames.js";
 import { HAS_FFMPEG } from "./ffmpeg-available.js";
 
@@ -23,10 +23,14 @@ describe("vision labels (pure parts)", () => {
   });
 
   it("the cache: only the same version and the same file count; malformed data is ignored", () => {
-    const v = { v: VISION_VERSION, key: "library/a.mp4", model: "claude-haiku-5-5", costCents: 0.03, frames: [{ t: 1, activity: "rep", exercise: "squat" }, { t: 3, activity: "walking" }], at: "2026-12-03T00:00:00Z" };
+    const v = { v: VISION_VERSION, key: "library/a.mp4", model: "claude-haiku-5-5", costCents: 0.03, frames: [{ t: 1, activity: "rep", exercise: "squat" }, { t: 3, activity: "walking" }, { t: 5, activity: "posing" }], at: "2026-12-03T00:00:00Z" };
     expect(asVisionLabels(v, "library/a.mp4")).toEqual(v);
     expect(asVisionLabels(v, "library/b.mp4")).toBeNull();
-    expect(asVisionLabels({ ...v, v: 2 })).toBeNull();
+    // F33 bumped the version (vocabulary ids, "posing"): labels cached before read as absent and are asked again lazily.
+    expect(VISION_VERSION).toBe(2);
+    expect(VISION_ACTIVITIES).toContain("posing");
+    expect(asVisionLabels({ ...v, v: 1 })).toBeNull();
+    expect(asVisionLabels({ ...v, v: 3 })).toBeNull();
     expect(asVisionLabels({ ...v, frames: [{ t: 1, activity: "dancing" }] })).toBeNull();
     expect(asVisionLabels(null)).toBeNull();
   });
@@ -45,6 +49,31 @@ describe("vision labels (pure parts)", () => {
     const rep = visionRepMask(frames, 60, 10);
     expect(rep.slice(0, 20).every(Boolean)).toBe(true);
     expect(rep[25]).toBe(false);
+  });
+});
+
+describe("vision vocabulary mapping (F33)", () => {
+  const f = (t: number, activity: "rep" | "rest" | "posing" | "walking", exercise?: string) => ({ t, activity, ...(exercise ? { exercise } : {}) });
+  it("the clip's exercise: the id most frames name (rep frames count double), ids outside the vocabulary ignored", () => {
+    expect(clipExercise([f(1, "rep", "squat"), f(2, "rep", "squat"), f(3, "rest", "leg-press")])?.id).toBe("squat");
+    expect(clipExercise([f(1, "rest", "leg-press"), f(2, "rest", "leg-press"), f(3, "rep", "squat")])?.id).toBe("leg-press"); // 2 vs 2: the earliest
+    expect(clipExercise([f(1, "rest", "leg-press"), f(2, "rest", "leg-press"), f(3, "rest", "leg-press"), f(4, "rep", "squat")])?.id).toBe("leg-press");
+    expect(clipExercise([f(1, "rep", "made-up-lift")])).toBeNull();
+    expect(clipExercise([f(1, "rep", "Lat Pulldown")])?.id).toBe("lat-pulldown"); // a loose name the vocabulary knows
+  });
+
+  it("falls back to the clip or folder name, else null", () => {
+    expect(clipExercise(null, "Incline DB press 3.MOV")?.id).toBe("incline-dumbbell-press");
+    expect(clipExercise([], "IMG_1.MOV", "Hack squat")?.id).toBe("hack-squat");
+    expect(clipExercise([f(1, "rep")], "IMG_1.MOV", "Leg day")).toBeNull();
+  });
+
+  it("posing windows: ±1.5 s around posing frames, merged, inside the clip", () => {
+    expect(posingWindows([f(1, "posing"), f(2.5, "posing"), f(9, "rep"), f(11.5, "posing")], 12)).toEqual([
+      [0, 4],
+      [10, 12],
+    ]);
+    expect(posingWindows(null, 10)).toEqual([]);
   });
 });
 

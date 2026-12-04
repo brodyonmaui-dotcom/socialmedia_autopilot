@@ -15,10 +15,14 @@ export interface VisionFrameImage {
   jpeg: Buffer;
 }
 
-/** Grabs the frames (each one a fast input seek). Frames ffmpeg couldn't write are skipped; none at all throws. */
-export async function grabVisionFrames(input: string, durationS: number, dir: string, opts: { count?: number; timeoutMs?: number } = {}): Promise<VisionFrameImage[]> {
+/**
+ * Grabs the frames (each one a fast input seek). Frames ffmpeg couldn't write are skipped; none at all throws.
+ * `times` (F33: an overlay's segment middles, an example's cut frames) replaces the evenly spaced six.
+ */
+export async function grabVisionFrames(input: string, durationS: number, dir: string, opts: { count?: number; timeoutMs?: number; times?: readonly number[] } = {}): Promise<VisionFrameImage[]> {
   const out: VisionFrameImage[] = [];
-  for (const [k, t] of visionFrameTimes(durationS, opts.count ?? VISION_FRAME_COUNT).entries()) {
+  const times = opts.times?.length ? opts.times.filter((t) => t >= 0 && t < durationS).slice(0, 24) : visionFrameTimes(durationS, opts.count ?? VISION_FRAME_COUNT);
+  for (const [k, t] of times.entries()) {
     const p = join(dir, `vision-${k}.jpg`);
     rmSync(p, { force: true });
     const r = await runChecked("ffmpeg", visionFrameArgs(input, p, t), { timeoutMs: opts.timeoutMs ?? 60_000 });

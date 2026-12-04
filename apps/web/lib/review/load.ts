@@ -36,7 +36,7 @@ export function judgeCaption(caption: string, env: NodeJS.ProcessEnv = process.e
 
 export async function loadReview(pool: Pool, now: Date, timeZone: string): Promise<ReviewData> {
   const [items, jobs, recent] = await Promise.all([
-    listReviewItems(pool, { limit: 50 }),
+    listReviewItems(pool, { limit: 50, order: "footage" }),
     listAutoEditJobs(pool, { failedSinceHours: 24 }),
     pool.query(`select distinct caption from batch_items where platform = 'instagram' and caption <> '' and created_at >= $1::timestamptz`, [new Date(now.getTime() - CAPTION_REPEAT_DAYS * 86_400_000).toISOString()]),
   ]);
@@ -47,7 +47,7 @@ export async function loadReview(pool: Pool, now: Date, timeZone: string): Promi
     const suggestion =
       g === null
         ? ""
-        : (composeTemplateCaption({ group: g, platform: "instagram", clipContext: item.hook ?? "", recentCaptions: used, recentHashtagSets: hashtagSetsOf([...used].slice(-5).reverse()), seed: `review:${item.mediaId}` }) ?? "");
+        : (composeTemplateCaption({ group: g, platform: "instagram", clipContext: item.hook ?? "", template: item.captionTemplate, recentCaptions: used, recentHashtagSets: hashtagSetsOf([...used].slice(-5).reverse()), seed: `review:${item.mediaId}` }) ?? "");
     if (suggestion) used.add(suggestion);
     const slots = {} as Record<ReviewPlatform, string | null>;
     for (const p of REVIEW_PLATFORMS) {

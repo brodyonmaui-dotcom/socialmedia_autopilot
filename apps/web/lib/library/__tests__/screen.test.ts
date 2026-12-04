@@ -133,10 +133,10 @@ describe("clip facts", () => {
 });
 
 describe("lifecycle chips, badges and the calendar lock", () => {
-  const counts = { unsorted: 5, ready: 4, scheduled: 3, posted: 2, archived: 1, raw: 6, all: 21 };
-  it("chips: Unsorted · Ready · Scheduled · Posted · Archived · Raw takes · All, with counts and urls", () => {
+  const counts = { unsorted: 5, ready: 4, scheduled: 3, posted: 2, archived: 1, raw: 6, examples: 2, all: 21 };
+  it("chips: Unsorted · Ready · Scheduled · Posted · Archived · Raw takes · Examples · All, with counts and urls", () => {
     const chips = statusChips(parseLibraryParams({ status: "posted", q: "leg" }), counts);
-    expect(chips.map((c) => [c.label, c.count])).toEqual([["Unsorted", 5], ["Ready", 4], ["Scheduled", 3], ["Posted", 2], ["Archived", 1], ["Raw takes", 6], ["All", 21]]);
+    expect(chips.map((c) => [c.label, c.count])).toEqual([["Unsorted", 5], ["Ready", 4], ["Scheduled", 3], ["Posted", 2], ["Archived", 1], ["Raw takes", 6], ["Examples", 2], ["All", 21]]);
     expect(chips.filter((c) => c.current).map((c) => c.label)).toEqual(["Posted"]);
     expect(chips.find((c) => c.status === "ready")!.href).toBe("/library?q=leg");
     expect(chips.find((c) => c.status === "raw")!.href).toBe("/library?q=leg&status=raw");

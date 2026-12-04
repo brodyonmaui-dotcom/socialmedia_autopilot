@@ -32,3 +32,14 @@ describe("upload actions", () => {
     expect(storage.createMultipart).not.toHaveBeenCalled();
   });
 });
+
+describe("style example uploads (F33)", () => {
+  it("need a session; refuse a bad id or target before the DB", async () => {
+    auth.requireSession.mockRejectedValue(NO_SESSION);
+    await expect(actions.markUploadedExampleAction("c0000000-0000-4000-8000-000000000001", "day-breakdown")).rejects.toBe(NO_SESSION);
+    auth.requireSession.mockResolvedValue({ id: "s" });
+    expect(await actions.markUploadedExampleAction("nope", "day-breakdown")).toEqual({ ok: false, error: "That video wasn't found." });
+    expect(await actions.markUploadedExampleAction("c0000000-0000-4000-8000-000000000001", "bogus")).toEqual({ ok: false, error: "Choose what the example teaches." });
+    expect(dbm.getPool).not.toHaveBeenCalled();
+  });
+});

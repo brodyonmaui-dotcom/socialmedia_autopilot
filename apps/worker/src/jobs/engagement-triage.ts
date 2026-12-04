@@ -5,6 +5,7 @@
 // ping. "Not spam" items come back here once with the promo rule off. Pings (reply-ready alerts) are paced
 // by settings engagement.pings; they only notify, they never send anything.
 import {
+  complimentRule,
   planActions,
   planPings,
   postRules,
@@ -58,8 +59,13 @@ export async function runEngagementTriageWith(store: TriageStore, triage: Triage
   for (const { id, comment: c, ctx, skipPromo } of items) {
     let result: TriageResult;
     const hit = preRules(c, cfg.blocklist, { promoAccounts, skipPromo: skipPromo === true });
+    // After preRules (questions, links, whereabouts, business, threats, promo all win), before the model: a short
+    // flirty/complimentary or emoji-only comment with nothing hostile gets the fixed thumbs-up, no model call.
+    const compliment = hit ? null : complimentRule(c);
     if (hit) {
       result = { bucket: hit.bucket, reply: null, confidence: 1, reasons: [hit.reason], model: "rules" };
+    } else if (compliment) {
+      result = compliment;
     } else {
       out.modelCalls++;
       result = postRules(await triage.triage(c, ctx), c, cfg.blocklist, { allowPromo: skipPromo !== true });
