@@ -112,7 +112,7 @@ describe.skipIf(!url)("library filters, marks and add-to-calendar (db)", () => {
     // The tag is in the file name only for the clips with the standard path; "z" has it in a folder AND its name.
     const counts = await loadLibraryCounts(db, { q: run });
     // unsorted: e (only a rejected item), gfix (c has no clean file); ready: a, z; scheduled: d, h; posted: f; archived: b; raw: r; g is hidden
-    expect(counts).toEqual({ unsorted: 2, ready: 2, scheduled: 2, posted: 1, archived: 1, raw: 1, all: 10 });
+    expect(counts).toEqual({ unsorted: 2, ready: 2, scheduled: 2, posted: 1, archived: 1, raw: 1, examples: 0, all: 10 }); // F33: the Examples chip
     const names = async (status: LibraryStatus) =>
       mine((await loadLibrary(db, { q: run, status, limit: 50 })).clips).map((c) => Object.keys(id).find((k) => id[k] === c.mediaId)).sort();
     expect(await names("unsorted")).toEqual(["e", "gfix"]);

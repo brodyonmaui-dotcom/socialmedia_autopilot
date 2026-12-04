@@ -130,10 +130,16 @@ describe.skipIf(!url)("F33 additions (db)", () => {
     const batch = (await db.query(`insert into batches (week_start, status) values ('2033-02-07', 'draft') returning id`)).rows[0].id;
     const draft = (await db.query(`insert into batch_items (batch_id, media_id, platform, scheduled_for, status) values ($1, $2, 'instagram', now() + interval '2 days', 'draft') returning id`, [batch, a])).rows[0].id;
     await db.query(`insert into batch_items (batch_id, media_id, platform, scheduled_for, status) values ($1, $2, 'tiktok', now() + interval '2 days', 'approved')`, [batch, busy]);
+    // A post going out (publishing, or an outcome not known yet) refuses the mark: it may be out already.
+    for (const st of ["publishing", "unknown"]) {
+      await db.query(`update batch_items set status = $2 where media_id = $1`, [busy, st]);
+      expect(await markAsExample(db, [busy], "gym-edit")).toMatchObject({ ok: false, error: expect.stringMatching(/being posted right now/) });
+    }
+    // A queued post (not claimed yet) is rejected like a draft; the row lock keeps the outbox from claiming it meanwhile.
     await db.query(`update batch_items set status = 'queued' where media_id = $1`, [busy]);
-    expect(await markAsExample(db, [busy], "gym-edit")).toMatchObject({ ok: false, error: expect.stringMatching(/being posted right now/) });
+    expect(await markAsExample(db, [busy], "gym-edit")).toMatchObject({ ok: true, rejectedPosts: 1 });
     const n0 = await audits();
-    expect(await markAsExample(db, [a, b], "split-breakdown")).toEqual({ ok: true, marked: 2, rejectedPosts: 1 });
+    expect(await markAsExample(db, [a, b], "split-breakdown")).toEqual({ ok: true, marked: 2, rejectedPosts: 1, derivedArchived: 0 });
     expect(await audits()).toBe(n0 + 1);
     expect((await db.query(`select status from batch_items where id = $1`, [draft])).rows[0].status).toBe("rejected");
     expect((await db.query(`select detail from batch_item_events where batch_item_id = $1 and kind = 'reject'`, [draft])).rows[0].detail).toEqual({ reason: "style-example" });
@@ -146,6 +152,66 @@ describe.skipIf(!url)("F33 additions (db)", () => {
     expect((await listExamples(db, "split-breakdown")).map((x) => x.mediaId).sort()).toEqual([a, b].sort());
     expect(await unmarkExample(db, [b])).toEqual({ ok: true, unmarked: 1 });
     expect((await listExamples(db, "split-breakdown")).map((x) => x.mediaId)).toEqual([a]);
+  });
+
+  it("renders made from an example before it was marked are archived with their pending posts (contains-style-example)", async () => {
+    const src = await media({ tag: "der-src", role: "raw" });
+    const studio = await media({ tag: "der-studio", lifecycle: "ready" });
+    const auto = await media({ tag: "der-auto", lifecycle: "review" });
+    const touch = await media({ tag: "der-touch", lifecycle: "new" });
+    const posted = await media({ tag: "der-posted", lifecycle: "posted" });
+    const unrelated = await media({ tag: "der-other", lifecycle: "ready" });
+    await db.query(`insert into media_edits (kind, source_media_id, params, status, result_media_id) values ('studio', $1, $2::jsonb, 'done', $3)`, [unrelated, JSON.stringify({ clips: [{ mediaId: src }] }), studio]);
+    await db.query(`insert into auto_edits (video_type, source_ids, style, seed, status, result_media_id) values ('workout', $1::uuid[], '{}', 1, 'done', $2)`, [[src], auto]);
+    await db.query(`update media set derived_from = $1 where id = any($2::uuid[])`, [src, [touch, posted]]);
+    const queuedEdit = (await db.query(`insert into auto_edits (video_type, source_ids, style, seed) values ('workout', $1::uuid[], '{}', 1) returning id`, [[src]])).rows[0].id;
+    const batch = (await db.query(`insert into batches (week_start, status) values ('2033-02-14', 'draft') returning id`)).rows[0].id;
+    const post = (await db.query(`insert into batch_items (batch_id, media_id, platform, scheduled_for, status) values ($1, $2, 'youtube', now() + interval '2 days', 'draft') returning id`, [batch, studio])).rows[0].id;
+    const r = await markAsExample(db, [src], "gym-edit");
+    expect(r).toEqual({ ok: true, marked: 1, rejectedPosts: 1, derivedArchived: 3 });
+    const life = Object.fromEntries((await db.query(`select id, lifecycle from media where id = any($1::uuid[])`, [[studio, auto, touch, posted, unrelated]])).rows.map((x) => [x.id, x.lifecycle]));
+    expect(life).toEqual({ [studio]: "archived", [auto]: "archived", [touch]: "archived", [posted]: "posted", [unrelated]: "ready" });
+    expect((await db.query(`select status from batch_items where id = $1`, [post])).rows[0].status).toBe("rejected");
+    expect((await db.query(`select detail from batch_item_events where batch_item_id = $1 and kind = 'reject'`, [post])).rows[0].detail).toEqual({ reason: "contains-style-example" });
+    expect((await db.query(`select status from auto_edits where id = $1`, [queuedEdit])).rows[0].status).toBe("failed");
+    // A render of it that is being posted refuses the mark (the post may already be out).
+    const src2 = await media({ tag: "der-src2", role: "raw" });
+    const out2 = await media({ tag: "der-out2", lifecycle: "ready" });
+    await db.query(`update media set derived_from = $1 where id = $2`, [src2, out2]);
+    const p2 = (await db.query(`insert into batch_items (batch_id, media_id, platform, scheduled_for, status) values ($1, $2, 'youtube', now() + interval '3 days', 'draft') returning id`, [batch, out2])).rows[0].id;
+    await db.query(`update batch_items set status = 'publishing' where id = $1`, [p2]);
+    expect(await markAsExample(db, [src2], "gym-edit")).toMatchObject({ ok: false, error: expect.stringMatching(/A video made from one of these clips is being posted/) });
+  });
+
+  it("overlay mode is for finished videos only: a long RAW take with cuts is a normal day breakdown (no 180 s)", async () => {
+    const FPS = 10;
+    const motion = Array.from({ length: 1200 }, (_, i) => (i / FPS < 8 ? 0.5 : 4 + 3 * Math.sin((2 * Math.PI * ((i / FPS) % 30)) / 2 - Math.PI / 2)));
+    const cuts = [8, 38, 68, 98];
+    const raw = await media({
+      tag: "raw-log",
+      role: "raw",
+      duration: 120,
+      name: "leg day.mp4",
+      summary: { motion: { v: 1, fps: FPS, motion, luma: motion.map(() => 100), durationS: 120 }, scenes: { v: 1, cuts, key: "x" }, silence: { v: 1, durationS: 120, silences: [], key: "x" } },
+    });
+    const q = await queueAutoEdit(db, { videoType: "workout", template: "day-breakdown", sourceIds: [raw], seed: 2 });
+    if (!q.ok) throw new Error(q.error);
+    const r = await runAutoEditOnce(deps([q.id]));
+    expect(r).toMatchObject({ kind: "failed", reason: expect.stringMatching(/Couldn't tell which exercises|at least 4 different exercises/) });
+  });
+
+  it("template auto-pick reads a bounded pool: the newest N only, and a split only the last 10 days", async () => {
+    const clips: string[] = [];
+    for (const [k, at] of ["2033-06-01", "2033-06-05", "2033-06-09"].entries()) clips.push(await media({ tag: `bound-${k}`, role: "raw", at: `${at}T10:00:00Z` }));
+    const calls: string[] = [];
+    const spy = { query: (sql: string, params?: unknown[]) => (calls.push(sql), db.query(sql, params as unknown[])) };
+    const p = await (await import("@autopilot/media")).previewAutoPick(spy as never, { template: "gym-edit", onlyIds: clips, timeZone: "UTC", poolLimit: 2 });
+    expect(p.poolSize).toBe(2);
+    const facts = calls.find((x) => x.includes("summary->'motion'"))!;
+    expect(facts).toBeTruthy();
+    const split = await (await import("@autopilot/media")).previewAutoPick(db, { template: "split-breakdown", onlyIds: clips, timeZone: "UTC", now: new Date("2033-06-12T00:00:00Z") });
+    expect(split.poolSize).toBe(2); // 06-01 is more than 10 days before 06-12
+    expect((await loadAutoEditPool(db, { onlyIds: clips, template: "gym-edit", newest: 1 })).map((c) => c.mediaId)).toEqual([clips[2]]);
   });
 
   it("every picker skips an example: weekly/daily library rows, the auto-edit pool and source re-check, Learn from examples archives", async () => {
@@ -164,7 +230,14 @@ describe.skipIf(!url)("F33 additions (db)", () => {
     if (!q.ok) throw new Error(q.error);
     await markAsExample(db, [raw, raw2], "montage");
     expect(await loadAutoEditPool(db, { onlyIds: [raw, raw2] })).toEqual([]);
-    expect(await runAutoEditOnce(deps([q.id]))).toMatchObject({ kind: "failed", reason: expect.stringMatching(/used, archived or removed/) });
+    // Marking stops a queued edit of it at once...
+    expect((await db.query(`select status, error from auto_edits where id = $1`, [q.id])).rows[0]).toMatchObject({ status: "failed", error: expect.stringMatching(/style example/) });
+    // ...and an edit queued before a hand edit marked its clip is refused by the job's source re-check.
+    const raw3 = await media({ tag: "pick-raw3", role: "raw", summary: { motion: { v: 1, fps: 10, motion: Array(120).fill(3), luma: Array(120).fill(100), durationS: 12 } } });
+    const q3 = await queueAutoEdit(db, { videoType: "workout", sourceIds: [raw3], seed: 1 });
+    if (!q3.ok) throw new Error(q3.error);
+    await db.query(`update media set example_for = 'workout' where id = $1`, [raw3]);
+    expect(await runAutoEditOnce(deps([q3.id]))).toMatchObject({ kind: "failed", reason: expect.stringMatching(/used, archived or removed/) });
     expect(await queueAutoEdit(db, { videoType: "workout", sourceIds: [raw2] })).toMatchObject({ ok: false, error: expect.stringMatching(/style example/) });
     // The F27 "Learn from examples" marks (and archives) its examples too.
     const styleEx = await media({ tag: "style-ex", lifecycle: "new" });

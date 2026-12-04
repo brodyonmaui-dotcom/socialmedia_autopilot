@@ -141,12 +141,20 @@ trending sound added there), unless the template's option is off.
 
 ## Style examples are other creators' videos (F33)
 The creator uploaded example videos as normal library clips. They are **never posted and never used as footage**:
+- **Upload → "Style example (never posted)"**: the choice is stored with the upload (`uploads.example_for`) and ingest
+  creates the library row already marked and archived, in the same insert: it is never an unsorted clip, even if the
+  page closes before Done. The same bytes already in the library as an ordinary clip get marked too.
 - **Library → Use as style example** (`markAsExample`): `media.example_for` names the template or type it teaches; the
-  clip is archived (one already posted stays posted, as history); its pending drafts are rejected. While one of them is
-  being posted it refuses: wait, then mark it.
+  clip is archived (one already posted stays posted, as history); its pending posts (draft, approved, queued, failed)
+  are rejected with an event. Renders made from it before (Studio, auto edits, touch-ups) are archived and their pending
+  posts rejected ("contains-style-example"); queued auto edits of it stop. While a post of it (or of a render) is going
+  out (publishing, or outcome unknown) it refuses: check the calendar, then mark it.
 - **Migration 0023's guard** refuses any pending post of an example (SQLSTATE AP001, "clip-locked: … is a style
-  example"), on insert and on update. Every picker (weekly, daily, catch-up, Sort, Ready to post, add to calendar,
-  past drafts, auto-edit pools and the job's re-check) excludes `example_for` with the shared `NOT_EXAMPLE_SQL`.
+  example"), on insert and on update; only the outcome of a post already going out (publishing / unknown) can still be
+  recorded. The outbox holds an example's post (a "duplicate-held" alert, never claimed), so the rest of the tick
+  goes out. Every picker (weekly, daily, catch-up, Sort, Ready to post, add to calendar, past drafts, Studio, auto-edit
+  pools and the job's re-check) excludes `example_for` with the shared `NOT_EXAMPLE_SQL`; Studio also skips clips the
+  creator archived.
 - **Learn from examples** (style or template) marks its examples the same way. Examples stay usable as learning input
   while archived. "Not an example" (`unmarkExample`) clears the mark; the clip stays archived.
 - To find them: `select id, example_for, lifecycle from media where example_for is not null;`.
@@ -162,8 +170,12 @@ the spec's numbers), shown with a diff; "Use these" saves them. The planners fol
      `auto_edits.template_info`, `sounds.beat_drop`.
    - It widens three checks (no row changes): `auto_edits` templates (+ `talking`), `auto_edits.video_type`
      (+ `yap`, `trading`), `media.example_for` (+ the templates and yap/trading).
-   - It adds the example guard trigger `batch_items_example_guard` (AP001).
-   - Re-running it is safe. Expect `applied: 0023_edit_templates.sql`.
+   - It adds the example guard trigger `batch_items_example_guard` (AP001) and `uploads.example_for` (checked).
+   - **One data step:** every draft / approved / queued post of a clip already marked as an example (F27's "Learn from
+     examples" marked without archiving) is rejected with a reject event (`{"reason":"style-example"}`). Posts going out
+     are left to the outbox, which holds them. Check before: `select bi.id, bi.status from batch_items bi join media m on
+     m.id = bi.media_id where m.example_for is not null and bi.status in ('draft','approved','queued');`.
+   - Re-running it is safe (the data step then finds nothing). Expect `applied: 0023_edit_templates.sql`.
    - It has to come first: the new worker and web read these columns, and the pools filter on `auto_edits.template`.
 2. Deploy (`git pull`, then `docker compose up -d --build` in `infra/`). The worker logs `[auto-edit-plan] … queued 2
    (day 1, gym 1)` after 03:30.
