@@ -192,8 +192,8 @@ describe("flirty/complimentary comments (thumbs-up policy), TikTok via Zernio", 
     ["8001", "you're so hot"],
     ["8002", "fine af 😍"],
     ["8003", "🤤🤤"],
-    ["8004", "👅💦"],
-    ["8005", "🍑🔥"],
+    ["8004", "💦🥵"],
+    ["8005", "so built bro 💪"],
   ];
 
   it("gets 👍 without calling the AI; hostile, explicit, questions and promo keep their old path", async () => {
@@ -225,13 +225,13 @@ describe("flirty/complimentary comments (thumbs-up policy), TikTok via Zernio", 
   it("an AI that drafts 👍 on its own is accepted for clean comments and flagged for explicit ones", async () => {
     const store = new JobStore();
     store.settings = LIVE;
-    await store.upsertComments([tt("1", "queen energy 💅"), tt("2", "send pics 😍")]);
+    await store.upsertComments([tt("1", "so hot 😍"), tt("2", "send pics 😍")]);
     const ai = countingTriage({ bucket: "simple_positive", reply: "👍", confidence: 0.95, reasons: ["flirty"] });
     await runEngagementTriageWith(store, ai.client, { blocklist: [], now: NOW, log: quiet });
     const [a, b] = [...store.triaged.values()];
     expect(a).toMatchObject({ bucket: "simple_positive", reply: "👍" });
     expect(b).toMatchObject({ bucket: "flag", reply: "👍" });
-    expect(b!.reasons.join(" ")).toMatch(/thumbs-up not allowed: explicit/);
+    expect(b!.reasons.join(" ")).toMatch(/thumbs-up not allowed: blocked word/);
   });
 
   it("rules-only (no key) still gets 👍 as a planned (not shadow) row on a live platform", async () => {
