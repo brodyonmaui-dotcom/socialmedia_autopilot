@@ -40,8 +40,8 @@ export interface LibraryQuery {
 }
 
 /** The Library's filter chips, read from the clip lifecycle (migration 0019): unsorted = new, raw = raw takes not yet used. */
-export type LibraryStatus = "unsorted" | "ready" | "scheduled" | "posted" | "archived" | "raw" | "all";
-export const LIBRARY_STATUSES: readonly LibraryStatus[] = ["unsorted", "ready", "scheduled", "posted", "archived", "raw", "all"];
+export type LibraryStatus = "unsorted" | "ready" | "scheduled" | "posted" | "archived" | "raw" | "examples" | "all";
+export const LIBRARY_STATUSES: readonly LibraryStatus[] = ["unsorted", "ready", "scheduled", "posted", "archived", "raw", "examples", "all"];
 export type LibrarySort = "newest" | "oldest" | "longest" | "shortest";
 export const LIBRARY_SORTS: readonly LibrarySort[] = ["newest", "oldest", "longest", "shortest"];
 
@@ -68,6 +68,8 @@ export interface LibraryClip {
   lifecycle: Lifecycle;
   role: MediaRole;
   videoType: VideoType | null;
+  /** F33: set when it is a style example (what it teaches); such a clip is never posted or used as footage. */
+  exampleFor?: string | null;
   /** Set on a kept fixed copy: the original it came from. */
   derivedFrom: string | null;
   /** Library folder label (media.folder, migration 0016), or null: the screen groups by week then. */
@@ -101,10 +103,11 @@ interface LibraryRow {
   role: string | null;
   lifecycle: string | null;
   video_type: string | null;
+  example_for: string | null;
   dismissed: string[] | null;
 }
 
-const libraryColumns = (folders: boolean) => `m.id, m.source_path, m.duration_s, m.pillar, m.status, m.qa, m.poster_key, m.derived_from, ${folders ? "m.folder" : "null::text as folder"}, m.captured_at, m.created_at, m.role, m.lifecycle, m.video_type,
+const libraryColumns = (folders: boolean) => `m.id, m.source_path, m.duration_s, m.pillar, m.status, m.qa, m.poster_key, m.derived_from, ${folders ? "m.folder" : "null::text as folder"}, m.captured_at, m.created_at, m.role, m.lifecycle, m.video_type, m.example_for,
   (select count(*)::int from batch_items bi where bi.media_id = m.id and bi.status <> 'rejected') as used_in,
   (select array_agg(td.code) from touchup_dismissals td where td.media_id = m.id and td.undone_at is null) as dismissed`;
 
@@ -159,6 +162,7 @@ function toClip(r: LibraryRow, focused: boolean, marks: PlatformMarks = {}): Lib
     lifecycle: isLifecycle(r.lifecycle) ? r.lifecycle : "new",
     role: isMediaRole(r.role) ? r.role : "final",
     videoType: isVideoType(r.video_type) ? r.video_type : null,
+    exampleFor: r.example_for ?? null,
     derivedFrom: r.derived_from,
     folder: r.folder ?? null,
     marks,
@@ -182,11 +186,13 @@ const POSTED_SQL = `(m.lifecycle = 'posted')`;
 const ARCHIVED_SQL = `(m.lifecycle = 'archived')`;
 /** Raw takes still waiting to be edited (a take an edit was made from becomes 'used'). */
 const RAW_SQL = `(m.role = 'raw' and m.lifecycle <> 'used')`;
+/** F33: other creators' videos marked "Use as style example" (never posted, never footage). */
+const EXAMPLES_SQL = `(m.example_for is not null)`;
 /** Badge/sidebar count of the Sort queue (the same predicates as loadSortQueue: also hides touch-up copies). */
 export const UNSORTED_COUNT_SQL = `select count(*)::int as n from media m where ${UNSORTED_SQL} and not ${HIDDEN}`;
 /** The clip's file name without its folders (what the creator sees on the card). */
 const NAME_SQL = String.raw`regexp_replace(coalesce(m.source_path, ''), '^.*[\\/]', '')`;
-const STATUS_SQL: Record<LibraryStatus, string | null> = { unsorted: UNSORTED_SQL, ready: READY_SQL, scheduled: SCHEDULED_SQL, posted: POSTED_SQL, archived: ARCHIVED_SQL, raw: RAW_SQL, all: null };
+const STATUS_SQL: Record<LibraryStatus, string | null> = { unsorted: UNSORTED_SQL, ready: READY_SQL, scheduled: SCHEDULED_SQL, posted: POSTED_SQL, archived: ARCHIVED_SQL, raw: RAW_SQL, examples: EXAMPLES_SQL, all: null };
 
 function baseFilter(q: string, pillar: string | null | undefined, noType = false): { where: string[]; params: unknown[] } {
   const params: unknown[] = [];
@@ -222,12 +228,12 @@ export async function loadLibraryCounts(pool: Db, query: Pick<LibraryQuery, "q" 
   const { rows } = await pool.query(
     `select count(*) filter (where ${UNSORTED_SQL})::int as unsorted, count(*) filter (where ${READY_SQL})::int as ready,
             count(*) filter (where ${SCHEDULED_SQL})::int as scheduled, count(*) filter (where ${POSTED_SQL})::int as posted,
-            count(*) filter (where ${ARCHIVED_SQL})::int as archived, count(*) filter (where ${RAW_SQL})::int as raw, count(*)::int as total
+            count(*) filter (where ${ARCHIVED_SQL})::int as archived, count(*) filter (where ${RAW_SQL})::int as raw, count(*) filter (where ${EXAMPLES_SQL})::int as examples, count(*)::int as total
        from media m where ${where.join(" and ")}`,
     params,
   );
-  const r = rows[0] as { unsorted: number; ready: number; scheduled: number; posted: number; archived: number; raw: number; total: number };
-  return { unsorted: r.unsorted, ready: r.ready, scheduled: r.scheduled, posted: r.posted, archived: r.archived, raw: r.raw, all: r.total };
+  const r = rows[0] as { unsorted: number; ready: number; scheduled: number; posted: number; archived: number; raw: number; examples: number; total: number };
+  return { unsorted: r.unsorted, ready: r.ready, scheduled: r.scheduled, posted: r.posted, archived: r.archived, raw: r.raw, examples: r.examples, all: r.total };
 }
 
 /**

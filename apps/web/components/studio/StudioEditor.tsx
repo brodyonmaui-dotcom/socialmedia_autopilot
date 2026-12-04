@@ -3,7 +3,7 @@ import Link from "next/link";
 import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { queueStudioRenderAction } from "../../app/studio/actions.js";
 import { Button, Chip, cx, Icon, InlineNotice, SegmentBar, SegmentButton } from "../ui/index.js";
-import { clipLen, clipStart, fmtTime, initialState, LIMITS, nextUid, problems, reducer, restore, toEdl, type Action, type EditorState, type EText } from "../../lib/studio/editor-state.js";
+import { clipLen, clipStart, fmtTime, initialState, LIMITS, maxSecondsOf, maxTextsOf, nextUid, problems, reducer, restore, toEdl, type Action, type EditorState, type EText } from "../../lib/studio/editor-state.js";
 import { canSplit, clipsKey, editLength, initialPlayer, playerReducer } from "../../lib/studio/player.js";
 import { isFinished, parseStatus, POLL_MS, statusLabel, type StatusRow } from "../../lib/studio/status.js";
 import type { StudioClip, StudioSound } from "../../lib/studio/types.js";
@@ -162,6 +162,7 @@ export function StudioEditor({ clips, sounds, initial, from }: { clips: StudioCl
           texts={state.texts}
           sound={state.sound}
           total={total}
+          maxS={maxSecondsOf(state)}
           t={pl.t}
           playing={pl.playing || pl.resume}
           selected={sel}
@@ -232,6 +233,7 @@ export function StudioEditor({ clips, sounds, initial, from }: { clips: StudioCl
 const TextPanelLive = memo(function TextPanelLive({ state, getT, selected, onSelect, dispatch }: { state: EditorState; getT: () => number; selected: string | null; onSelect: (u: string | null) => void; dispatch: (a: Action) => void }) {
   return (
     <TextPanel
+      maxTexts={maxTextsOf(state)}
       texts={state.texts}
       getT={getT}
       selected={selected}

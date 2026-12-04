@@ -1,7 +1,9 @@
 "use server";
 
+import { isExampleFor, markAsExample } from "@autopilot/media/src/auto-edit-store.js";
 import { requireSession } from "../../lib/auth/require.js";
 import { getPool } from "../../lib/db.js";
+import { isUuid } from "../../lib/library/data.js";
 import { checkUploads, startUpload } from "../../lib/uploads/data.js";
 import { uploadDirect, uploadStorage } from "../../lib/uploads/env.js";
 
@@ -40,5 +42,23 @@ export async function startUploadAction(f: {
     if ((err as { code?: string }).code === "42P01") return { ok: false, error: "Uploads aren't set up on the server yet: apply migration 0017 (docs/runbooks/uploads.md)." };
     if ((err as { code?: string }).code === "42703") return { ok: false, error: "Uploads need migration 0019 on the server (docs/runbooks/lifecycle.md)." };
     return { ok: false, error: "Something went wrong. Try again." };
+  }
+}
+
+/**
+ * F33 "Style example (never posted)": the upload finished and became a library video, so mark it as an example that
+ * teaches `exampleFor` (archived, never posted or used as footage). No schema change: the browser calls this when the
+ * row reports Done. If the page was closed before that, mark it from the Library ("Use as style example…").
+ */
+export async function markUploadedExampleAction(mediaId: string, exampleFor: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  await requireSession();
+  if (!isUuid(mediaId)) return { ok: false, error: "That video wasn't found." };
+  if (!isExampleFor(exampleFor)) return { ok: false, error: "Choose what the example teaches." };
+  try {
+    const r = await markAsExample(getPool(), [mediaId], exampleFor);
+    return r.ok ? { ok: true } : { ok: false, error: r.error };
+  } catch (err) {
+    console.error(`upload mark-example failed: ${(err as Error).name}`);
+    return { ok: false, error: "Couldn't mark it as an example. Do it from the Library." };
   }
 }

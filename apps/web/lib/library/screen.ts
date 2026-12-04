@@ -127,7 +127,7 @@ export function groupOptions(p: LibraryParams, folders = true): FilterOption[] {
 
 // ---------- Status chips, sort, per-platform marks ----------
 
-export const STATUS_LABEL: Record<LibraryStatus, string> = { unsorted: "Unsorted", ready: "Ready", scheduled: "Scheduled", posted: "Posted", archived: "Archived", raw: "Raw takes", all: "All" };
+export const STATUS_LABEL: Record<LibraryStatus, string> = { unsorted: "Unsorted", ready: "Ready", scheduled: "Scheduled", posted: "Posted", archived: "Archived", raw: "Raw takes", examples: "Examples", all: "All" };
 export const SORT_LABEL: Record<LibrarySort, string> = { newest: "Newest", oldest: "Oldest", longest: "Longest", shortest: "Shortest" };
 
 /** The lifecycle chips with counts; changing one drops the page cursor and any open dialog (select mode stays). */
@@ -158,6 +158,7 @@ export const EMPTY_BY_STATUS: Record<LibraryStatus, { title: string; body: strin
   posted: { title: "Nothing posted yet", body: "Clips that went out, or that you filed as Posted already, show up here." },
   archived: { title: "Nothing archived", body: "Clips you archive are kept here, out of the way." },
   raw: { title: "No raw takes", body: "Raw takes waiting to be edited show up here." },
+  examples: { title: "No style examples", body: "Videos by other creators that you marked as style examples show up here. They are never posted or used as footage." },
   all: { title: "No clips yet", body: "Upload videos from your phone. They show up here once processing is done." },
 };
 
@@ -177,14 +178,15 @@ export interface ClipBadge {
 }
 
 /** Lifecycle (Ready in the accent) then the video type, for a card's first row. */
-export function clipBadges(c: Pick<LibraryClip, "lifecycle" | "role" | "videoType">): ClipBadge[] {
-  const out: ClipBadge[] = [{ code: "lifecycle", label: lifecycleLabel(c), tone: c.role === "final" && c.lifecycle === "ready" ? "accent" : "neutral" }];
+export function clipBadges(c: Pick<LibraryClip, "lifecycle" | "role" | "videoType" | "exampleFor">): ClipBadge[] {
+  const out: ClipBadge[] = [{ code: "lifecycle", label: c.exampleFor ? "Style example" : lifecycleLabel(c), tone: c.role === "final" && c.lifecycle === "ready" && !c.exampleFor ? "accent" : "neutral" }];
   if (c.videoType) out.push({ code: "type", label: VIDEO_TYPE_LABELS[c.videoType as VideoType], tone: "neutral" });
   return out;
 }
 
 /** Why "Add to calendar" is off for this clip (posted, archived, used or a raw take), else null. The database refuses these anyway. */
-export function calendarLockReason(c: Pick<LibraryClip, "lifecycle" | "role">): string | null {
+export function calendarLockReason(c: Pick<LibraryClip, "lifecycle" | "role"> & { exampleFor?: string | null }): string | null {
+  if (c.exampleFor) return "A style example: never posted";
   if (isSchedulable(c.role as MediaRole, c.lifecycle)) return null;
   if (c.role === "raw") return "A raw take: edit it first";
   if (c.lifecycle === "posted") return "Already posted";

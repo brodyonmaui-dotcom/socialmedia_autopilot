@@ -15,6 +15,7 @@ import {
   type AutoEditJob,
   type AutoPickPreview,
 } from "@autopilot/media/src/auto-edit-store.js";
+import type { EditTemplate } from "@autopilot/media/src/template-settings.js";
 import { blocklistFromEnv, interpretFeedback } from "@autopilot/research";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
@@ -25,6 +26,7 @@ import type { ClipText } from "../../lib/library/add-to-calendar.js";
 import { approveAndSchedule, scheduleNote } from "../../lib/library/approve-and-schedule.js";
 import { isUuid } from "../../lib/library/data.js";
 import { judgeCaption } from "../../lib/review/load.js";
+import { DEFAULT_MAKE_TEMPLATE, isMakeTemplate, libraryTypeFor } from "../../lib/review/make.js";
 import { redoNote } from "../../lib/review/redo.js";
 import { parseApproveInput } from "../../lib/review/view.js";
 
@@ -148,39 +150,43 @@ export async function judgeCaptionAction(caption: string): Promise<{ label: stri
   return judgeCaption(String(caption ?? "").slice(0, 2200));
 }
 
-/** "Auto-pick from my gym clips": what it would make right now (read-only). */
-export async function previewAutoPickAction(): Promise<Result<{ poolSize: number; edits: AutoPickPreview[] }>> {
+/** "Auto-pick": what the chosen template would make right now (read-only). Unknown template = the default. */
+export async function previewAutoPickAction(template?: string): Promise<Result<{ poolSize: number; edits: AutoPickPreview[]; reason: string | null; template: EditTemplate }>> {
   await requireSession();
+  const t = isMakeTemplate(template) ? template : DEFAULT_MAKE_TEMPLATE;
   try {
-    const r = await previewAutoPick(getPool(), { timeZone: creatorZone().timeZone });
-    return { ok: true, ...r };
+    const r = await previewAutoPick(getPool(), { timeZone: creatorZone().timeZone, template: t });
+    return { ok: true, poolSize: r.poolSize, edits: r.edits, reason: r.reason ?? null, template: t };
   } catch (err) {
     console.error(`review preview-auto-pick failed: ${(err as Error).name}`);
     return { ok: false, error: "Couldn't look through your clips. Try again." };
   }
 }
 
-/** "Make N edits": queues them (nothing is approved or scheduled). */
-export async function queueAutoPickAction(): Promise<Result<{ ids: string[]; errors: string[] }>> {
+/** "Make N edits": queues them with the chosen template (nothing is approved or scheduled). */
+export async function queueAutoPickAction(template?: string): Promise<Result<{ ids: string[]; errors: string[] }>> {
   await requireSession();
+  const t = isMakeTemplate(template) ? template : DEFAULT_MAKE_TEMPLATE;
   try {
-    const r = await queueAutoPick(getPool(), { timeZone: creatorZone().timeZone });
+    const r = await queueAutoPick(getPool(), { timeZone: creatorZone().timeZone, template: t });
     refresh();
-    return { ok: true, ids: r.queued.map((q) => q.id), errors: r.errors };
+    return { ok: true, ids: r.queued.map((q) => q.id), errors: r.reason && r.queued.length === 0 && r.errors.length === 0 ? [r.reason] : r.errors };
   } catch (err) {
     console.error(`review queue-auto-pick failed: ${(err as Error).name}`);
     return { ok: false, error: "Couldn't start the edits. Try again." };
   }
 }
 
-/** Library select mode → "Make an edit…" (fields: mediaId repeated, videoType). Redirects to /review with a note. */
+/** Library select mode → "Make an edit…" (fields: mediaId repeated, template, videoType). Redirects to /review with a note. */
 export async function makeEditFromPicksForm(fd: FormData): Promise<void> {
   await requireSession();
   const ids = [...new Set(fd.getAll("mediaId").map(String).filter(isUuid))];
-  const videoType = String(fd.get("videoType") ?? "") === "physique" ? "physique" : "workout";
+  const rawTemplate = String(fd.get("template") ?? "montage");
+  const template: EditTemplate = isMakeTemplate(rawTemplate) ? rawTemplate : "montage";
+  const videoType = libraryTypeFor(template, String(fd.get("videoType") ?? ""));
   let q: string;
   try {
-    const r = await queueAutoEdit(getPool(), { videoType, sourceIds: ids, origin: "manual" });
+    const r = await queueAutoEdit(getPool(), { videoType, sourceIds: ids, template, origin: "manual" });
     q = r.ok ? `note=${encodeURIComponent(r.existing ? "That edit is already being made." : "Making your edit. It shows up here in a few minutes.")}` : `error=${encodeURIComponent(r.error)}`;
   } catch (err) {
     console.error(`review make-edit failed: ${(err as Error).name}`);

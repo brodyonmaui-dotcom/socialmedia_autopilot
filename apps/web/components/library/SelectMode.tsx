@@ -3,13 +3,17 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, useTransition, type ReactNode } from "react";
 import { addToCalendarForm, moveFolderForm } from "../../app/library/form-actions.js";
-import { previewAddToCalendarAction } from "../../app/library/actions.js";
+import { markExampleAction, previewAddToCalendarAction, unmarkExampleAction } from "../../app/library/actions.js";
 import { makeEditFromPicksForm } from "../../app/review/actions.js";
 import type { AddPlan } from "../../lib/library/add-to-calendar.js";
 import { calendarLockNote } from "../../lib/library/screen.js";
+import { DEFAULT_MAKE_TEMPLATE, MAKE_TEMPLATES, templateChoice } from "../../lib/review/make.js";
+import { EXAMPLE_PROMISE, EXAMPLE_TARGETS, markedNote, unmarkedNote } from "../../lib/styles/examples.js";
+import type { EditTemplate } from "@autopilot/media/src/template-settings.js";
 import { PLATFORM_NAME } from "../../lib/platforms/view.js";
 import { SetTypeButton, TypeNote, type TypeApplied } from "./SetTypeButton.js";
 import { Button, Checkbox, cx, Dialog, Input, InlineNotice, Select } from "../ui/index.js";
+import { ChoiceChips } from "../ui/ChoiceChips.js";
 
 const PLATFORMS = ["instagram", "youtube", "tiktok"] as const;
 const SKIP_TEXT = { duplicate: "already planned or posted there within a week", "no-slot": "no open slot in the next 7 days", unavailable: "not available (no clean file, or hidden)", locked: "already posted, archived or a raw take" } as const;
@@ -21,14 +25,16 @@ const pickBoxes = (root: ParentNode) => Array.from(root.querySelectorAll<HTMLInp
  * sticky bottom bar ("N selected", Move to folder…, Add to calendar…) and owns both dialogs. Nothing is sent until a
  * dialog's own form is submitted; Add to calendar only ever creates drafts.
  */
-export function SelectShell({ children, folders, canMove, back, doneHref }: { children: ReactNode; folders: string[]; canMove: boolean; back: string; doneHref: string }) {
+export function SelectShell({ children, folders, canMove, back, doneHref, examplesView = false }: { children: ReactNode; folders: string[]; canMove: boolean; back: string; doneHref: string; examplesView?: boolean }) {
   const root = useRef<HTMLDivElement>(null);
   const [ids, setIds] = useState<string[]>([]);
   /** Picked clips that can't go on the calendar (posted, archived or a raw take): the cards carry `data-lock`. */
   const [locked, setLocked] = useState(0);
-  const [dialog, setDialog] = useState<null | "move" | "add" | "edit">(null);
+  const [dialog, setDialog] = useState<null | "move" | "add" | "edit" | "example">(null);
   const router = useRouter();
   const [typeNote, setTypeNote] = useState<TypeApplied | null>(null);
+  const [exNote, setExNote] = useState<string | null>(null);
+  const [unmarking, unmark] = useTransition();
 
   const recount = useCallback(() => {
     const on = root.current ? pickBoxes(root.current).filter((b) => b.checked) : [];
@@ -45,6 +51,16 @@ export function SelectShell({ children, folders, canMove, back, doneHref }: { ch
   return (
     <div ref={root} className="pb-24">
       {children}
+      {exNote ? (
+        <div className="fixed inset-x-0 bottom-24 z-30 mx-auto w-full max-w-[var(--ds-max)] px-[var(--ds-gutter)] sm:bottom-20">
+          <InlineNotice tone="info" live>
+            {exNote}
+          </InlineNotice>
+          <Button variant="outline" size="sm" className="mt-2" onClick={() => setExNote(null)}>
+            Dismiss
+          </Button>
+        </div>
+      ) : null}
       {typeNote ? (
         <div className="pointer-events-none fixed inset-x-0 bottom-24 z-30 mx-auto w-full max-w-[var(--ds-max)] px-[var(--ds-gutter)] sm:bottom-20">
           <TypeNote
@@ -65,24 +81,46 @@ export function SelectShell({ children, folders, canMove, back, doneHref }: { ch
             </p>
             {calendarLockNote(ids.length, locked) ? <p className="ds-helper">{calendarLockNote(ids.length, locked)}</p> : null}
           </div>
-          {canMove ? (
-            <Button variant="outline" size="sm" disabled={ids.length === 0} onClick={() => setDialog("move")}>
-              Move to folder…
+          {examplesView ? (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={ids.length === 0 || unmarking}
+              onClick={() =>
+                unmark(async () => {
+                  const r = await unmarkExampleAction(ids);
+                  setExNote(r.ok ? unmarkedNote(r.unmarked) : r.reason);
+                  if (r.ok) router.refresh();
+                })
+              }
+            >
+              {unmarking ? "Working…" : "Not an example"}
             </Button>
-          ) : null}
-          <SetTypeButton
-            ids={ids}
-            onApplied={(a) => {
-              setTypeNote(a);
-              router.refresh();
-            }}
-          />
-          <Button variant="outline" size="sm" disabled={ids.length === 0} onClick={() => setDialog("edit")}>
-            Make an edit…
-          </Button>
-          <Button size="sm" disabled={ids.length === 0 || locked === ids.length} onClick={() => setDialog("add")}>
-            Add to calendar…
-          </Button>
+          ) : (
+            <>
+              {canMove ? (
+                <Button variant="outline" size="sm" disabled={ids.length === 0} onClick={() => setDialog("move")}>
+                  Move to folder…
+                </Button>
+              ) : null}
+              <SetTypeButton
+                ids={ids}
+                onApplied={(a) => {
+                  setTypeNote(a);
+                  router.refresh();
+                }}
+              />
+              <Button variant="outline" size="sm" disabled={ids.length === 0} onClick={() => setDialog("edit")}>
+                Make an edit…
+              </Button>
+              <Button variant="outline" size="sm" disabled={ids.length === 0} onClick={() => setDialog("example")}>
+                Use as style example…
+              </Button>
+              <Button size="sm" disabled={ids.length === 0 || locked === ids.length} onClick={() => setDialog("add")}>
+                Add to calendar…
+              </Button>
+            </>
+          )}
           <a href={doneHref} className="inline-flex min-h-11 items-center px-2 text-[15px] font-semibold text-ds-muted hover:text-ds-text">
             Done
           </a>
@@ -90,6 +128,16 @@ export function SelectShell({ children, folders, canMove, back, doneHref }: { ch
       </div>
       {canMove ? <MoveDialog open={dialog === "move"} onClose={() => setDialog(null)} ids={ids} folders={folders} back={back} /> : null}
       <MakeEditDialog open={dialog === "edit"} onClose={() => setDialog(null)} ids={ids} />
+      <ExampleDialog
+        open={dialog === "example"}
+        onClose={() => setDialog(null)}
+        ids={ids}
+        onDone={(note) => {
+          setDialog(null);
+          setExNote(note);
+          router.refresh();
+        }}
+      />
       <AddDialog open={dialog === "add"} onClose={() => setDialog(null)} ids={ids} back={back} />
     </div>
   );
@@ -139,23 +187,78 @@ function MoveDialog({ open, onClose, ids, folders, back }: { open: boolean; onCl
   );
 }
 
-/** "Make an edit…": the ticked clips (1 to 40, new or ready) become one auto edit in the chosen style; it lands in Review. */
+/**
+ * "Make an edit…": the ticked clips (1 to 40, new or ready) become one auto edit in the chosen template; it lands in Review.
+ * The gym templates take Workout clips; Talking takes a Yap or Trading take; the old montage keeps its Workout / Physique style.
+ */
 function MakeEditDialog({ open, onClose, ids }: { open: boolean; onClose: () => void; ids: string[] }) {
+  const [template, setTemplate] = useState<EditTemplate>(DEFAULT_MAKE_TEMPLATE);
+  const choice = templateChoice(template);
   return (
     <Dialog open={open} onClose={onClose} title={`Make an edit from ${ids.length === 1 ? "1 clip" : `${ids.length} clips`}`}>
       <form action={makeEditFromPicksForm} className="flex flex-col gap-3">
         {ids.map((id) => (
           <input key={id} type="hidden" name="mediaId" value={id} />
         ))}
-        <Select label="Style" name="videoType" defaultValue="workout" helper="Uses your saved settings for that type (change them under Edit styles).">
-          <option value="workout">Workout</option>
-          <option value="physique">Physique</option>
-        </Select>
+        <ChoiceChips legend="What kind of edit" name="template" options={MAKE_TEMPLATES.map((t) => ({ value: t.value, label: t.label }))} value={template} onChange={setTemplate} columns="grid-cols-2" helper={choice.hint} />
+        {template === "montage" ? (
+          <Select label="Style" name="videoType" defaultValue="workout" helper="Uses your saved settings for that type (change them under Edit styles).">
+            <option value="workout">Workout</option>
+            <option value="physique">Physique</option>
+          </Select>
+        ) : null}
+        {template === "talking" ? (
+          <Select label="Which take" name="videoType" defaultValue="yap" helper="Uses that tab's talking style under Edit styles.">
+            <option value="yap">Yap</option>
+            <option value="trading">Trading</option>
+          </Select>
+        ) : null}
         <p className="ds-helper">The video is made in a few minutes and waits in Review. Nothing is scheduled or posted.</p>
         <Button type="submit" disabled={ids.length === 0 || ids.length > 40} className="self-start">
           Make the edit
         </Button>
         {ids.length > 40 ? <p className="ds-helper">Pick at most 40 clips.</p> : null}
+      </form>
+    </Dialog>
+  );
+}
+
+/** "Use as style example…": the ticked videos are other creators' videos that teach a template. Never posted, never footage. */
+function ExampleDialog({ open, onClose, ids, onDone }: { open: boolean; onClose: () => void; ids: string[]; onDone: (note: string) => void }) {
+  const [target, setTarget] = useState<string>(EXAMPLE_TARGETS[0]!.value);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, start] = useTransition();
+  return (
+    <Dialog open={open} onClose={onClose} title={`Use ${ids.length === 1 ? "1 video" : `${ids.length} videos`} as a style example`}>
+      <form
+        className="flex flex-col gap-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          start(async () => {
+            setError(null);
+            const r = await markExampleAction(ids, target);
+            if (r.ok) onDone(markedNote(r.marked, target));
+            else setError(r.reason);
+          });
+        }}
+      >
+        <p className="text-[14px] text-ds-text">These are other creators&apos; videos showing the look you want. {EXAMPLE_PROMISE}</p>
+        <Select label="It teaches" name="exampleFor" value={target} onChange={(e) => setTarget(e.target.value)} helper="Then open Edit styles and tap Learn from examples.">
+          {EXAMPLE_TARGETS.map((t) => (
+            <option key={t.value} value={t.value}>
+              {t.label}
+            </option>
+          ))}
+        </Select>
+        {error ? (
+          <InlineNotice tone="danger" live>
+            {error}
+          </InlineNotice>
+        ) : null}
+        <Button type="submit" disabled={ids.length === 0 || ids.length > 20 || busy} className="self-start">
+          {busy ? "Marking…" : "Mark as style example"}
+        </Button>
+        {ids.length > 20 ? <p className="ds-helper">Pick at most 20 videos.</p> : null}
       </form>
     </Dialog>
   );

@@ -14,11 +14,13 @@ const TAP_PX = 6;
  * a tap also selects the clip under it. It is a focusable slider: arrows ±0.1 s (Shift ±1 s), Home/End, Space
  * plays/pauses. Under it: when texts show and the sound lane. Play/pause and the counters sit above it.
  */
-export function Timeline({ clips, texts, sound, total, t, playing, selected, onTogglePlay, onScrubStart, onScrub, onScrubEnd, onSeek, onSelect }: {
+export function Timeline({ clips, texts, sound, total, maxS = LIMITS.maxS, t, playing, selected, onTogglePlay, onScrubStart, onScrub, onScrubEnd, onSeek, onSelect }: {
   clips: EClip[];
   texts: EText[];
   sound: ESound | null;
   total: number;
+  /** Longest allowed (90 s; 180 s for a kept take). */
+  maxS?: number;
   t: number;
   playing: boolean;
   selected: string | null;
@@ -34,7 +36,7 @@ export function Timeline({ clips, texts, sound, total, t, playing, selected, onT
   const [active, setActive] = useState(false);
   const segs = segments(clips);
   const pct = (s: number) => (total > 0 ? Math.min(100, Math.max(0, (s / total) * 100)) : 0);
-  const bad = total > 0 && (total < LIMITS.minS || total > LIMITS.maxS);
+  const bad = total > 0 && (total < LIMITS.minS || total > maxS);
   const timeAt = (x: number) => {
     const r = track.current?.getBoundingClientRect();
     return r ? trackTime(x, r.left, r.width, total) : 0;
@@ -89,7 +91,7 @@ export function Timeline({ clips, texts, sound, total, t, playing, selected, onT
         <PlayButton playing={playing} disabled={total === 0} onClick={onTogglePlay} />
         <p className={cx("ds-num flex items-center justify-end gap-1.5 text-right text-[13px]", bad ? "font-semibold text-ds-warn" : "text-ds-muted")}>
           {bad ? <Icon name="alert" size={16} className="shrink-0" /> : null}
-          {bad ? `Needs ${LIMITS.minS}–${LIMITS.maxS} s` : `${clips.length} ${clips.length === 1 ? "clip" : "clips"}`}
+          {bad ? `Needs ${LIMITS.minS}–${maxS} s` : `${clips.length} ${clips.length === 1 ? "clip" : "clips"}`}
         </p>
       </div>
 

@@ -2,6 +2,14 @@
 
 import {
   acceptStyleProposal,
+  acceptTemplateProposal,
+  getTemplateLearn,
+  requestTemplateLearn,
+  setAutoEditDaily,
+  setGymSplit,
+  setTalkingStyle,
+  setTemplateOptions,
+  type TemplateLearnState,
   getAutoEditMinQueue,
   getStyle,
   getStyleLearn,
@@ -16,7 +24,8 @@ import {
   type StyleLearnState,
 } from "@autopilot/media/src/auto-edit-store.js";
 import { isStyleType, styleDiff, type EditStyle, type StyleChange, type StyleType } from "@autopilot/media/src/style.js";
-import { refineStyle } from "@autopilot/research";
+import { isGymTemplate, isLearnableTemplate, isTalkingType, type LearnableTemplate } from "@autopilot/media/src/template-settings.js";
+import { placeSafe, refineStyle } from "@autopilot/research";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireSession } from "../../lib/auth/require.js";
@@ -24,6 +33,7 @@ import { creatorZone } from "../../lib/calendar/load.js";
 import { getPool } from "../../lib/db.js";
 import { writeSettingsAudit } from "../../lib/settings/audit.js";
 import { parseTopUp, STYLE_TYPE_LABEL, styleFromForm } from "../../lib/styles/form.js";
+import { tabFromParam } from "../../lib/styles/templates.js";
 
 /**
  * /styles actions (F27 A2). Every one needs a session. They change how edits LOOK (a style) or queue a preview edit that
@@ -32,9 +42,9 @@ import { parseTopUp, STYLE_TYPE_LABEL, styleFromForm } from "../../lib/styles/fo
  */
 export type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string };
 const FAILED = "Something went wrong. Nothing was changed. Try again.";
-const here = (type: StyleType, q: string) => `/styles?type=${type}&${q}`;
+const here = (type: string, q: string) => `/styles?type=${type}&${q}`;
 
-function changed(type: StyleType) {
+function changed(type: string) {
   revalidatePath("/styles");
   revalidatePath("/review");
   void type;
@@ -167,7 +177,7 @@ export async function previewStyleAction(fd: FormData): Promise<void> {
 /** The daily top-up number (0 = off). */
 export async function saveTopUpAction(fd: FormData): Promise<void> {
   await requireSession();
-  const type = isStyleType(String(fd.get("type"))) ? (String(fd.get("type")) as StyleType) : "workout";
+  const type = tabFromParam(String(fd.get("type") ?? ""));
   const n = parseTopUp(String(fd.get("topUp") ?? ""), AUTO_EDIT_MIN_QUEUE_MAX);
   let q: string;
   if (n === null) q = `error=${encodeURIComponent(`Daily top-up: enter a whole number from 0 to ${AUTO_EDIT_MIN_QUEUE_MAX}.`)}`;
@@ -214,6 +224,103 @@ export async function resetLearnedAction(type: string): Promise<Result> {
     return r.ok ? { ok: true } : { ok: false, error: r.error };
   } catch (err) {
     console.error(`styles reset-learned failed: ${(err as Error).name}`);
+    return { ok: false, error: FAILED };
+  }
+}
+
+// ---------- F33: templates, My split, talking style, daily, learning from examples ----------
+// The store writes the settings audit for these (a row only when something changed), so nothing is written twice here.
+
+function done(r: { ok: boolean; error?: string }): Result {
+  revalidatePath("/styles");
+  revalidatePath("/review");
+  return r.ok ? { ok: true } : { ok: false, error: r.error ?? FAILED };
+}
+const unreadable = (what: string): Result => ({ ok: false, error: `${what} couldn't be read. Nothing was changed.` });
+
+/** A gym template's toggles (grade, outro, sets × reps, tally…) and its sound. The store checks every field and the sound. */
+export async function saveTemplateOptionsAction(template: string, options: unknown): Promise<Result> {
+  await requireSession();
+  if (!isGymTemplate(template)) return { ok: false, error: "Pick a template from the list." };
+  try {
+    const r = await setTemplateOptions(getPool(), template, options);
+    return done(r);
+  } catch (err) {
+    console.error(`styles template-options failed: ${(err as Error).name}`);
+    return { ok: false, error: FAILED };
+  }
+}
+
+/** "My split": days with a name and muscles, in training order. A name that looks like a place is refused. */
+export async function saveGymSplitAction(split: unknown): Promise<Result> {
+  await requireSession();
+  if (typeof split !== "object" || split === null) return unreadable("That split");
+  try {
+    const r = await setGymSplit(getPool(), split, { placeSafe: (t) => placeSafe(t, (process.env.PRIVACY_BLOCKLIST ?? "").split(",").map((x) => x.trim()).filter(Boolean)) });
+    return done(r);
+  } catch (err) {
+    console.error(`styles split failed: ${(err as Error).name}`);
+    return { ok: false, error: FAILED };
+  }
+}
+
+/** Yap / Trading: the ambient bed, its volume, trim dead air, hook text. */
+export async function saveTalkingStyleAction(type: string, style: unknown): Promise<Result> {
+  await requireSession();
+  if (!isTalkingType(type)) return { ok: false, error: "Pick Yap or Trading." };
+  try {
+    const r = await setTalkingStyle(getPool(), type, style);
+    return done(r);
+  } catch (err) {
+    console.error(`styles talking failed: ${(err as Error).name}`);
+    return { ok: false, error: FAILED };
+  }
+}
+
+/** What the daily top-up makes. */
+export async function saveDailyAction(daily: unknown): Promise<Result> {
+  await requireSession();
+  try {
+    const r = await setAutoEditDaily(getPool(), daily);
+    return done(r);
+  } catch (err) {
+    console.error(`styles daily failed: ${(err as Error).name}`);
+    return { ok: false, error: FAILED };
+  }
+}
+
+/** "Learn" from 1 to 5 marked examples of a template (the store re-marks them as its examples and queues the measurement). */
+export async function requestTemplateLearnAction(template: string, mediaIds: string[]): Promise<Result> {
+  await requireSession();
+  if (!isLearnableTemplate(template)) return { ok: false, error: "Pick a template from the list." };
+  try {
+    const r = await requestTemplateLearn(getPool(), template, (mediaIds ?? []).map(String).slice(0, 10));
+    return done(r);
+  } catch (err) {
+    console.error(`styles template-learn failed: ${(err as Error).name}`);
+    return { ok: false, error: FAILED };
+  }
+}
+
+export async function pollTemplateLearnAction(template: string): Promise<TemplateLearnState | null> {
+  await requireSession();
+  if (!isLearnableTemplate(template)) return null;
+  try {
+    return await getTemplateLearn(getPool(), template as LearnableTemplate);
+  } catch {
+    return null;
+  }
+}
+
+/** "Use these": saves the measured numbers as the template's parameters. */
+export async function acceptTemplateProposalAction(template: string): Promise<Result> {
+  await requireSession();
+  if (!isLearnableTemplate(template)) return { ok: false, error: "Pick a template from the list." };
+  try {
+    const r = await acceptTemplateProposal(getPool(), template);
+    return done(r);
+  } catch (err) {
+    console.error(`styles template-accept failed: ${(err as Error).name}`);
     return { ok: false, error: FAILED };
   }
 }

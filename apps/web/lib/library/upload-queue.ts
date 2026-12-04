@@ -136,6 +136,8 @@ export interface RowView {
   progress: number;
   videoType?: VideoType | null;
   role?: MediaRole;
+  /** F33: set when the file is a style example (never posted); the row says so when done. */
+  exampleFor?: string | null;
 }
 
 /** "Waiting", "Uploading 45%", "Processing", "Done", "Duplicate", "Failed", "Already in your library"… */
@@ -186,9 +188,12 @@ export interface UploadChoices {
   videoType: VideoType | null;
   role: MediaRole;
   topic: string;
+  /** F33 "Style example (never posted)": what the file teaches, or null for a normal upload. Never remembered on the device. */
+  exampleFor?: string | null;
 }
 
-export const DEFAULT_CHOICES: UploadChoices = { videoType: null, role: "final", topic: "" };
+export const DEFAULT_CHOICES: UploadChoices = { videoType: null, role: "final", topic: "", exampleFor: null };
+export const EXAMPLE_HELPER = "Another creator's video that shows the look you want. It is never posted or used as footage: it's archived and only used to learn.";
 export const CHOICES_KEY = "ap.upload.choices";
 export const PICK_TYPE_HINT = "Pick a type first";
 export const RAW_HELPER = "Kept as a raw take for auto-edit and Studio. It won't be scheduled as is.";
@@ -211,7 +216,7 @@ export const serializeChoices = (c: UploadChoices): string => JSON.stringify({ v
 
 /** Whether Upload may start, and the hint to show while the type is missing. */
 export function startState(c: UploadChoices, selectedCount: number): { canStart: boolean; hint: string | null } {
-  if (!c.videoType) return { canStart: false, hint: PICK_TYPE_HINT };
+  if (!c.videoType && !c.exampleFor) return { canStart: false, hint: PICK_TYPE_HINT };
   return { canStart: selectedCount > 0, hint: null };
 }
 
@@ -221,6 +226,7 @@ export const concurrencyFor = (proxy: boolean): number => (proxy ? FILE_CONCURRE
 /** "In your library as Workout" (+ " · raw take"); null until the row is Done. */
 export function doneNote(r: RowView): string | null {
   if (r.status !== "done") return null;
+  if (r.exampleFor) return "In your library as a style example · never posted";
   const t = r.videoType ? VIDEO_TYPE_LABELS[r.videoType] : null;
   if (!t) return r.role === "raw" ? "In your library · raw take" : "In your library";
   return `In your library as ${t}${r.role === "raw" ? " · raw take" : ""}`;

@@ -1,9 +1,9 @@
 /**
  * Pure helpers for the Redo sheet on /review (F31): the chips, the counter and the note after a tap. No DB, no React.
- * The chip list comes from packages/media feedback.ts (via auto-edit-store, the only media file the web may import
- * for this), so the sheet and the interpretation always agree.
+ * The chip list comes from packages/media feedback.ts (pure zod, so safe in the browser; auto-edit-store pulls
+ * ffmpeg code since F33 and is server-only), so the sheet and the interpretation always agree.
  */
-import { FEEDBACK_CHIPS, FEEDBACK_MAX_CHARS, type FeedbackChipId } from "@autopilot/media/src/auto-edit-store.js";
+import { FEEDBACK_CHIPS, FEEDBACK_MAX_CHARS, type FeedbackChipId } from "@autopilot/media/src/feedback.js";
 
 export const REDO_CHIPS: ReadonlyArray<{ id: FeedbackChipId; label: string }> = FEEDBACK_CHIPS;
 export const REDO_MAX_CHARS = FEEDBACK_MAX_CHARS;

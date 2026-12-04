@@ -13,8 +13,8 @@ const FONT_LABELS: Record<FontId, string> = { classic: "Classic", modern: "Moder
 const WEIGHTS: Array<["bold" | "plain", string]> = [["bold", "Bold"], ["plain", "Plain"]];
 
 /** Text overlays. Drag them on the preview; this panel does the rest. The selected one is open, the others are one-line chips. */
-export function TextPanel({ texts, getT, selected, onSelect, onAdd, onDuplicate, dispatch }: { texts: EText[]; getT: () => number; selected: string | null; onSelect: (uid: string | null) => void; onAdd: () => void; onDuplicate: (uid: string) => void; dispatch: (a: Action) => void }) {
-  const full = texts.length >= LIMITS.maxTexts;
+export function TextPanel({ texts, maxTexts = LIMITS.maxTexts, getT, selected, onSelect, onAdd, onDuplicate, dispatch }: { texts: EText[]; maxTexts?: number; getT: () => number; selected: string | null; onSelect: (uid: string | null) => void; onAdd: () => void; onDuplicate: (uid: string) => void; dispatch: (a: Action) => void }) {
+  const full = texts.length >= maxTexts;
   return (
     <div className="flex flex-col gap-3">
       <Button variant="outline" disabled={full} onClick={onAdd}>Add text</Button>

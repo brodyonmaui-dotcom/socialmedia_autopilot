@@ -1,11 +1,12 @@
 "use server";
 
+import { isExampleFor, markAsExample, unmarkExample, EXAMPLE_MARK_MAX } from "@autopilot/media/src/auto-edit-store.js";
 import { revalidatePath } from "next/cache";
 import { creatorZone } from "../../lib/calendar/load.js";
 import { requireSession } from "../../lib/auth/require.js";
 import { getPool } from "../../lib/db.js";
 import { addToCalendar, parsePlatforms, planAddToCalendar, type AddPlan, type AddResult } from "../../lib/library/add-to-calendar.js";
-import { moveManyToFolder } from "../../lib/library/data.js";
+import { isUuid, moveManyToFolder } from "../../lib/library/data.js";
 
 /**
  * Library server actions. Every one needs a session; DB errors become a fixed message (never echoed).
@@ -61,4 +62,45 @@ export async function addToCalendarAction(formData: FormData): Promise<ActionRes
   if (ids.length === 0) return { ok: false, reason: "no clips selected" };
   if (platforms.length === 0) return { ok: false, reason: "no platform chosen" };
   return guarded("add-to-calendar", async () => ({ ok: true, ...(await addToCalendar(getPool(), { mediaIds: ids, platforms, now: new Date(), timeZone: creatorZone().timeZone, sessionId: session.id })) }));
+}
+
+/**
+ * F33 "Use as style example…": the ticked videos are other creators' videos that teach a template (or a type's style).
+ * They are archived, never posted and never used as footage. Settings audit is written by the store.
+ */
+export async function markExampleAction(mediaIds: string[], exampleFor: string): Promise<ActionResult<{ marked: number }>> {
+  await requireSession();
+  const ids = [...new Set((mediaIds ?? []).map(String).filter(isUuid))];
+  if (ids.length === 0) return { ok: false, reason: "Pick at least one video." };
+  if (ids.length > EXAMPLE_MARK_MAX) return { ok: false, reason: `Pick at most ${EXAMPLE_MARK_MAX} videos.` };
+  if (!isExampleFor(exampleFor)) return { ok: false, reason: "Choose what the example teaches." };
+  let out: ActionResult<{ marked: number }>;
+  try {
+    const r = await markAsExample(getPool(), ids, exampleFor);
+    out = r.ok ? { ok: true, marked: r.marked } : { ok: false, reason: r.error };
+  } catch (err) {
+    console.error(`library mark-example failed: ${(err as Error).name}`);
+    out = { ok: false, reason: "Something went wrong. Nothing was changed." };
+  }
+  revalidatePath("/library");
+  revalidatePath("/styles");
+  return out;
+}
+
+/** "Not an example": clears the mark (the video stays archived; restore it from the Library as usual). */
+export async function unmarkExampleAction(mediaIds: string[]): Promise<ActionResult<{ unmarked: number }>> {
+  await requireSession();
+  const ids = [...new Set((mediaIds ?? []).map(String).filter(isUuid))].slice(0, EXAMPLE_MARK_MAX);
+  if (ids.length === 0) return { ok: false, reason: "Pick at least one video." };
+  let out: ActionResult<{ unmarked: number }>;
+  try {
+    const r = await unmarkExample(getPool(), ids);
+    out = r.ok ? { ok: true, unmarked: r.unmarked } : { ok: false, reason: r.error };
+  } catch (err) {
+    console.error(`library unmark-example failed: ${(err as Error).name}`);
+    out = { ok: false, reason: "Something went wrong. Nothing was changed." };
+  }
+  revalidatePath("/library");
+  revalidatePath("/styles");
+  return out;
 }

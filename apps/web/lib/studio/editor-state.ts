@@ -6,6 +6,14 @@ import { clamp01, r3, SIZE_MAX, SIZE_MIN } from "./text-geometry.js";
 /** maxClips follows the EDL's own limit (40): an auto edit has one piece per shot, and Studio opens those. */
 export const LIMITS = { minS: 3, maxS: 90, maxClips: EDL_LIMITS.maxClips, maxTexts: 10, maxTextLen: 80, minClipS: 0.3, maxVolume: 1.5 } as const;
 
+/**
+ * F33: a new project keeps 10 texts and 90 s. An opened EDL that is `long` (a kept take: overlay mode, talking) allows 180 s
+ * and 60 texts; an opened EDL with more than 10 texts (a split breakdown's tallies) allows up to 60 texts so none are lost.
+ */
+export const LONG_LIMITS = { maxS: EDL_LIMITS.maxLongDurationS, maxTexts: EDL_LIMITS.maxTexts } as const;
+export const maxTextsOf = (s: Pick<EditorState, "long" | "maxTexts">): number => (s.long ? LONG_LIMITS.maxTexts : (s.maxTexts ?? LIMITS.maxTexts));
+export const maxSecondsOf = (s: Pick<EditorState, "long">): number => (s.long ? LONG_LIMITS.maxS : LIMITS.maxS);
+
 export interface EClip { uid: string; mediaId: string; name: string; durationS: number; inS: number; outS: number; speed: Speed }
 /** An EDL text plus an editor id. Every F25 field is optional so old saved projects load (missing = defaults). */
 export type EText = { uid: string } & EdlText;
@@ -18,6 +26,12 @@ export interface EditorState {
   fit: "fill" | "fit";
   coverS: number | null;
   seq: number;
+  /** F33 EDL fields Studio does not edit but must hand back untouched (missing = as before F33). */
+  grade?: Edl["grade"];
+  long?: true;
+  audio?: "voice";
+  /** An opened EDL with more than 10 texts keeps room for all of them (up to 60). */
+  maxTexts?: number;
 }
 export const initialState = (): EditorState => ({ clips: [], texts: [], sound: null, originalVolume: 1, fit: "fill", coverS: null, seq: 0 });
 
@@ -124,7 +138,7 @@ export function reducer(s: EditorState, a: Action): EditorState {
     case "speed":
       return SPEEDS.includes(a.speed) ? { ...s, clips: s.clips.map((c) => (c.uid === a.uid ? { ...c, speed: a.speed } : c)) } : s;
     case "addText": {
-      if (s.texts.length >= LIMITS.maxTexts) return s;
+      if (s.texts.length >= maxTextsOf(s)) return s;
       const start = r2(Math.max(0, a.at));
       return { ...s, texts: [...s.texts, { uid: uid(s, "t"), text: "", startS: start, endS: r2(start + 3), position: "center", style: "bold", x: 0.5, y: 0.5 }], seq: s.seq + 1 };
     }
@@ -145,7 +159,7 @@ export function reducer(s: EditorState, a: Action): EditorState {
       };
     case "duplicateText": {
       const src = s.texts.find((t) => t.uid === a.uid);
-      if (!src || s.texts.length >= LIMITS.maxTexts) return s;
+      if (!src || s.texts.length >= maxTextsOf(s)) return s;
       const copy: EText = { ...src, uid: uid(s, "t") };
       if (copy.y != null) copy.y = r3(clamp(copy.y + 0.06, 0, 1));
       const at = s.texts.indexOf(src);
@@ -185,16 +199,19 @@ export function toEdl(s: EditorState): Edl {
     sound: s.sound ? { soundId: s.sound.soundId, offsetS: s.sound.offsetS, volume: s.sound.volume } : null,
     originalVolume: s.originalVolume,
     coverS: s.coverS == null ? null : r2(Math.min(s.coverS, Math.max(0, total - 0.1))),
+    ...(s.grade ? { grade: s.grade } : {}),
+    ...(s.long ? { long: true as const } : {}),
+    ...(s.audio ? { audio: s.audio } : {}),
   };
 }
 
 /** Why the project can't be exported yet (empty = fine). */
-export function problems(s: EditorState): string[] {
+export function problems(s: Pick<EditorState, "clips" | "long">): string[] {
   const out: string[] = [];
   const total = totalDuration(s);
   if (s.clips.length === 0) out.push("Add at least one clip.");
   else if (total < LIMITS.minS) out.push(`Make it at least ${LIMITS.minS} seconds (now ${total.toFixed(1)}).`);
-  else if (total > LIMITS.maxS) out.push(`Trim it to ${LIMITS.maxS} seconds or less (now ${total.toFixed(1)}).`);
+  else if (total > maxSecondsOf(s)) out.push(`Trim it to ${maxSecondsOf(s)} seconds or less (now ${total.toFixed(1)}).`);
   return out;
 }
 
@@ -225,6 +242,10 @@ export function restore(raw: unknown, clipIds: Set<string>, soundIds: Set<string
     fit: o.fit === "fit" ? "fit" : "fill",
     coverS: typeof o.coverS === "number" ? o.coverS : null,
     seq: typeof o.seq === "number" ? o.seq : 1000,
+    ...(o.grade === "moody" ? { grade: "moody" as const } : {}),
+    ...(o.long === true ? { long: true as const } : {}),
+    ...(o.audio === "voice" ? { audio: "voice" as const } : {}),
+    ...(typeof o.maxTexts === "number" && o.maxTexts > LIMITS.maxTexts ? { maxTexts: Math.min(o.maxTexts, LONG_LIMITS.maxTexts) } : {}),
   };
 }
 
@@ -255,7 +276,7 @@ export function stateFromEdl(
     }
     out.push({ uid: `c${++seq}`, mediaId: c.mediaId, name: src.name, durationS: r2(src.durationS), inS, outS, speed: c.speed });
   }
-  const texts: EText[] = edl.texts.slice(0, LIMITS.maxTexts).map((t) => ({ ...t, uid: `t${++seq}` }));
+  const texts: EText[] = edl.texts.slice(0, EDL_LIMITS.maxTexts).map((t) => ({ ...t, uid: `t${++seq}` }));
   const snd = edl.sound ? sounds.find((x) => x.id === edl.sound!.soundId) : undefined;
   const state: EditorState = {
     ...initialState(),
@@ -266,6 +287,10 @@ export function stateFromEdl(
     fit: edl.fit,
     coverS: edl.coverS,
     seq,
+    ...(edl.grade ? { grade: edl.grade } : {}),
+    ...(edl.long ? { long: true as const } : {}),
+    ...(edl.audio ? { audio: edl.audio } : {}),
+    ...(texts.length > LIMITS.maxTexts ? { maxTexts: LONG_LIMITS.maxTexts } : {}),
   };
   return { state, dropped };
 }
