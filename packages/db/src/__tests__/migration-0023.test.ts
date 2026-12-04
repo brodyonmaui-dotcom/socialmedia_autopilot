@@ -33,8 +33,21 @@ describe("migration 0023_edit_templates", () => {
     expect(sql).toContain("create trigger batch_items_example_guard before insert or update of status, media_id on batch_items");
   });
 
-  it("is re-runnable and changes no data: guarded adds, named constraint/trigger replacements only", () => {
-    const body = sql.replace(/create or replace function[\s\S]*?end \$\$;/g, "").replace(/create trigger[^;]*;/g, "");
+  it("the guard lets the outbox record the outcome of a post already going out (publishing / unknown)", () => {
+    expect(sql).toContain("if tg_op = 'update' and old.status in ('publishing','unknown') and new.media_id = old.media_id then return new; end if;");
+  });
+
+  it("one data step: pending posts (draft/approved/queued) of existing examples are rejected, with a reject event", () => {
+    expect(sql).toContain("where m.example_for is not null and bi.status in ('draft','approved','queued')");
+    expect(sql).toContain("update batch_items b set status = 'rejected', updated_at = now() from pending p where b.id = p.id");
+    expect(sql).toContain(`insert into batch_item_events (batch_item_id, kind, from_status, to_status, detail) select id, 'reject', from_status, 'rejected', '{"reason":"style-example"}'::jsonb from rejected;`);
+  });
+
+  it("is re-runnable and changes no other data: guarded adds, named constraint/trigger replacements, the one data step", () => {
+    const body = sql
+      .replace(/create or replace function[\s\S]*?end \$\$;/g, "")
+      .replace(/create trigger[^;]*;/g, "")
+      .replace(/with pending as \([\s\S]*?from rejected;/, "");
     const alters = body.match(/alter table /g) ?? [];
     const guarded =
       (body.match(/alter table (auto_edits|sounds) add column if not exists /g) ?? []).length +
@@ -94,6 +107,35 @@ describe.skipIf(!url)("migration 0023 on the dev DB", () => {
     await refused(() => client.query(`insert into auto_edits (video_type, source_ids, style, seed, template) values ('workout', $1::uuid[], '{}', 1, 'reel')`, [[m]]), "23514");
     await refused(() => client.query(`insert into auto_edits (video_type, source_ids, style, seed) values ('cooking', $1::uuid[], '{}', 1)`, [[m]]), "23514");
     await refused(() => client.query(`update media set example_for = 'banana' where id = $1`, [m]), "23514");
+  });
+
+  it("the data step rejects an existing example's pending posts (with an event); a post going out is left alone", async () => {
+    const step = raw.slice(raw.indexOf("with pending as ("));
+    const m = (await client.query(`insert into media (content_hash, r2_key, status, role, lifecycle) values ($1, 'library/d.mp4', 'ready', 'final', 'ready') returning id`, [`m23d-${tag}`])).rows[0].id;
+    const batch = (await client.query(`insert into batches (week_start, status) values ('2033-01-10', 'draft') returning id`)).rows[0].id;
+    const ins = async (status: string) => {
+      const id = (await client.query(`insert into batch_items (batch_id, media_id, platform, scheduled_for, status) values ($1, $2, 'youtube', now(), 'draft') returning id`, [batch, m])).rows[0].id;
+      await client.query(`update batch_items set status = $2 where id = $1`, [id, status]);
+      return id as string;
+    };
+    const [draft, approved, publishing] = [await ins("draft"), await ins("approved"), await ins("publishing")];
+    await client.query(`update media set example_for = 'workout' where id = $1`, [m]); // a pre-F33 example: marked, not archived
+    await client.query(step);
+    const st = async (id: string) => (await client.query(`select status from batch_items where id = $1`, [id])).rows[0].status;
+    expect([await st(draft), await st(approved), await st(publishing)]).toEqual(["rejected", "rejected", "publishing"]);
+    const ev = (await client.query(`select from_status, detail from batch_item_events where batch_item_id = any($1::uuid[]) and kind = 'reject' order by from_status`, [[draft, approved]])).rows;
+    expect(ev).toEqual([
+      { from_status: "approved", detail: { reason: "style-example" } },
+      { from_status: "draft", detail: { reason: "style-example" } },
+    ]);
+    await client.query(step); // re-run: nothing more
+    expect((await client.query(`select count(*)::int as n from batch_item_events where batch_item_id = any($1::uuid[])`, [[draft, approved]])).rows[0].n).toBe(2);
+    // The post going out can still record its outcome (unknown, a retry, failed); a new claim of it can't.
+    await client.query(`update batch_items set status = 'unknown' where id = $1`, [publishing]);
+    await client.query(`update batch_items set status = 'queued' where id = $1`, [publishing]);
+    await refused(() => client.query(`update batch_items set status = 'publishing' where id = $1`, [publishing]), "AP001");
+    // No new pending post for the example.
+    await refused(() => client.query(`insert into batch_items (batch_id, media_id, platform, scheduled_for, status) values ($1, $2, 'youtube', now(), 'draft')`, [batch, m]), "AP001");
   });
 
   it("the example guard: no pending post for an example (insert or revive), history rows allowed, other clips unaffected", async () => {

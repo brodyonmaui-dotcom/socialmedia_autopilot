@@ -163,3 +163,6 @@ Centred card: logo in display, one solid "Use passkey" button. No shell.
 
 ## Review checklist (per screen, before commit)
 Phone 390 px and desktop 1440 px, Day and Night: no horizontal scroll; no clipped or overlapping text; equal card heights in a row; one solid button per card or view section; empty state present; hard rules 1–9 hold.
+
+## F33 additions (templates, examples)
+No new components. Make edits sheet: `ChoiceChips` template picker (Split breakdown, Day breakdown, Gym edit, Talking, Beat montage) + a "What it would use" preview (days, exercises with labels, or a plain reason with the warn icon). Review cards show the template name and what it made. `/styles` tabs Workout, Physique, Yap, Trading (`TabLinks`); Workout holds My split (`ChipButton` muscles), one `Card` per template (`Toggle`s, sound `Select`, Learn from examples) and the old montage form; Yap/Trading hold the talking form (sound `Select` incl. None, `Stepper` for the bed level in 3 dB steps, two `Toggle`s). Library: filter chip "Examples", select-mode actions "Use as style example…" / "Not an example"; Upload: a third `ChoiceChips` option "Style example (never posted)". No new colour pairs.

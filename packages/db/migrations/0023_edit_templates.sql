@@ -2,7 +2,8 @@
 -- edit, plus the talking template for yap/trading takes; style examples (other creators' videos) can never be posted.
 -- Applied by hand on the VPS after a backup: see docs/runbooks/migrations.md and docs/runbooks/auto-edit.md.
 -- Additive: one column with a constant default, three nullable columns, three checks (two of them replaced by wider
--- ones: no existing row changes), one guard trigger. No data is changed; re-running the SQL is safe.
+-- ones: no existing row changes), one guard trigger, and ONE data step at the end: pending posts of clips already
+-- marked as style examples are rejected (with an event). Re-running the SQL is safe (the step then finds nothing).
 --
 -- The template a request is made with. Every row made before F33 is the F27 beat montage. The worker plans a
 -- template edit with packages/media/src/templates.ts; the result is a normal EDL, so Review, Redo, editor rules and
@@ -38,9 +39,12 @@ alter table media add constraint media_example_for_check check (example_for is n
 
 -- Guard: no pending post (any status but published / rejected) for a style example, on insert or update.
 -- SQLSTATE AP001 like the lifecycle guard (0019), so the app says it in plain words instead of a 500.
+-- Exempt: the outcome of a post that was already going out (publishing / unknown). It may be out already, so the
+-- outbox must always be able to record what happened (a timeout is "unknown", a retry, a failure).
 create or replace function batch_items_example_guard() returns trigger language plpgsql as $$
 begin
   if new.status in ('published','rejected') then return new; end if;
+  if tg_op = 'UPDATE' and old.status in ('publishing','unknown') and new.media_id = old.media_id then return new; end if;
   if exists (select 1 from media where id = new.media_id and example_for is not null) then
     raise exception 'clip-locked: clip % is a style example (another creator''s video) and can''t be scheduled', new.media_id using errcode = 'AP001';
   end if;
@@ -49,3 +53,17 @@ end $$;
 drop trigger if exists batch_items_example_guard on batch_items;
 create trigger batch_items_example_guard before insert or update of status, media_id on batch_items
   for each row execute function batch_items_example_guard();
+
+-- One-time data step: before F33, "Learn from examples" (0020) marked examples without archiving them, so an example
+-- may still have a pending post. Every draft / approved / queued post of a style example is rejected, with a reject
+-- event (detail {"reason":"style-example"}), so the outbox never meets one. Posts already going out (publishing /
+-- unknown) are left to the outbox, which holds an example's post (apps/worker/src/jobs/outbox.ts).
+with pending as (
+  select bi.id, bi.status from batch_items bi join media m on m.id = bi.media_id
+   where m.example_for is not null and bi.status in ('draft','approved','queued')
+   for update of bi
+), rejected as (
+  update batch_items b set status = 'rejected', updated_at = now() from pending p where b.id = p.id returning b.id, p.status as from_status
+)
+insert into batch_item_events (batch_item_id, kind, from_status, to_status, detail)
+select id, 'reject', from_status, 'rejected', '{"reason":"style-example"}'::jsonb from rejected;

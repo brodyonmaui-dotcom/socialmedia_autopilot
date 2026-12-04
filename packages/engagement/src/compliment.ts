@@ -1,87 +1,146 @@
-// Flirty or complimentary comments ("you're so hot", "fine af", heart-eyes, emoji-only) get the short
-// thumbs-up reply on live platforms (creator's request, 2026-12-03). Deterministic pre-rule: it runs after
-// preRules (which already flags questions, links, whereabouts, business, blocklist, threats, promo), and
-// before any model. It only ever *adds* an automatic reply to a comment that used to go to the model; anything
-// explicit, hostile, negated, money/trading related or long falls through (returns null) to the model/flag path.
-import { NEGATIVE_WORDS, SENSITIVE_WORDS } from "./triage-rules.js";
+// Flirty or complimentary comments ("ur so hot", "fine af 🔥", "😍😍") get the short thumbs-up reply on live
+// platforms (creator's request, 2026-12-03). Safety first: this is a strict ALLOWLIST, not a denylist. After
+// normalising, EVERY token must be on a small allowed list (words and emoji); anything else (an unknown word,
+// a number, a symbol, any other emoji) means "not a compliment" and the comment falls through to the model /
+// Needs you exactly as before. A few hard blockers (minors, violence, slurs, contact/payment, questions,
+// negation, drugs) also run first, anywhere in the text, as belt and braces.
+// The same check gates a model-proposed thumbs-up (postRules), so the model can never widen it.
 import type { InboundComment, TriageResult } from "./types.js";
 
 export const THUMBS_UP = "👍";
 export const COMPLIMENT_MAX_WORDS = 8;
+export const COMPLIMENT_MAX_EMOJI = 12;
 export const COMPLIMENT_MAX_CHARS = 80;
 
-const norm = (s: string) => s.replace(/[‘’ʼ]/g, "'").trim();
-
-/** Emoji that make a comment hostile or explicit: never thumbs-up (the comment goes to the model/flag path as before). */
-const BLOCKED_EMOJI = /🖕|🤮|🤢|🤡|💩|👎|🙄|😒|☠|💀|🍆|🔞|🍌|🔪|🔫|💣|🤬|😡|😠|🚫/u;
-/** Explicit, solicitation, contact-taking and "I'd…" phrasing. A hit means "not just a compliment". */
-const EXPLICIT = new RegExp(
-  [
-    String.raw`\b(?:sex|sexual|nudes?|naked|nsfw|onlyfans|porn|horny|fuck\w*|fck\w*|suck\w*|dick|cock|pussy|tits?|boobs?|ass|butt|cum|bang|smash|lick|thot|slut|whore|bitch|hoe|daddy|zaddy|mommy|kinky|fetish|erotic|hook\s?up|one night)\b`,
-    String.raw`\b(?:send|show|share|drop|post)\s+(?:me\s+)?(?:pics?|pictures?|photos?|nudes?|more|feet|body)\b`,
-    String.raw`\b(?:dm|inbox|snap|add|text|call|message|hmu|contact)\s+(?:me|us)\b|\bmy\s+(?:snap|insta|ig|number|onlyfans|of|page|profile)\b|\b(?:snap|snapchat|insta|whatsapp|telegram|kik|discord|number)\b`,
-    String.raw`\b(?:come\s+over|sleep\s+with|date\s+me|take\s+me|let\s+me|i\s+(?:want|need|wanna|would|will|can)|i'?d|id|wud|would|wanna|want\s+to|need\s+you|give\s+me|do\s+me|be\s+mine|be\s+my)\b`,
-    String.raw`\b(?:mom|mum|mother|sister|wife|girlfriend|gf|daughter|kid|kids|son|gay|fag\w*|homo|trans|simp)\b`,
-    // money / trading talk: never answer with a thumbs-up (voice.md: no trading talk)
-    String.raw`[$€£]|\b(?:trad(?:e|es|ing|er|ers)|signals?|profits?|crypto|invest\w*|forex|btc|bitcoin|money|rich|funded|prop\s?firm|entry|payouts?|loans?|cash|stocks?|options|futures|pnl|p&l)\b`,
-    // negation or sarcasm
-    String.raw`\b(?:not|isn'?t|aren'?t|ain'?t|wasn'?t|never|nah|nope|no|dont|don'?t|can'?t|cant|if\s+only|lol\s+no|jk|just\s+kidding|ew+|eww+|yikes|sure|whatever|nobody)\b`,
-  ].join("|"),
-  "iu",
+const set = (s: string) => new Set(s.split(/\s+/).filter(Boolean));
+export const ADDRESS_WORDS = set("u you ur your you're youre bro man king sir");
+export const INTENSIFIER_WORDS = set("so very super too really lowkey actually literally kinda damn dang fr ngl");
+export const COMPLIMENT_WORDS = set(
+  "hot fine handsome gorgeous cute beautiful sexy attractive stunning goals built jacked ripped shredded huge strong fit aesthetic insane crazy clean perfect wow omg yum yummy damn",
 );
-const LINKISH = /http|www\.|\.com|t\.me|wa\.me|linktr|@/i;
+/** Safe next to words. */
+export const POSITIVE_EMOJI = ["😍", "🥰", "😘", "🤩", "🔥", "💯", "💪", "👏", "🙌", "❤", "🧡", "💛", "💚", "💙", "💜", "🤍", "🖤", "❤‍🔥", "😮", "😳", "🫶", "✨", "⭐", "🌟", "👑", "😎", "🫡"];
+/** Allowed only in emoji-only comments (alone or with other allowlisted emoji), never next to words. */
+export const EMOJI_ONLY_EXTRA = ["🥵", "🤤", "😋", "💦", "👀"];
+const SAFE_EMOJI = new Set(POSITIVE_EMOJI);
+const ALL_EMOJI = new Set([...POSITIVE_EMOJI, ...EMOJI_ONLY_EXTRA]);
+export const ALLOWED_WORD_COUNT = ADDRESS_WORDS.size + INTENSIFIER_WORDS.size + new Set([...COMPLIMENT_WORDS].filter((w) => !INTENSIFIER_WORDS.has(w))).size + 4; // + af, looking, good, great
 
-const wordsOf = (t: string) => t.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w));
+// ---- hard blockers (anywhere in the text) ----
+const HARD_WORDS = new RegExp(
+  String.raw`\b(?:` +
+    [
+      // minors / age
+      "years?", "yrs?", "yo", "y/o", "old", "age", "aged", "school\\w*", "teens?", "teenager", "jailbait", "underage", "minor", "kids?", "child\\w*", "boy", "girl", "baby", "lolita", "grade", "highschool",
+      // threats / violence / stalking / presence
+      "rape\\w*", "raping", "kill\\w*", "kidnap\\w*", "stalk\\w*", "murder\\w*", "shoot\\w*", "stab\\w*", "bomb\\w*", "hurt\\w*", "beat", "outside", "watch\\w*", "following", "find", "found", "track\\w*", "address", "location", "come", "coming", "see",
+      // contact / self-promo / payment
+      "dms?", "pms?", "slide", "follow", "sub", "subs", "subscribe", "link", "links", "cash\\s?app", "venmo", "paypal", "zelle", "crypto", "bitcoin", "btc", "onlyfans", "of", "telegram", "whatsapp", "snap\\w*", "insta\\w*", "ig", "kik", "discord", "number", "text", "call", "inbox", "add", "check", "page", "profile", "bio", "money", "pay", "paid", "send", "dm",
+      // drugs / steroids
+      "steroids?", "roids?", "juice\\w*", "sarms?", "tren", "gear", "drugs?", "cycle", "natty", "doped?", "needle\\w*",
+      // questions / negation
+      "how", "what", "whats", "why", "when", "where", "who", "which", "whose", "are", "is", "do", "does", "did", "can", "could", "would", "will", "not", "no", "never", "nah", "nope", "isn't", "aren't", "ain't", "don't", "dont", "can't", "cant", "wasn't", "jk", "lol", "lmao",
+    ].join("|") +
+    String.raw`)\b`,
+  "i",
+);
+/** Letters only, leet mapped, repeats squashed: catches "n1gg3r", "f a g", "r3tard" and friends. A false hit just falls through. */
+const SLURS = /n+i+g+(?:a|er|e)|nigg|fag|f+a+g|retard|tard\b|tranny|trann|chink|kike|spic|dyke|coon|wetback|beaner|gook|paki|cunt|whore|slut|bitch|thot|hoe\b|rape|pedo|loli|jailbait|kms|kys/;
+const squash = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[0]/g, "o")
+    .replace(/[1!|]/g, "i")
+    .replace(/3/g, "e")
+    .replace(/[4@]/g, "a")
+    .replace(/[5$]/g, "s")
+    .replace(/7/g, "t")
+    .replace(/[^a-z]/g, "")
+    .replace(/(.)\1+/g, "$1");
+const squashKeepDouble = (s: string) => s.toLowerCase().replace(/0/g, "o").replace(/[1!|]/g, "i").replace(/3/g, "e").replace(/[4@]/g, "a").replace(/[5$]/g, "s").replace(/[^a-z]/g, "");
 
-/**
- * Why a thumbs-up must NOT be used for this text (null = nothing hostile or explicit found). Also used by
- * postRules to double-check a model that drafted the thumbs-up on its own.
- */
-export function thumbsUpBlocker(text: string): string | null {
-  const t = norm(text);
-  if (t.includes("?")) return "question";
-  if (LINKISH.test(t)) return "link or handle";
-  if (BLOCKED_EMOJI.test(t)) return "hostile or explicit emoji";
-  if (EXPLICIT.test(t)) return "explicit, contact, money or negated wording";
-  if (NEGATIVE_WORDS.test(t)) return "negative wording";
-  if (SENSITIVE_WORDS.test(t)) return "sensitive topic";
-  return null;
-}
-
-const ADJ = String.raw`(?:hot|hotter|fine|fyne|sexy|cute|gorgeous|handsome|beautiful|stunning|attractive|fit|dreamy|pretty|cool)`;
-const INTENS = String.raw`(?:so+|too|very|super|damn|dam|mad|real|really|hella|kinda|extra|omg)`;
-const COMPLIMENT_PHRASES: RegExp[] = [
-  new RegExp(String.raw`\b${INTENS}\s+${ADJ}\b`, "i"),
-  new RegExp(String.raw`\b${ADJ}\s+(?:af|asf|as\s+hell|as\s+heck)\b`, "i"),
-  new RegExp(String.raw`\b(?:you|u|ur|you're|youre|you\s+are|u\s+are|u\s+r|u're)\s+(?:so+\s+|too\s+|really\s+|very\s+|looking\s+)?(?:${ADJ}|a\s+snack|a\s+(?:10|ten)|my\s+crush)\b`, "i"),
-  new RegExp(String.raw`\b(?:you|u)\s+(?:look|looking|looks)\s+(?:so\s+)?${ADJ}\b`, "i"),
-  /\b(?:hottie|hunk|eye\s+candy|my\s+crush|marry\s+me|crush\s+on\s+(?:you|u)|drooling|drool|thirsty|stunning|gorgeous|handsome|sexy|babe|bae|snack|10\/10)\b/i,
-];
-/** With a word or two next to it ("omg 😍"). 🔥 and 😉 are left out: "clean form 🔥" is workout praise for the model/pool path. */
-const COMPLIMENT_EMOJI = /😍|🥰|😘|🤤|👅|💦|🍑|😏|🥵|😻|💋|😋|🤩/u;
-
-/** Only pictographs/symbols/whitespace/joiners: no letters or digits at all. */
-function isEmojiOnly(t: string): boolean {
-  return t !== "" && !/[\p{L}\p{N}]/u.test(t) && /\p{Extended_Pictographic}/u.test(t);
-}
-
-/**
- * Pure. Returns a ready triage result when the comment is a short flirty/complimentary one (or emoji-only)
- * with nothing hostile in it; otherwise null so the model/flag path decides as before.
- */
-export function complimentRule(c: Pick<InboundComment, "text">): TriageResult | null {
-  const t = norm(c.text);
-  if (t === "" || t.length > COMPLIMENT_MAX_CHARS) return null;
-  if (thumbsUpBlocker(t)) return null;
-  let why: string | null = null;
-  if (isEmojiOnly(t)) why = "emoji-only";
-  else {
-    if (wordsOf(t).length > COMPLIMENT_MAX_WORDS) return null;
-    if (COMPLIMENT_PHRASES.some((re) => re.test(t))) why = "compliment phrase";
-    else if (COMPLIMENT_EMOJI.test(t) && wordsOf(t).length <= 2) why = "compliment emoji";
+// ---- tokenising ----
+const FIRE_HEART = "❤‍🔥";
+interface Tokens { words: string[]; emoji: string[]; bad: string | null }
+function tokenise(raw: string): Tokens {
+  let s = raw.normalize("NFC").replace(/[‘’ʼ]/g, "'").toLowerCase();
+  s = s.replace(/❤️?‍🔥/gu, "").replace(/[️\u{1F3FB}-\u{1F3FF}]/gu, "");
+  const words: string[] = [];
+  const emoji: string[] = [];
+  let cur = "";
+  const flush = () => { if (cur) words.push(cur); cur = ""; };
+  for (const ch of s) {
+    if (ch === "") { flush(); emoji.push(FIRE_HEART); }
+    else if (/\p{L}/u.test(ch) || (ch === "'" && cur)) cur += ch;
+    else if (/\p{Extended_Pictographic}/u.test(ch)) { flush(); emoji.push(ch); }
+    else if (/\s/u.test(ch) || /[.,!~*_\-…]/.test(ch)) flush();
+    else return { words, emoji, bad: /\p{N}/u.test(ch) ? "number" : ch === "?" ? "question" : "symbol" };
   }
-  if (!why) return null;
-  return { bucket: "simple_positive", reply: THUMBS_UP, confidence: 1, reasons: [`flirty/complimentary (${why}): thumbs-up`], model: "rules" };
+  flush();
+  return { words: words.map((w) => w.replace(/'+$/, "")), emoji, bad: null };
+}
+
+/** "sooo" → "so", "hottt" → "hot": exact first, then runs of 3+ cut to 2, then all runs cut to 1. */
+function canon(w: string, ok: (x: string) => boolean): string | null {
+  if (ok(w)) return w;
+  const a = w.replace(/(.)\1{2,}/g, "$1$1");
+  if (ok(a)) return a;
+  const b = w.replace(/(.)\1+/g, "$1");
+  return ok(b) ? b : null;
+}
+const isAllowedWord = (w: string) => ADDRESS_WORDS.has(w) || INTENSIFIER_WORDS.has(w) || COMPLIMENT_WORDS.has(w) || w === "af" || w === "looking" || w === "good" || w === "great";
+
+export type ThumbsCheck = { ok: true; why: "emoji-only" | "compliment" } | { ok: false; reason: string };
+
+/** The single source of truth: may this comment get an automatic thumbs-up? Pure. */
+export function thumbsUpCheck(text: string): ThumbsCheck {
+  const raw = text.trim();
+  if (raw === "") return { ok: false, reason: "empty" };
+  if (raw.length > COMPLIMENT_MAX_CHARS) return { ok: false, reason: "too long" };
+  const lower = raw.normalize("NFC").replace(/[‘’ʼ]/g, "'").toLowerCase();
+  if (/\d/.test(lower)) return { ok: false, reason: "number (possible age)" };
+  if (HARD_WORDS.test(lower)) return { ok: false, reason: "blocked word (age, threat, contact, payment, drugs, question or negation)" };
+  const sq = squash(lower);
+  if (SLURS.test(sq) || SLURS.test(squashKeepDouble(lower))) return { ok: false, reason: "slur or violent wording" };
+  const tk = tokenise(raw);
+  if (tk.bad) return { ok: false, reason: `not allowed: ${tk.bad}` };
+  if (raw.includes("‍") && !/❤️?‍🔥/u.test(raw)) return { ok: false, reason: "not allowed: joined emoji" };
+  if (tk.words.length > COMPLIMENT_MAX_WORDS || tk.emoji.length > COMPLIMENT_MAX_EMOJI) return { ok: false, reason: "too long" };
+  if (tk.words.length === 0) {
+    if (tk.emoji.length === 0) return { ok: false, reason: "no content" };
+    return tk.emoji.every((e) => ALL_EMOJI.has(e)) ? { ok: true, why: "emoji-only" } : { ok: false, reason: "emoji not on the allowlist" };
+  }
+  if (!tk.emoji.every((e) => SAFE_EMOJI.has(e))) return { ok: false, reason: "emoji not allowed next to words" };
+  const w: string[] = [];
+  for (const t of tk.words) {
+    const c = canon(t, isAllowedWord);
+    if (c === null) return { ok: false, reason: "word not on the allowlist" };
+    w.push(c);
+  }
+  let compliment = false;
+  for (let i = 0; i < w.length; i++) {
+    const t = w[i]!;
+    const prev = w[i - 1];
+    const next = w[i + 1];
+    if (t === "af") { if (!prev || !COMPLIMENT_WORDS.has(prev)) return { ok: false, reason: "word not on the allowlist" }; }
+    else if (t === "looking") { if (next !== "good" && next !== "great") return { ok: false, reason: "word not on the allowlist" }; compliment = true; }
+    else if (t === "good" || t === "great") { if (prev !== "looking") return { ok: false, reason: "word not on the allowlist" }; }
+    else if (COMPLIMENT_WORDS.has(t)) compliment = true;
+  }
+  return compliment || tk.emoji.length > 0 ? { ok: true, why: "compliment" } : { ok: false, reason: "no compliment" };
+}
+
+/** Why a thumbs-up must NOT be used for this text (null = allowed). postRules uses it for a model-drafted thumbs-up. */
+export const thumbsUpBlocker = (text: string): string | null => {
+  const r = thumbsUpCheck(text);
+  return r.ok ? null : r.reason;
+};
+
+/** Pure. A ready triage result for an allowlisted flirty/complimentary or emoji-only comment; otherwise null (model / flag path as before). */
+export function complimentRule(c: Pick<InboundComment, "text">): TriageResult | null {
+  const r = thumbsUpCheck(c.text);
+  if (!r.ok) return null;
+  return { bucket: "simple_positive", reply: THUMBS_UP, confidence: 1, reasons: [`flirty/complimentary (${r.why}): thumbs-up`], model: "rules" };
 }
 
 /** True when the draft is the fixed thumbs-up (the planner then skips text rotation for it). */

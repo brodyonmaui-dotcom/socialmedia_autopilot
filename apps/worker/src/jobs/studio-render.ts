@@ -25,6 +25,7 @@ import {
   type QaResult,
   withFfmpeg,
 } from "@autopilot/media";
+import { NOT_EXAMPLE_SQL } from "@autopilot/core";
 import { QUEUES } from "../queue.js";
 import { raiseMediaConfigAlert, type Queryable } from "./media-common.js";
 import { fingerprintNewMedia, type Fingerprinter } from "./media-fingerprint.js";
@@ -133,7 +134,12 @@ async function runStudioJob(
   const edl = parsed.edl;
   const ids = [...new Set(edl.clips.map((c) => c.mediaId))];
   const rows = (
-    await d.db.query(`select id, r2_key, pillar, source_path, captured_at from media where id = any($1::uuid[]) and status <> 'archived' and r2_key is not null`, [ids])
+    // F33: never an archived clip or a style example (another creator's video): the render would be postable.
+    await d.db.query(
+      `select id, r2_key, pillar, source_path, captured_at from media m
+        where id = any($1::uuid[]) and status <> 'archived' and lifecycle <> 'archived' and ${NOT_EXAMPLE_SQL("m")} and r2_key is not null`,
+      [ids],
+    )
   ).rows as StudioMedia[];
   const byId = new Map(rows.map((r) => [String(r.id), r]));
   if (ids.some((id) => !byId.get(id)?.r2_key)) return failed("A clip in this edit isn't in the library any more, so it can't be made.");
