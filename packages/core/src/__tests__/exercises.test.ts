@@ -112,3 +112,26 @@ describe("template caption leads (F33)", () => {
     expect(g).toBe(composeTemplateCaption({ group: "gym", platform: "instagram", seed: "s3" }));
   });
 });
+
+describe("style examples and day words (F33 additions)", () => {
+  it("the shared predicate and the pure mirrors: an example is never schedulable or auto-pickable", async () => {
+    const { NOT_EXAMPLE_SQL, isSchedulable, isAutoPickable, isStyleExample } = await import("../lifecycle.js");
+    expect(NOT_EXAMPLE_SQL("x")).toBe("x.example_for is null");
+    expect(NOT_EXAMPLE_SQL()).toBe("m.example_for is null");
+    expect(isSchedulable("final", "ready")).toBe(true);
+    expect(isSchedulable("final", "ready", "gym-edit")).toBe(false);
+    expect(isAutoPickable("final", "ready", null)).toBe(true);
+    expect(isAutoPickable("final", "ready", "workout")).toBe(false);
+    expect(isStyleExample("")).toBe(false);
+  });
+
+  it("a day name from a clip or folder name, training words only", async () => {
+    const { dayNameFromText } = await import("../exercises.js");
+    expect(dayNameFromText("leg day full log.mp4")).toBe("Leg");
+    expect(dayNameFromText("PUSH_DAY_v2.mov")).toBe("Push");
+    expect(dayNameFromText("back and biceps")).toBe("Back & Biceps");
+    expect(dayNameFromText("Upper body 3")).toBe("Upper Body");
+    expect(dayNameFromText("IMG_2201.MOV")).toBeNull();
+    expect(dayNameFromText(null)).toBeNull();
+  });
+});

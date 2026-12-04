@@ -19,9 +19,10 @@ import { exerciseById } from "@autopilot/core";
 
 describe("template ids and options (F33)", () => {
   it("four templates with plain names; options default per template (grade on for gym edit only)", () => {
-    expect(EDIT_TEMPLATES).toEqual(["montage", "gym-edit", "day-breakdown", "split-breakdown"]);
-    expect(TEMPLATE_LABELS).toMatchObject({ "split-breakdown": "Split breakdown", "day-breakdown": "Day breakdown", "gym-edit": "Gym edit", montage: "Beat montage (old)" });
+    expect(EDIT_TEMPLATES).toEqual(["montage", "gym-edit", "day-breakdown", "split-breakdown", "talking"]);
+    expect(TEMPLATE_LABELS).toMatchObject({ "split-breakdown": "Split breakdown", "day-breakdown": "Day breakdown", "gym-edit": "Gym edit", montage: "Beat montage (old)", talking: "Talking (whole take)" });
     expect(isGymTemplate("montage")).toBe(false);
+    expect(isGymTemplate("talking")).toBe(false);
     expect(isGymTemplate("gym-edit")).toBe(true);
     expect(templateKey("day-breakdown")).toBe("template.day-breakdown");
     expect(DEFAULT_TEMPLATE_OPTIONS["gym-edit"]).toMatchObject({ grade: true, lowerThird: false, tiktokDraft: true, music: { mode: "library", soundId: null, volume: 0.8 } });
@@ -39,8 +40,8 @@ describe("template ids and options (F33)", () => {
     expect(templateOptionsOrDefault("gym-edit", null)).toEqual(DEFAULT_TEMPLATE_OPTIONS["gym-edit"]);
   });
 
-  it("daily top-up defaults: day breakdown + gym edit daily, split weekly, no montage", () => {
-    expect(DEFAULT_AUTO_EDIT_DAILY).toEqual({ dayBreakdown: true, gymEdit: true, splitWeekly: true, montage: false });
+  it("daily top-up defaults: day breakdown + gym edit + talking daily, split weekly, no montage", () => {
+    expect(DEFAULT_AUTO_EDIT_DAILY).toEqual({ dayBreakdown: true, gymEdit: true, splitWeekly: true, talking: true, montage: false });
     expect(autoEditDailyOrDefault(null)).toEqual(DEFAULT_AUTO_EDIT_DAILY);
     expect(autoEditDailyOrDefault({ gymEdit: false })).toEqual({ ...DEFAULT_AUTO_EDIT_DAILY, gymEdit: false });
     expect(autoEditDailyOrDefault({ gymEdit: "yes" })).toEqual(DEFAULT_AUTO_EDIT_DAILY);
@@ -82,7 +83,7 @@ describe("template-aware auto-pick (F33, pure)", () => {
   const NOW = new Date("2026-12-03T12:00:00Z");
   const clip = (n: number, at: string, o: Partial<PoolClip> = {}): PoolClip => ({ mediaId: id(n), videoType: "workout", recordedAt: at, name: `IMG_${n}.MOV`, folder: null, durationS: 20, posterKey: null, ...o });
   const facts = (entries: Array<[number, string | null, Partial<PoolFacts>?]>) =>
-    new Map(entries.map(([n, ex, o]) => [id(n), { mediaId: id(n), exercise: ex ? exerciseById(ex) : null, posing: false, reps: 8, bestSetS: 12, effort: 4, measured: true, ...o }] as const));
+    new Map(entries.map(([n, ex, o]) => [id(n), { mediaId: id(n), exercise: ex ? exerciseById(ex) : null, posing: false, reps: 8, bestSetS: 12, effort: 4, measured: true, cuts: null, ...o }] as const));
   /** A session of clips 1 minute apart. */
   const day = (base: number, date: string, exs: string[]) => exs.map((_, k) => clip(base + k, `${date}T15:${String(k).padStart(2, "0")}:00Z`));
 
@@ -154,4 +155,26 @@ describe("template-aware auto-pick (F33, pure)", () => {
     expect(one.requests.map((q) => q.sourceIds)).toEqual([[id(600), id(601), id(604)]]);
     expect(templatePickRequests("gym-edit", sessions, f, { limit: 1, now: NOW, exclude: new Set(s.map((c) => c.mediaId)) }).reason).toMatch(/No gym clips/);
   });
+
+  it("day breakdown: a finished full log (one finished video over 30 s with cuts) is picked on its own when it's the newest footage", () => {
+    const older = day(700, "2026-12-01", ["bench-press", "overhead-press", "lateral-raise", "triceps-pushdown", "cable-fly"]);
+    const log = clip(800, "2026-12-02T18:00:00Z", { role: "final", durationS: 95, name: "leg day log.mp4" });
+    const raw = clip(801, "2026-12-02T19:00:00Z", { role: "raw", durationS: 45 }); // a long raw set is not a log
+    const f = facts([[700, "bench-press"], [701, "overhead-press"], [702, "lateral-raise"], [703, "triceps-pushdown"], [704, "cable-fly"], [800, null, { cuts: 4 }], [801, "squat"]]);
+    const sessions = groupSessions([...older, log, raw], { timeZone: "UTC" });
+    const r = templatePickRequests("day-breakdown", sessions, f, { limit: 1, now: NOW });
+    expect(r.requests).toEqual([expect.objectContaining({ sourceIds: [id(800)], title: "Leg Day", day: "2026-12-02" })]);
+    // A log already measured without internal cuts is not one; then the newest qualifying session wins.
+    const f2 = facts([[700, "bench-press"], [701, "overhead-press"], [702, "lateral-raise"], [703, "triceps-pushdown"], [704, "cable-fly"], [800, null, { cuts: 0 }], [801, "squat"]]);
+    expect(templatePickRequests("day-breakdown", sessions, f2, { limit: 1, now: NOW }).requests[0]).toMatchObject({ day: "2026-12-01", title: "Push Day" });
+  });
+
+  it("gym edit: the newest session's best set first (recency), then older sessions", () => {
+    const old = day(900, "2026-11-28", ["a"]);
+    const recent = day(910, "2026-12-02", ["a"]);
+    const f = facts([[900, "squat", { reps: 10, effort: 9 }], [910, "squat", { reps: 5, effort: 2 }]]);
+    const r = templatePickRequests("gym-edit", groupSessions([...old, ...recent], { timeZone: "UTC" }), f, { limit: 2, now: NOW });
+    expect(r.requests.map((q) => q.sourceIds[0])).toEqual([id(910), id(900)]);
+  });
 });
+

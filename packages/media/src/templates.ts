@@ -17,15 +17,15 @@
  * Every label comes from the exercise vocabulary (@autopilot/core EXERCISES) or the creator's split (place-checked
  * when saved; the worker lints every text again before rendering): never a place.
  */
-import { dayMuscles, dayTitle, inferDay, matchSplitDay, muscleSets, tallyLine, type CaptionTemplateContext, type Exercise, type Muscle } from "@autopilot/core";
+import { dayMuscles, dayNameFromText, dayTitle, inferDay, matchSplitDay, muscleSets, tallyLine, type CaptionTemplateContext, type Exercise, type Muscle } from "@autopilot/core";
 import { allowedSegments, AutoEditPlanError, recordingOrder, type AutoEditClip } from "./autoedit.js";
 import { EDL_LIMITS, parseEdl, type Edl, type EdlClip, type EdlText } from "./edl.js";
 import { seededRandom } from "./edit-hooks.js";
 import { DEFAULT_EDITOR_RULES, mergeRules, type EditorRules } from "./feedback.js";
-import { classifyMotion, repBoundaries, repsIn, stretchPeriod } from "./periodicity.js";
+import { classifyMotion, repBoundaries, repsIn, repStretches, stretchPeriod } from "./periodicity.js";
 import { groupSessions, type PoolClip, type Session } from "./sessions.js";
-import { DEFAULT_TEMPLATE_PARAMS, type GymSplit, type GymTemplate, type TemplateOptions, type TemplateParamsMap } from "./template-settings.js";
-import { clipExercise, posingWindows } from "./vision.js";
+import { bedVolume, DEFAULT_TEMPLATE_PARAMS, type GymSplit, type GymTemplate, type TalkingStyle, type TemplateOptions, type TemplateParamsMap } from "./template-settings.js";
+import { clipExercise, posingWindows, type VisionFrame } from "./vision.js";
 
 const FPS_OUT = EDL_LIMITS.fps;
 /** Skip the first/last 0.3 s of a clip (the tap on the record button) when the clip is long enough. */
@@ -301,7 +301,11 @@ export interface TemplateDayInfo {
 
 /** What a template made, for the Review card, the caption and the preview. Stored in auto_edits.template_info. */
 export interface TemplateInfo {
-  template: GymTemplate;
+  template: GymTemplate | "talking";
+  /** Day breakdown made from one finished full log (the whole video kept, labels laid over it). */
+  mode?: "overlay";
+  /** Talking / overlay: seconds of dead air trimmed at the head and the tail. */
+  trimmedS?: [number, number];
   /** The title on screen ("Push Day", "My 4-Day Workout Split"); null for a gym edit. */
   title: string | null;
   dayName?: string | null;
@@ -324,6 +328,7 @@ export function captionTemplateFor(info: TemplateInfo | null | undefined): Capti
   if (!info) return null;
   if (info.template === "split-breakdown") return { kind: "split-breakdown", days: info.days?.length ?? 0 };
   if (info.template === "day-breakdown") return { kind: "day-breakdown", dayName: info.dayName ?? undefined };
+  if (info.template === "talking") return null; // the usual captions for the type
   return { kind: "gym-edit" };
 }
 
@@ -534,7 +539,7 @@ export function planDayBreakdown(input: DayBreakdownInput): TemplatePlan {
   if (outroPose) markUsed(used, outroPose.f.mediaId, outroPose.w[0], outroPose.w[1]);
   const hookLen = hookPose ? hookPose.w[1] - hookPose.w[0] : D.hookS;
   const outroLen = outroPose ? outroPose.w[1] - outroPose.w[0] : 0;
-  let L = 7;
+  let L = (D.shotS[0] + D.shotS[1]) / 2; // 7 s with the spec's 6–8
   if (hookLen + n * L + outroLen < D.lengthS[0]) L = Math.min(D.shotS[1], (D.lengthS[0] - hookLen - outroLen) / n);
   if (hookLen + n * L + outroLen > D.lengthS[1]) L = Math.max(D.shotS[0], (D.lengthS[1] - hookLen - outroLen) / n);
   const shots: Array<{ mediaId: string; inS: number; outS: number; x?: SessionExercise }> = [];
@@ -738,4 +743,173 @@ export function planTemplate(template: GymTemplate, input: GymEditInput & DayBre
   if (template === "gym-edit") return planGymEdit(input);
   if (template === "day-breakdown") return planDayBreakdown(input);
   return planSplitBreakdown(input);
+}
+
+// ---------- Kept takes: talking (yap/trading) and day-breakdown overlay mode (a finished full log) ----------
+
+/** The most a kept take may run (Instagram Reels and YouTube Shorts take up to 3 minutes; TikTok more). */
+export const KEPT_TAKE_MAX_S = EDL_LIMITS.maxLongDurationS;
+
+/**
+ * In and out points without the dead air at the head and the tail (pure): a silence touching the start (or the end)
+ * is cut down to `keepS`. Nothing else is cut. When trimming would leave under 3 s, the whole take stays.
+ */
+export function trimDeadAir(durationS: number, silences: ReadonlyArray<{ start: number; end: number }>, keepS = 0.3): [number, number] {
+  const end = r3(Math.max(0, durationS - END_SAFETY_S));
+  let inS = 0;
+  let outS = end;
+  const head = silences.find((x) => x.start <= 0.05 && x.end > 0.05);
+  if (head) inS = Math.max(0, head.end - keepS);
+  const tail = [...silences].reverse().find((x) => x.end >= durationS - 0.1 && x.start < durationS - 0.05);
+  if (tail) outS = Math.min(end, tail.start + keepS);
+  if (outS - inS < EDL_LIMITS.minDurationS) return [0, end];
+  return [snap(inS), r3(Math.min(end, snap(outS)))];
+}
+
+const tooLong = (T: number) =>
+  new AutoEditPlanError(
+    `This take runs ${Math.floor(T / 60)}:${String(Math.round(T % 60)).padStart(2, "0")}, longer than the 3 minutes Instagram Reels and YouTube Shorts take. Trim it in Studio first.`,
+  );
+
+export interface TalkingInput {
+  clip: { mediaId: string; durationS: number };
+  /** The take's silent stretches (silence.ts). */
+  silences: ReadonlyArray<{ start: number; end: number }>;
+  style: TalkingStyle;
+  /** The bed the job resolved from style.bed (null = none). */
+  soundId?: string | null;
+  /** A hook line (only drawn with style.hookText). */
+  hook?: string | null;
+  params?: Partial<TemplateParamsMap["talking"]> | null;
+}
+
+/**
+ * Talking (yap / trading, F33): the whole take, dead air trimmed at the head and tail (≤ 0.3 s kept), the voice
+ * polished (EDL audio "voice": highpass, gentle compression, −14 LUFS) and an optional very quiet ambient bed
+ * (style.bedDb under the voice, ducked). No other cuts. Optional hook text at the top, off by default.
+ */
+export function planTalking(input: TalkingInput): TemplatePlan {
+  const P = { ...DEFAULT_TEMPLATE_PARAMS.talking, ...(input.params ?? {}) };
+  const st = input.style;
+  const [inS, outS] = st.trim ? trimDeadAir(input.clip.durationS, input.silences, P.keepSilenceS) : [0, r3(input.clip.durationS - END_SAFETY_S)];
+  const T = r3(outS - inS);
+  if (T > KEPT_TAKE_MAX_S) throw tooLong(T);
+  const texts: EdlText[] = [];
+  const hook = (input.hook ?? "").replace(/\s+/g, " ").trim();
+  if (st.hookText && hook) texts.push(text(hook.slice(0, EDL_LIMITS.maxTextChars), 0, Math.min(3, T), 0.2, 0.065));
+  const sound: Edl["sound"] = st.bed.mode === "library" && input.soundId ? { soundId: input.soundId.toLowerCase(), offsetS: 0, volume: bedVolume(st.bedDb) } : null;
+  const edl = finish({
+    v: 1,
+    fit: "fill",
+    clips: [{ mediaId: input.clip.mediaId.toLowerCase(), inS, outS, speed: 1 }],
+    texts,
+    sound,
+    originalVolume: 1,
+    coverS: r3(Math.min(1, T / 2)),
+    audio: "voice",
+    ...(T > EDL_LIMITS.maxDurationS ? { long: true as const } : {}),
+  });
+  return { edl, info: { template: "talking", title: null, trimmedS: [r3(inS), r3(input.clip.durationS - outS)], durationS: T } };
+}
+
+export interface DayOverlayInput extends Omit<DayBreakdownInput, "clips"> {
+  /** The one finished full log (its motion profile gives the reps per segment). */
+  clip: TemplateClip;
+  /** Its internal hard cuts (silence.ts measureScenes), seconds. */
+  cuts: readonly number[];
+  silences: ReadonlyArray<{ start: number; end: number }>;
+  /** Vision frames at the segments' middles (exercise ids), cached per file; absent = names only. */
+  segmentFrames?: readonly VisionFrame[] | null;
+}
+
+/** A finished log qualifies for overlay mode: one clip over 30 s with at least one internal cut. Pure. */
+export const OVERLAY_MIN_S = 30;
+export function isOverlayCandidate(durationS: number, cuts: readonly number[]): boolean {
+  return durationS > OVERLAY_MIN_S && cuts.some((c) => c > 1 && c < durationS - 1);
+}
+
+/** The middle of each segment between the internal cuts (where the overlay's vision frames are taken). Pure. */
+export function segmentMidpoints(durationS: number, cuts: readonly number[], max = 24): number[] {
+  const pts = [0, ...cuts.filter((c) => c > 0.5 && c < durationS - 0.5), durationS];
+  const mids: number[] = [];
+  for (let i = 1; i < pts.length; i++) mids.push(r3((pts[i - 1]! + pts[i]!) / 2));
+  if (mids.length <= max) return mids;
+  const step = mids.length / max;
+  return Array.from({ length: max }, (_, k) => mids[Math.floor(k * step)]!);
+}
+
+/**
+ * Day breakdown, overlay mode (F33): a finished full workout log with a voiceover stays whole (dead head/tail
+ * trimmed, original audio untouched, no bed): the day's title from frame 0 (until the first internal cut, at most
+ * overlayTitleMaxS) and an exercise label over each internal segment (vision label per segment; S × R only when the
+ * rep rhythm gives R). Up to 180 s (EDL `long`).
+ */
+export function planDayOverlay(input: DayOverlayInput): TemplatePlan {
+  const D = { ...DEFAULT_TEMPLATE_PARAMS["day-breakdown"], ...(input.params as Partial<TemplateParamsMap["day-breakdown"]> | null | undefined) };
+  const o = input.options;
+  const c = input.clip;
+  const fps = c.fps && c.fps > 0 ? c.fps : 10;
+  const [inS, outS] = trimDeadAir(c.durationS, input.silences, 0.3);
+  const T = r3(outS - inS);
+  if (T > KEPT_TAKE_MAX_S) throw tooLong(T);
+  const pts = [inS, ...input.cuts.filter((x) => x > inS + 0.5 && x < outS - 0.5), outS];
+  if (pts.length < 3) throw new AutoEditPlanError("This video has no cuts between exercises, so there's nothing to label. Make a day breakdown from the separate clips instead.");
+  // Per segment: its exercise (the frames inside it) and its reps (the longest clean stretch's rhythm).
+  const segs = pts.slice(1).map((b, i) => {
+    const a = pts[i]!;
+    const ex = clipExercise((input.segmentFrames ?? []).filter((f) => f.t >= a && f.t < b));
+    const i0 = Math.max(0, Math.floor(a * fps));
+    const i1 = Math.min(c.motion.length, Math.ceil(b * fps));
+    const st = i1 - i0 > 2 * fps ? repStretches(c.motion.slice(i0, i1), fps).filter((x) => x.reps != null) : [];
+    const longest = [...st].sort((x, y) => y.b - y.a - (x.b - x.a))[0];
+    return { a, b, ex, reps: longest?.reps ?? null };
+  });
+  // Consecutive segments of the same exercise share one label; S = its segments (sets), R = their median reps.
+  const per = new Map<string, { ex: Exercise; sets: number; reps: number[] }>();
+  for (const sg of segs) {
+    if (!sg.ex) continue;
+    const cur = per.get(sg.ex.id) ?? { ex: sg.ex, sets: 0, reps: [] };
+    cur.sets++;
+    if (sg.reps != null && sg.reps >= 1 && sg.reps <= 30) cur.reps.push(sg.reps);
+    per.set(sg.ex.id, cur);
+  }
+  const spans: Array<{ a: number; b: number; ex: Exercise }> = [];
+  for (const sg of segs) {
+    if (!sg.ex) continue;
+    const last = spans[spans.length - 1];
+    if (last && last.ex.id === sg.ex.id && Math.abs(last.b - sg.a) < 1e-6) last.b = sg.b;
+    else spans.push({ a: sg.a, b: sg.b, ex: sg.ex });
+  }
+  const sets = [...per.values()].map((x) => ({ id: x.ex.id, sets: x.sets }));
+  const named = sets.length ? dayNameFor(sets, input.split) : null;
+  const dayName = named?.name ?? dayNameFromText(c.name) ?? dayNameFromText(c.folder);
+  const title = dayName ? dayTitle(dayName) : "Full Workout";
+  const firstCut = r3(pts[1]! - inS);
+  const texts: EdlText[] = [text(title, 0, Math.min(firstCut, D.overlayTitleMaxS, T), D.titleY, TEMPLATE_TEXT.dayTitle.size)];
+  if (o.subtitle && dayName) texts.push(text("Full Workout", 0, Math.min(firstCut, D.overlayTitleMaxS, T), r3(D.titleY + (TEMPLATE_TEXT.daySubtitle.y - TEMPLATE_TEXT.dayTitle.y)), TEMPLATE_TEXT.daySubtitle.size));
+  const exercises: TemplateExerciseInfo[] = [];
+  for (const sp of spans.slice(0, EDL_LIMITS.maxTexts - texts.length)) {
+    const x = per.get(sp.ex.id)!;
+    const R = x.reps.length ? [...x.reps].sort((p, q) => p - q)[Math.floor((x.reps.length - 1) / 2)]! : null;
+    const label = exerciseLabel(sp.ex.name, x.sets, R, o.setsReps);
+    const start = r3(sp.a - inS);
+    const end = r3(sp.b - inS);
+    texts.push(text(label, Math.min(end - 0.1, start + D.labelDelayS), end, D.labelY, TEMPLATE_TEXT.dayLabel.size));
+    if (!exercises.some((e) => e.id === sp.ex.id)) exercises.push({ id: sp.ex.id, name: sp.ex.name, sets: x.sets, reps: R, label });
+  }
+  const edl = finish({
+    v: 1,
+    fit: "fill",
+    clips: [{ mediaId: c.mediaId.toLowerCase(), inS, outS, speed: 1 }],
+    texts,
+    sound: null,
+    originalVolume: 1,
+    coverS: r3(Math.min(1, T / 2)),
+    long: true,
+    ...(o.grade ? { grade: "moody" as const } : {}),
+  });
+  return {
+    edl,
+    info: { template: "day-breakdown", mode: "overlay", title, dayName: dayName ?? null, muscles: named?.muscles ?? [], exercises, trimmedS: [r3(inS), r3(c.durationS - outS)], durationS: T },
+  };
 }

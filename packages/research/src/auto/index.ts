@@ -13,3 +13,4 @@ export * from "./fixture.js";
 export * from "./style-ai.js";
 export * from "./feedback-ai.js";
 export * from "./vision-ai.js";
+export * from "./frame-text-ai.js";

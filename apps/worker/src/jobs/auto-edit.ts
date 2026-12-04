@@ -26,6 +26,26 @@ import { extname, join } from "node:path";
 import {
   analyzeSoundBeats,
   analyzeSoundDrop,
+  asSceneMap,
+  asSilenceMap,
+  claimTemplateLearn,
+  finishTemplateLearn,
+  getTalkingStyle,
+  getTemplateParams,
+  isOverlayCandidate,
+  measureScenes,
+  measureSilences,
+  planDayOverlay,
+  planTalking,
+  proposeTemplateParams,
+  segmentMidpoints,
+  talkingStyleOrDefault,
+  templateMeasurement,
+  templateParamsDiff,
+  textFrameTimes,
+  type FrameTexts,
+  type SceneMap,
+  type SilenceMap,
   asBeatGrid,
   asMotionProfile,
   asSoundDrop,
@@ -93,7 +113,7 @@ import {
   type VisionFrameImage,
   type VisionLabels,
 } from "@autopilot/media";
-import { describeLearnedStyle, labelVisionFrames, lintText, type StyleAiDeps } from "@autopilot/research";
+import { describeLearnedStyle, labelVisionFrames, lintText, readFrameTexts, type StyleAiDeps } from "@autopilot/research";
 import { QUEUES } from "../queue.js";
 import { raiseMediaConfigAlert, type Queryable } from "./media-common.js";
 import { fingerprintNewMedia, type Fingerprinter } from "./media-fingerprint.js";
@@ -117,10 +137,14 @@ export interface AutoEditRunner {
   qa(path: string): Promise<QaResult>;
   poster(path: string, jpg: string, opts: { durationS: number; coverS: number | null }): Promise<void>;
   example(path: string): Promise<ExampleMeasurement>;
-  /** F31: six 360 px frames for the vision labels (default: grabVisionFrames). */
-  frames?(path: string, durationS: number, dir: string): Promise<VisionFrameImage[]>;
+  /** F31: six 360 px frames for the vision labels (default: grabVisionFrames); F33: at given times. */
+  frames?(path: string, durationS: number, dir: string, times?: number[]): Promise<VisionFrameImage[]>;
   /** F33: the sound's drop (default: analyzeSoundDrop). */
   drop?(path: string): Promise<SoundDrop>;
+  /** F33: a kept take's silent stretches (talking, overlay; default: measureSilences). */
+  silences?(path: string): Promise<{ durationS: number; silences: Array<{ start: number; end: number }> }>;
+  /** F33: a finished log's internal hard cuts (default: measureScenes). */
+  scenes?(path: string): Promise<{ cuts: number[] }>;
 }
 
 export const ffmpegAutoEditRunner: AutoEditRunner = {
@@ -130,8 +154,10 @@ export const ffmpegAutoEditRunner: AutoEditRunner = {
   qa: (p) => runQa(p),
   poster: (p, jpg, opts) => makeCoverPoster(p, jpg, opts),
   example: (p) => measureExample(p),
-  frames: (p, d, dir) => grabVisionFrames(p, d, dir),
+  frames: (p, d, dir, times) => grabVisionFrames(p, d, dir, { times }),
   drop: (p) => analyzeSoundDrop(p),
+  silences: (p) => measureSilences(p),
+  scenes: (p) => measureScenes(p),
 };
 
 export interface AutoEditDeps {
@@ -290,7 +316,7 @@ export async function labelPoolVisionOnce(d: AutoEditDeps, max = d.visionPerTick
   if (!types.includes("workout") && (await templatesWanted(d.db))) types.push("workout");
   if (!types.length) return 0;
   if (!(await (d.hasFfmpeg ?? (() => hasBinary("ffmpeg")))())) return 0;
-  const pool = (await loadAutoEditPool(d.db, { onlyIds: d.onlyIds, template: types.includes("workout") ? "day-breakdown" : "montage" })).filter((c) => c.videoType && types.includes(c.videoType));
+  const pool = (await loadAutoEditPool(d.db, { onlyIds: d.onlyIds, template: types.includes("workout") ? "day-breakdown" : "montage" })).filter((c) => c.videoType && (types as string[]).includes(c.videoType));
   if (!pool.length) return 0;
   const { rows } = await d.db.query(
     `select m.id, m.r2_key, m.duration_s from media m
@@ -378,6 +404,71 @@ async function soundDrop(d: AutoEditDeps, sound: { id: string; beat_drop?: unkno
     (d.log ?? console.log)(`[auto-edit] drop not measured for sound ${String(sound.id).slice(0, 8)}: ${err instanceof FixError ? err.message : "error"}`);
     return null;
   }
+}
+
+/** Merges one key into the clip's newest analysis row (its other fields kept), else a new row. */
+async function storeSummary(db: Queryable, mediaId: string, field: "silence" | "scenes" | "vision_segments", value: unknown, model: string): Promise<void> {
+  const upd = await db.query(
+    `update media_analysis set summary = coalesce(summary, '{}'::jsonb) || jsonb_build_object($3::text, $2::jsonb)
+      where id = (select id from media_analysis where media_id = $1 order by created_at desc limit 1) returning id`,
+    [mediaId, JSON.stringify(value), field],
+  );
+  if (!upd.rows.length) await db.query(`insert into media_analysis (media_id, summary, model) values ($1, jsonb_build_object($3::text, $2::jsonb), $4)`, [mediaId, JSON.stringify(value), field, model]);
+}
+async function cachedSummary(db: Queryable, mediaId: string, field: string): Promise<unknown> {
+  const { rows } = await db.query(`select summary->$2 as v from media_analysis where media_id = $1 and summary ? $2 order by created_at desc limit 1`, [mediaId, field]);
+  return rows[0]?.v;
+}
+
+/** F33: a kept take's silences, cached per file (media_analysis.summary.silence). */
+async function takeSilences(d: AutoEditDeps, clip: { id: string; r2Key: string }, path: () => Promise<string>): Promise<SilenceMap> {
+  const hit = asSilenceMap(await cachedSummary(d.db, clip.id, "silence"), clip.r2Key);
+  if (hit) return hit;
+  const runner = d.runner ?? ffmpegAutoEditRunner;
+  const p = await path();
+  const m = await withFfmpeg("background", () => (runner.silences ?? ffmpegAutoEditRunner.silences!)(p));
+  const map: SilenceMap = { v: 1, key: clip.r2Key, durationS: m.durationS, silences: m.silences };
+  await storeSummary(d.db, clip.id, "silence", map, "ffmpeg-silence");
+  return map;
+}
+
+/** F33: a finished log's internal cuts, cached per file (media_analysis.summary.scenes). */
+async function takeScenes(d: AutoEditDeps, clip: { id: string; r2Key: string }, path: () => Promise<string>): Promise<SceneMap> {
+  const hit = asSceneMap(await cachedSummary(d.db, clip.id, "scenes"), clip.r2Key);
+  if (hit) return hit;
+  const runner = d.runner ?? ffmpegAutoEditRunner;
+  const p = await path();
+  const m = await withFfmpeg("background", () => (runner.scenes ?? ffmpegAutoEditRunner.scenes!)(p));
+  const map: SceneMap = { v: 1, key: clip.r2Key, cuts: m.cuts };
+  await storeSummary(d.db, clip.id, "scenes", map, "ffmpeg-scdet");
+  return map;
+}
+
+/**
+ * F33 overlay mode: a vision label per segment of a finished log (one frame at each segment's middle), cached per
+ * file and cut list (media_analysis.summary.vision_segments). Without the key only what's cached; null = none.
+ */
+async function segmentLabels(d: AutoEditDeps, clip: { id: string; r2Key: string; durationS: number }, cuts: number[], path: () => Promise<string>, dir: string): Promise<VisionFrame[] | null> {
+  const raw = await cachedSummary(d.db, clip.id, "vision_segments");
+  const hit = asVisionLabels(raw, clip.r2Key);
+  if (hit && JSON.stringify((raw as { cuts?: unknown }).cuts) === JSON.stringify(cuts)) return hit.frames;
+  if (!d.anthropicKey) return null;
+  const runner = d.runner ?? ffmpegAutoEditRunner;
+  const times = segmentMidpoints(clip.durationS, cuts);
+  let images: VisionFrameImage[];
+  try {
+    const p = await path();
+    images = await withFfmpeg("background", () => (runner.frames ?? ffmpegAutoEditRunner.frames!)(p, clip.durationS, dir, times));
+  } catch (err) {
+    if (err instanceof FixError && err.code === "ffmpeg-missing") throw err;
+    return null;
+  }
+  const now = d.now?.() ?? new Date();
+  const r = await labelVisionFrames(images, { apiKey: d.anthropicKey, db: d.db as never, now, client: d.aiClient, blocklist: d.blocklist, log: d.log });
+  if (!r.ok && r.reason !== "invalid") return null;
+  const labels = { v: VISION_VERSION, key: clip.r2Key, model: r.ok ? r.model : "claude-haiku-5-5", costCents: r.costCents, frames: r.ok ? r.frames : [], at: now.toISOString(), cuts };
+  await storeSummary(d.db, clip.id, "vision_segments", labels, labels.model);
+  return labels.frames;
 }
 
 /** A hook line from a source's analysis (S2, when present) that passes the caption lint; else null. */
@@ -493,10 +584,13 @@ async function makeEdit(d: AutoEditDeps, job: Job, failed: (reason: string) => P
   const log = d.log ?? ((l: string) => console.log(l));
   const runner = d.runner ?? ffmpegAutoEditRunner;
   const storage = d.storage!;
-  const style = styleOrDefault(job.video_type, job.style);
+  const template: EditTemplate = job.template;
+  const talking = template === "talking";
+  // Talking requests carry a TalkingStyle (talking_style.<type>), the others an EditStyle.
+  const style = styleOrDefault(talking ? "workout" : job.video_type, job.style);
+  const talkStyle = talking ? talkingStyleOrDefault(job.style) : null;
   // Requests queued before 0022 carry no rules: none.
   const rules: EditorRules = rulesOrDefault(job.rules);
-  const template: EditTemplate = job.template;
   const gym: GymTemplate | null = isGymTemplate(template) ? template : null;
   const options = gym ? templateOptionsOrDefault(gym, job.template_options) : null;
   const ids = [...new Set(job.source_ids.map(String))];
@@ -523,9 +617,9 @@ async function makeEdit(d: AutoEditDeps, job: Job, failed: (reason: string) => P
       return local.get(s.id)!;
     };
 
-    // 1–2. Motion profiles (cached per clip; measured once under the gate).
+    // 1–2. Motion profiles (cached per clip; measured once under the gate). A talking take needs none.
     const clips = [];
-    for (const s of sources) {
+    for (const s of talking ? [] : sources) {
       let prof = await cachedMotion(d.db, s.id);
       if (!prof) {
         const p = await fetchClip(s);
@@ -552,8 +646,30 @@ async function makeEdit(d: AutoEditDeps, job: Job, failed: (reason: string) => P
       } satisfies TemplateClip);
     }
 
-    // The bed and its beats (cached on the sound). F33: a template's bed comes from its options; no beat sync.
-    const sound = await resolveSound(d.db, options ? options.music : style.music, job.seed);
+    // F33 overlay mode: a day breakdown of ONE finished log (> 30 s with internal cuts) keeps the whole video.
+    let overlay: { cuts: number[]; silences: SilenceMap; frames: VisionFrame[] | null } | null = null;
+    if (gym === "day-breakdown" && clips.length === 1 && clips[0]!.durationS > 30) {
+      const s0 = sources[0]!;
+      const sc = await takeScenes(d, { id: s0.id, r2Key: s0.r2_key }, () => fetchClip(s0));
+      if (isOverlayCandidate(clips[0]!.durationS, sc.cuts)) {
+        const sil = await takeSilences(d, { id: s0.id, r2Key: s0.r2_key }, () => fetchClip(s0));
+        const frames = await segmentLabels(d, { id: s0.id, r2Key: s0.r2_key, durationS: clips[0]!.durationS }, sc.cuts, () => fetchClip(s0), tmp);
+        overlay = { cuts: sc.cuts, silences: sil, frames };
+      }
+    }
+
+    // The bed and its beats (cached on the sound). F33: a template's bed comes from its options (a talking take's
+    // from its style; a finished log keeps its own sound); no beat sync.
+    const music: StyleMusic = talkStyle
+      ? talkStyle.bed.mode === "library"
+        ? { mode: "library", soundId: talkStyle.bed.soundId, volume: 1 }
+        : { mode: "none" }
+      : overlay
+        ? { mode: "none" }
+        : options
+          ? options.music
+          : style.music;
+    const sound = await resolveSound(d.db, music, job.seed);
     let soundPath: string | undefined;
     let beats: number[] | null = null;
     if (sound) {
@@ -573,7 +689,32 @@ async function makeEdit(d: AutoEditDeps, job: Job, failed: (reason: string) => P
     // 3. Plan (F33: a template's planner; the montage as before).
     let edl: Edl;
     let info: TemplateInfo | null = null;
-    if (gym && options) {
+    if (talking && talkStyle) {
+      // F33 talking: the whole take (the first source; others go back to the pool), dead air trimmed, voice polished.
+      const s0 = sources[0]!;
+      const sil = talkStyle.trim ? await takeSilences(d, { id: s0.id, r2Key: s0.r2_key }, () => fetchClip(s0)) : null;
+      const dur = Number(s0.duration_s);
+      const durationS = Number.isFinite(dur) && dur > 0 ? dur : (sil?.durationS ?? 0);
+      const hook = talkStyle.hookText ? await analysisHook(d.db, [s0.id], d.blocklist ?? []) : null;
+      const plan = planTalking({ clip: { mediaId: s0.id, durationS }, silences: sil?.silences ?? [], style: talkStyle, soundId: sound ? String(sound.id) : null, hook, params: await getTemplateParams(d.db, "talking") });
+      edl = plan.edl;
+      info = plan.info;
+    } else if (gym === "day-breakdown" && options && overlay) {
+      const plan = planDayOverlay({
+        clip: clips[0]!,
+        cuts: overlay.cuts,
+        silences: overlay.silences.silences,
+        segmentFrames: overlay.frames,
+        options,
+        rules,
+        seed: job.seed,
+        split: await getGymSplit(d.db),
+        params: await getTemplateParams(d.db, "day-breakdown"),
+      });
+      const safe = plan.edl.texts.filter((t) => !lintText({ text: t.text.replace(/\n/g, " "), kind: "caption", blocklist: d.blocklist ?? [] }).issues.some((i) => i.rule.startsWith("privacy.")));
+      edl = { ...plan.edl, texts: safe };
+      info = plan.info;
+    } else if (gym && options) {
       const drop = gym === "gym-edit" && sound && soundPath ? await soundDrop(d, sound, soundPath) : null;
       const timeZone = d.timeZone ?? (d.env ?? process.env).TZ_CREATOR;
       const sessions = gym === "gym-edit" ? [] : templateSessions(clips, { timeZone });
@@ -594,6 +735,7 @@ async function makeEdit(d: AutoEditDeps, job: Job, failed: (reason: string) => P
       }
       const planInput = {
         options,
+        params: await getTemplateParams(d.db, gym),
         soundId: sound ? String(sound.id) : null,
         rules,
         seed: job.seed,
@@ -655,12 +797,12 @@ async function makeEdit(d: AutoEditDeps, job: Job, failed: (reason: string) => P
     const row = await inTransaction(d.db, async (q) => {
       const m = await insertMediaRow(q, {
         contentHash: hash,
-        sourcePath: gym ? `${job.video_type}-${gym}-${job.id.slice(0, 8)}.mp4` : `${job.video_type}-auto-${job.id.slice(0, 8)}.mp4`,
+        sourcePath: gym || talking ? `${job.video_type}-${template}-${job.id.slice(0, 8)}.mp4` : `${job.video_type}-auto-${job.id.slice(0, 8)}.mp4`,
         r2Key: key,
         durationS,
         width: qa.probe?.width ?? r.after.width,
         height: qa.probe?.height ?? r.after.height,
-        pillar: first.pillar ?? "gym",
+        pillar: first.pillar ?? (talking ? null : "gym"),
         qa,
         capturedAt: first.captured_at ? new Date(first.captured_at).toISOString() : null,
         posterKey,
@@ -744,6 +886,62 @@ export async function runStyleLearnOnce(d: AutoEditDeps): Promise<StyleLearnOutc
   }
 }
 
+export type TemplateLearnOutcome = { kind: "idle" } | { kind: "done"; template: string; changes: number } | { kind: "failed"; template: string; reason: string };
+
+/**
+ * F33: one "learn a template from examples" request: each example (another creator's video, marked and archived)
+ * measured under the gate (length, cuts → shot lengths, music vs voice), plus (only with ANTHROPIC_API_KEY) where its
+ * text sits, read by Haiku from frames at the cuts; then bounded template parameters are proposed with a diff.
+ */
+export async function runTemplateLearnOnce(d: AutoEditDeps): Promise<TemplateLearnOutcome> {
+  const claimed = await claimTemplateLearn(d.db);
+  if (!claimed) return { kind: "idle" };
+  const template = claimed.template;
+  const now = d.now?.() ?? new Date();
+  const failWith = async (reason: string): Promise<TemplateLearnOutcome> => {
+    await finishTemplateLearn(d.db, claimed, { status: "failed", error: reason }, now);
+    return { kind: "failed", template, reason };
+  };
+  if (!d.storage) return failWith(AUTO_EDIT_STORAGE_MISSING);
+  if (!(await (d.hasFfmpeg ?? (() => hasBinary("ffmpeg")))())) return failWith(FFMPEG_MISSING_MESSAGE);
+  const runner = d.runner ?? ffmpegAutoEditRunner;
+  const { rows } = await d.db.query(`select id, r2_key from media where id = any($1::uuid[]) and coalesce(r2_key, '') <> '' and example_for is not null`, [claimed.exampleIds]);
+  if (!rows.length) return failWith("The example videos aren't in the library any more. Upload them again.");
+  const tmp = (d.tmpDir ?? (() => mkdtempSync(join(tmpdir(), "autopilot-templatelearn-"))))();
+  try {
+    const ms: ExampleMeasurement[] = [];
+    const texts: Array<FrameTexts[] | null> = [];
+    for (const [i, r] of (rows as Array<{ id: string; r2_key: string }>).entries()) {
+      const p = join(tmp, `example-${i}${extname(r.r2_key) || ".mp4"}`);
+      await d.storage.download(r.r2_key, p);
+      const m = await withFfmpeg("background", () => runner.example(p));
+      ms.push(m);
+      let read: FrameTexts[] | null = null;
+      if (d.anthropicKey && runner.frames) {
+        try {
+          const imgs = await withFfmpeg("background", () => runner.frames!(p, m.durationS, tmp, textFrameTimes(m)));
+          const res = await readFrameTexts(imgs, { apiKey: d.anthropicKey, db: d.db as never, now, client: d.aiClient, log: d.log });
+          read = res.ok ? res.frames : null;
+        } catch (err) {
+          if (err instanceof FixError && err.code === "ffmpeg-missing") throw err;
+        }
+      }
+      texts.push(read);
+    }
+    const measured = templateMeasurement(ms, texts);
+    const current = await getTemplateParams(d.db, template);
+    const proposed = proposeTemplateParams(template, current, measured);
+    const changes = templateParamsDiff(template, current, proposed);
+    await finishTemplateLearn(d.db, claimed, { status: "done", proposed, changes, measured, error: undefined }, now);
+    (d.log ?? console.log)(`[auto-edit] learned ${template} parameters from ${ms.length} example(s): ${changes.length} change(s)`);
+    return { kind: "done", template, changes: changes.length };
+  } catch (err) {
+    return failWith(err instanceof FixError ? err.message : "The examples couldn't be measured (storage or processing error).");
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
 /** One tick: every queued edit (up to DRAIN_MAX), then one learn request, then a few pool clips' vision labels. */
 export async function drainAutoEdits(d: AutoEditDeps): Promise<{ done: number; failed: number; learned: number; labelled: number }> {
   const s = { done: 0, failed: 0, learned: 0, labelled: 0 };
@@ -758,6 +956,8 @@ export async function drainAutoEdits(d: AutoEditDeps): Promise<{ done: number; f
   }
   const l = await runStyleLearnOnce(d);
   if (l.kind !== "idle") s.learned++;
+  const tl = await runTemplateLearnOnce(d);
+  if (tl.kind !== "idle") s.learned++;
   // Only when nothing was waiting: an edit never waits behind background labelling.
   if (s.done + s.failed === 0) s.labelled = await labelPoolVisionOnce(d).catch(() => 0);
   return s;
@@ -775,7 +975,7 @@ export interface AutoEditPlanResult {
   byTemplate?: Partial<Record<EditTemplate, number>>;
 }
 
-const SHORT: Record<EditTemplate, string> = { "day-breakdown": "day", "gym-edit": "gym", "split-breakdown": "split", montage: "montage" };
+const SHORT: Record<EditTemplate, string> = { "day-breakdown": "day", "gym-edit": "gym", "split-breakdown": "split", montage: "montage", talking: "talking" };
 
 export function formatAutoEditPlanLine(r: AutoEditPlanResult): string {
   const per = Object.entries(r.byTemplate ?? {})
@@ -797,8 +997,9 @@ async function madeWithin(db: Queryable, template: EditTemplate, hours: number, 
 /**
  * The daily top-up (03:30). While Review + Ready (+ edits being made) hold fewer videos than auto_edit_min_queue
  * (0 = off), it queues what settings auto_edit_daily asks for (F33 defaults): 1 day breakdown and 1 gym edit a day when
- * there is footage (the gym edit avoids the day breakdown's best set per exercise), a split breakdown once a week;
- * then, only with `montage` on, F27 montages up to the target. Never schedules or approves anything.
+ * there is footage (the gym edit avoids the day breakdown's best set per exercise), a split breakdown once a week, 1
+ * talking edit a day when a yap/trading take waits; then, only with `montage` on, F27 montages up to the target.
+ * Every auto-pick prefers the newest footage. Never schedules or approves anything.
  */
 export async function runAutoEditPlanOnce(db: Queryable, opts: { timeZone?: string; log?: (l: string) => void; onlyIds?: string[]; now?: Date } = {}): Promise<AutoEditPlanResult> {
   const min = await getAutoEditMinQueue(db);
@@ -824,6 +1025,7 @@ export async function runAutoEditPlanOnce(db: Queryable, opts: { timeZone?: stri
   if (daily.dayBreakdown && !(await madeWithin(db, "day-breakdown", 20, "top-up"))) queued += await run("day-breakdown");
   if (daily.gymEdit && !(await madeWithin(db, "gym-edit", 20, "top-up"))) queued += await run("gym-edit", { limit: 1, exclude: new Set(taken) });
   if (daily.splitWeekly && !(await madeWithin(db, "split-breakdown", 7 * 24))) queued += await run("split-breakdown");
+  if (daily.talking && !(await madeWithin(db, "talking", 20, "top-up"))) queued += await run("talking", { limit: 1 });
   if (daily.montage && have + queued < min) queued += await run("montage", { limit: min - have - queued });
   return { min, have, queued, skipped: queued ? null : "no-clips", byTemplate };
 }

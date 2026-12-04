@@ -23,12 +23,25 @@ import {
   type FeedbackContext,
   type FeedbackInterpretation,
 } from "./feedback.js";
-import { autoPickRequests, groupSessions, isAutoEditSource, loadAutoEditPool, templateSourceLifecycles, type AutoPickRequest, type PoolClip, type AutoEditDb } from "./sessions.js";
+import { autoPickRequests, groupSessions, isAutoEditSource, loadAutoEditPool, localDay, templateSourceLifecycles, type AutoPickRequest, type PoolClip, type AutoEditDb } from "./sessions.js";
 import { isStyleType, parseStyle, styleDiff, styleKey, styleOrDefault, type EditStyle, type StyleChange, type StyleType } from "./style.js";
 import type { StyleMeasurement } from "./style-learn.js";
 import {
   AUTO_EDIT_DAILY_KEY,
   AutoEditDailySchema,
+  clampTemplateParams,
+  isLearnableTemplate,
+  isTalkingType,
+  parseTalkingStyle,
+  talkingStyleKey,
+  talkingStyleOrDefault,
+  templateParamsDiff,
+  templateParamsKey,
+  templateParamsOrDefault,
+  type LearnableTemplate,
+  type TalkingStyle,
+  type TalkingType,
+  type TemplateParamsMap,
   autoEditDailyOrDefault,
   GYM_SPLIT_KEY,
   gymSplitOrEmpty,
@@ -47,6 +60,7 @@ import {
 } from "./template-settings.js";
 import { captionTemplateFor, type TemplateInfo } from "./templates.js";
 import { loadPoolFacts, templatePickRequests, type TemplatePickDay, type TemplatePickExercise } from "./templates-pick.js";
+import type { TemplateMeasurement } from "./template-learn.js";
 import type { CaptionTemplateContext } from "@autopilot/core";
 
 export type { AutoEditDb } from "./sessions.js";
@@ -133,7 +147,8 @@ export async function setAutoEditMinQueue(db: AutoEditDb, n: number): Promise<{ 
 // ---------- Requests ----------
 
 export interface QueueAutoEditInput {
-  videoType: StyleType;
+  /** Workout/physique; F33 talking: yap/trading. */
+  videoType: StyleType | TalkingType;
   sourceIds: string[];
   origin?: AutoEditOrigin;
   seed?: number;
@@ -150,6 +165,8 @@ export interface QueueAutoEditInput {
   template?: EditTemplate;
   /** F33: the template's options for this request. Default: the saved ones (settings template.<id>). */
   templateOptions?: TemplateOptions;
+  /** F33 talking: the style for this request. Default: the saved one (settings talking_style.<type>). */
+  talkingStyle?: TalkingStyle;
 }
 
 export type QueueResult = { ok: true; id: string; existing: boolean } | { ok: false; error: string };
@@ -163,8 +180,11 @@ export type QueueResult = { ok: true; id: string; existing: boolean } | { ok: fa
 export async function queueAutoEdit(db: AutoEditDb, input: QueueAutoEditInput): Promise<QueueResult> {
   const template: EditTemplate = input.template ?? "montage";
   if (!isEditTemplate(template)) return { ok: false, error: "Pick a template from the list." };
+  const talking = template === "talking";
+  if (talking && !isTalkingType(input.videoType)) return { ok: false, error: "Talking edits are made from Yap and Trading takes." };
+  if (!talking && isTalkingType(input.videoType)) return { ok: false, error: "Yap and Trading takes are made with the Talking template." };
   if (isGymTemplate(template) && input.videoType !== "workout") return { ok: false, error: `${TEMPLATE_LABELS[template]} edits are made from Workout clips.` };
-  if (!isStyleType(input.videoType)) return { ok: false, error: "Auto edits are for Workout and Physique videos." };
+  if (!talking && !isStyleType(input.videoType)) return { ok: false, error: "Auto edits are for Workout and Physique videos." };
   const ids = [...new Set((input.sourceIds ?? []).map((s) => String(s).toLowerCase()))];
   if (!ids.length) return { ok: false, error: "Pick at least one clip." };
   if (ids.length > AUTO_EDIT_MAX_SOURCES) return { ok: false, error: `Pick at most ${AUTO_EDIT_MAX_SOURCES} clips.` };
@@ -174,10 +194,11 @@ export async function queueAutoEdit(db: AutoEditDb, input: QueueAutoEditInput): 
   for (const id of ids) {
     const r = byId.get(id);
     if (!r || r.status === "archived" || !r.r2_key) return { ok: false, error: "A clip you picked isn't in the library any more." };
-    if (r.example_for) return { ok: false, error: "A clip you picked is a style example, not your footage." };
+    if (r.example_for) return { ok: false, error: "A clip you picked is a style example (another creator's video), never footage." };
     if (r.lifecycle === "ready") return { ok: false, error: "A clip you picked is filed Ready to post (a finished video), so it isn't used as footage." };
     if (!templateSourceLifecycles(template).includes(String(r.lifecycle))) return { ok: false, error: `A clip you picked is ${String(r.lifecycle)}, so it can't be edited again.` };
-    if (r.video_type === "yap" || r.video_type === "trading") return { ok: false, error: `A clip you picked is typed ${r.video_type === "yap" ? "Yap" : "Trading"}, not gym footage.` };
+    if (!talking && (r.video_type === "yap" || r.video_type === "trading")) return { ok: false, error: `A clip you picked is typed ${r.video_type === "yap" ? "Yap" : "Trading"}, not gym footage.` };
+    if (talking && r.video_type !== input.videoType) return { ok: false, error: `A clip you picked isn't typed ${input.videoType === "yap" ? "Yap" : "Trading"}. Set its type in Sort your library first.` };
     if (!isAutoEditSource({ role: r.role, lifecycle: r.lifecycle, videoType: r.video_type }, template))
       return { ok: false, error: "A clip you picked is a finished video without a Workout or Physique type. Set its type in Sort your library first." };
   }
@@ -188,20 +209,26 @@ export async function queueAutoEdit(db: AutoEditDb, input: QueueAutoEditInput): 
     [input.videoType, ids, input.replaces ?? null, template],
   );
   if (same.rows[0]) return { ok: true, id: String(same.rows[0].id), existing: true };
-  let style: EditStyle;
-  if (input.style) {
+  let style: EditStyle | TalkingStyle;
+  if (talking) {
+    if (input.talkingStyle) {
+      const p = parseTalkingStyle(input.talkingStyle);
+      if (!p.ok) return p;
+      style = p.style;
+    } else style = await getTalkingStyle(db, input.videoType as TalkingType);
+  } else if (input.style) {
     const p = parseStyle(input.style);
     if (!p.ok) return p;
     if (p.style.type !== input.videoType) return { ok: false, error: "This style belongs to the other video type." };
     style = p.style;
-  } else style = await getStyle(db, input.videoType);
+  } else style = await getStyle(db, input.videoType as StyleType);
   const seed = Number.isInteger(input.seed) && input.seed! > 0 ? input.seed! : newSeed();
   let rules: EditorRules;
   if (input.rules) {
     const r = parseEditorRules(input.rules);
     if (!r.ok) return r;
     rules = r.rules;
-  } else rules = await getEditorRules(db, input.videoType);
+  } else rules = talking ? rulesOrDefault(null) : await getEditorRules(db, input.videoType as StyleType);
   const feedback = typeof input.feedback === "string" && input.feedback.trim() ? input.feedback.trim().slice(0, 500) : null;
   let options: TemplateOptions | null = null;
   if (isGymTemplate(template)) {
@@ -267,6 +294,13 @@ export interface AutoPickOptions {
   exclude?: ReadonlySet<string>;
 }
 
+/** Talking auto-pick (F33): one edit per waiting yap/trading take, newest footage first. */
+async function talkingRequests(db: AutoEditDb, opts: AutoPickOptions) {
+  const pool = (await loadAutoEditPool(db, { onlyIds: opts.onlyIds, template: "talking" })).filter((c) => !opts.exclude?.has(c.mediaId));
+  const picks = [...pool].sort((a, b) => Date.parse(b.recordedAt) - Date.parse(a.recordedAt)).slice(0, Math.max(0, opts.limit ?? AUTO_PICK_LIMIT));
+  return { pool, picks };
+}
+
 /** Template-aware requests (F33): from the template's pool, its cached understanding and the creator's split. */
 async function templateRequests(db: AutoEditDb, template: GymTemplate, opts: AutoPickOptions) {
   const pool = await loadAutoEditPool(db, { onlyIds: opts.onlyIds, template });
@@ -286,6 +320,22 @@ async function templateRequests(db: AutoEditDb, template: GymTemplate, opts: Aut
  */
 export async function previewAutoPick(db: AutoEditDb, opts: AutoPickOptions = {}): Promise<{ poolSize: number; edits: AutoPickPreview[]; reason?: string | null }> {
   const template = opts.template ?? "montage";
+  if (template === "talking") {
+    const { pool, picks } = await talkingRequests(db, opts);
+    return {
+      poolSize: pool.length,
+      reason: picks.length ? null : "No Yap or Trading takes are waiting to be edited.",
+      edits: picks.map((c) => ({
+        sessionKey: `clip:${c.mediaId}`,
+        day: localDay(c.recordedAt, opts.timeZone),
+        folder: c.folder,
+        videoType: c.videoType as never,
+        template,
+        title: null,
+        clips: [{ mediaId: c.mediaId, name: c.name, durationS: c.durationS, posterUrl: c.posterKey ? posterUrl(c.mediaId) : null }],
+      })),
+    };
+  }
   if (isGymTemplate(template)) {
     const { pool, r } = await templateRequests(db, template, opts);
     const byId = new Map<string, PoolClip>(pool.map((c) => [c.mediaId, c]));
@@ -343,6 +393,17 @@ export async function queueAutoPick(
   opts: AutoPickOptions & { origin?: AutoEditOrigin } = {},
 ): Promise<{ queued: Array<AutoPickRequest & { id: string; template: EditTemplate; likelyUsed?: string[] }>; errors: string[]; reason?: string | null }> {
   const template = opts.template ?? "montage";
+  if (template === "talking") {
+    const { picks } = await talkingRequests(db, opts);
+    const queued: Array<AutoPickRequest & { id: string; template: EditTemplate; likelyUsed?: string[] }> = [];
+    const errors: string[] = [];
+    for (const c of picks) {
+      const res = await queueAutoEdit(db, { videoType: c.videoType as TalkingType, sourceIds: [c.mediaId], origin: opts.origin ?? "auto-pick", template });
+      if (res.ok) queued.push({ videoType: c.videoType as never, sourceIds: [c.mediaId], sessionKey: `clip:${c.mediaId}`, id: res.id, template });
+      else errors.push(res.error);
+    }
+    return { queued, errors, reason: picks.length ? null : "No Yap or Trading takes are waiting to be edited." };
+  }
   if (isGymTemplate(template)) {
     const { r } = await templateRequests(db, template, opts);
     const queued: Array<AutoPickRequest & { id: string; template: EditTemplate; likelyUsed?: string[] }> = [];
@@ -400,20 +461,27 @@ export interface ReviewItem {
   templateInfo: TemplateInfo | null;
   /** F33: pass to composeTemplateCaption / composeCaption as `template` (null = the usual hook captions). */
   captionTemplate: CaptionTemplateContext | null;
+  /** F33 recency: when its newest source clip was recorded (ISO; null = not an auto edit). Review lists newest footage first. */
+  footageAt: string | null;
 }
 
 const REVIEW_SQL = `select m.id, m.video_type, m.duration_s, m.poster_key, coalesce(m.lifecycle_at, m.created_at) as at,
        a.id as auto_edit_id, a.source_ids, a.style, a.feedback, a.template, a.template_options, a.template_info, e.params as edl,
+       (select max(coalesce(s.captured_at, s.created_at)) from media s where s.id = any(a.source_ids)) as footage_at,
        exists (select 1 from auto_edits x where a.id is not null and x.replaces = a.id and x.status in ('queued','running')) as redo_pending
   from media m
   left join lateral (select a.* from auto_edits a where a.result_media_id = m.id order by a.finished_at desc nulls last, a.requested_at desc limit 1) a on true
   left join lateral (select e.params from media_edits e where e.result_media_id = m.id order by e.requested_at desc limit 1) e on true
  where m.lifecycle = 'review' and m.role = 'final' and m.status <> 'archived'`;
 
-/** Every video waiting in Review, newest first. */
-export async function listReviewItems(db: AutoEditDb, opts: { limit?: number; mediaIds?: string[] } = {}): Promise<ReviewItem[]> {
+/**
+ * Every video waiting in Review. F33 recency: newest FOOTAGE first (the edit's newest source recording,
+ * `footageAt`), then the newest made; `order: "made"` = newest made first (the F27 order).
+ */
+export async function listReviewItems(db: AutoEditDb, opts: { limit?: number; mediaIds?: string[]; order?: "footage" | "made" } = {}): Promise<ReviewItem[]> {
   const only = opts.mediaIds?.filter(isUuid) ?? null;
-  const { rows } = await db.query(`${REVIEW_SQL} and ($2::uuid[] is null or m.id = any($2::uuid[])) order by at desc, m.id desc limit $1`, [
+  const order = opts.order === "made" ? "at desc, m.id desc" : "coalesce(footage_at, at) desc, at desc, m.id desc";
+  const { rows } = await db.query(`select * from (${REVIEW_SQL} and ($2::uuid[] is null or m.id = any($2::uuid[]))) r order by ${order.replace(/\bm\.id\b/g, "id")} limit $1`, [
     Math.max(1, Math.min(200, opts.limit ?? 50)),
     only,
   ]);
@@ -424,7 +492,8 @@ export async function listReviewItems(db: AutoEditDb, opts: { limit?: number; me
     const style = r.style ? parseStyle(r.style) : null;
     const template: EditTemplate = isEditTemplate(r.template) ? r.template : "montage";
     const options = isGymTemplate(template) ? templateOptionsOrDefault(template, r.template_options) : null;
-    const musicMode = options ? options.music.mode : style?.ok ? style.style.music.mode : null;
+    const talkingBed = template === "talking" ? talkingStyleOrDefault(r.style).bed.mode : null;
+    const musicMode = options ? options.music.mode : talkingBed ? talkingBed : style?.ok ? style.style.music.mode : null;
     const info = options && r.template_info && typeof r.template_info === "object" ? (r.template_info as TemplateInfo) : null;
     const d = Number(r.duration_s);
     return {
@@ -448,6 +517,7 @@ export async function listReviewItems(db: AutoEditDb, opts: { limit?: number; me
       templateLabel: TEMPLATE_LABELS[template],
       templateInfo: info,
       captionTemplate: captionTemplateFor(info),
+      footageAt: iso(r.footage_at),
     };
   });
 }
@@ -460,7 +530,7 @@ export async function countReviewItems(db: AutoEditDb): Promise<number> {
 
 export interface AutoEditJob {
   id: string;
-  videoType: StyleType;
+  videoType: StyleType | TalkingType;
   status: AutoEditStatus;
   origin: string;
   error: string | null;
@@ -475,7 +545,7 @@ export interface AutoEditJob {
 
 const jobFromRow = (r: Record<string, unknown>): AutoEditJob => ({
   id: String(r.id),
-  videoType: r.video_type as StyleType,
+  videoType: r.video_type as StyleType | TalkingType,
   status: r.status as AutoEditStatus,
   origin: String(r.origin),
   error: typeof r.error === "string" ? r.error : null,
@@ -632,6 +702,7 @@ export async function feedbackContext(db: AutoEditDb, mediaId: string): Promise<
   );
   const a = rows[0] as { id: string; video_type: StyleType; lifecycle: string; duration_s: unknown; edl: unknown } | undefined;
   if (!a) return { ok: false, error: "Only auto edits can be redone. Open it in Studio instead." };
+  if (!isStyleType(a.video_type)) return { ok: false, error: "Talking edits keep the whole take, so there's nothing to tell the editor yet. Tap Redo, or change the Yap / Trading style." };
   if (a.lifecycle !== "review") return { ok: false, error: `This video is ${a.lifecycle} now, so it can't be redone.` };
   const parsed = a.edl == null ? null : parseEdl(a.edl);
   const edl = parsed?.ok ? parsed.edl : null;
@@ -685,6 +756,7 @@ export async function redoWithFeedback(db: AutoEditDb, input: RedoFeedbackInput)
     );
     const a = rows[0] as { id: string; video_type: StyleType; source_ids: string[]; seed: number; lifecycle: string; template: unknown } | undefined;
     if (!a) return { ok: false as const, error: "Only auto edits can be redone. Open it in Studio instead." };
+    if (!isStyleType(a.video_type)) return { ok: false as const, error: "Talking edits keep the whole take, so there's nothing to tell the editor yet. Tap Redo, or change the Yap / Trading style." };
     if (a.lifecycle !== "review") return { ok: false as const, error: `This video is ${a.lifecycle} now, so it can't be redone.` };
     const pending = await q.query(`select id from auto_edits where replaces = $1 and status in ('queued','running') order by requested_at limit 1`, [a.id]);
     if (pending.rows[0]) return { ok: true as const, id: String(pending.rows[0].id), existing: true, remembered: false, summary: [] };
@@ -815,6 +887,212 @@ export async function setAutoEditDaily(db: AutoEditDb, raw: unknown): Promise<{ 
   return { ok: true, daily: r.data };
 }
 
+// ---------- F33: style examples (other creators' videos) ----------
+
+/** What an example may teach: a template, or a type's style. */
+export const EXAMPLE_FOR = ["workout", "physique", "yap", "trading", "montage", "gym-edit", "day-breakdown", "split-breakdown", "talking"] as const;
+export type ExampleFor = (typeof EXAMPLE_FOR)[number];
+export const isExampleFor = (v: unknown): v is ExampleFor => typeof v === "string" && (EXAMPLE_FOR as readonly string[]).includes(v);
+export const EXAMPLE_MARK_MAX = 20;
+
+export interface ExampleItem {
+  mediaId: string;
+  exampleFor: ExampleFor;
+  name: string | null;
+  durationS: number | null;
+  posterUrl: string | null;
+  lifecycle: string;
+  /** When it was marked (or last changed). */
+  markedAt: string;
+}
+
+/** Inside a transaction: refuse while posting; reject pending drafts (with an event); archive (posted stays posted). */
+async function markExamplesTx(q: AutoEditDb, ids: string[], exampleFor: ExampleFor): Promise<{ ok: true; marked: number; rejectedPosts: number } | { ok: false; error: string }> {
+  const busy = await q.query(`select 1 from batch_items where media_id = any($1::uuid[]) and status in ('queued','publishing','unknown') limit 1`, [ids]);
+  if (busy.rows.length) return { ok: false, error: "One of these clips is being posted right now. Wait until it's done (or check the calendar), then mark it." };
+  const rejected = await q.query(
+    `update batch_items set status = 'rejected', updated_at = now() where media_id = any($1::uuid[]) and status in ('draft','approved','failed') returning id, status`,
+    [ids],
+  );
+  for (const r of rejected.rows as Array<{ id: string }>)
+    await q.query(`insert into batch_item_events (batch_item_id, kind, to_status, detail) values ($1, 'reject', 'rejected', $2::jsonb)`, [r.id, JSON.stringify({ reason: "style-example" })]);
+  const upd = await q.query(
+    `update media set example_for = $2,
+            lifecycle = case when lifecycle = 'posted' then lifecycle else 'archived' end,
+            lifecycle_at = case when lifecycle in ('posted','archived') then lifecycle_at else now() end,
+            updated_at = now()
+      where id = any($1::uuid[]) returning id`,
+    [ids, exampleFor],
+  );
+  return { ok: true, marked: upd.rows.length, rejectedPosts: rejected.rows.length };
+}
+
+/**
+ * "Use as style example" (Library): the clips are OTHER CREATORS' videos. They teach `exampleFor` (a template or a
+ * type's style) and are never footage or posted again: example_for is set, the clip is archived (one already posted
+ * stays posted, as history), pending drafts of it are rejected (with an event), and migration 0023's guard refuses
+ * any new post of it. Refused while one of them is being posted. Settings audit.
+ */
+export async function markAsExample(db: AutoEditDb, mediaIds: string[], exampleFor: ExampleFor): Promise<{ ok: true; marked: number; rejectedPosts: number } | { ok: false; error: string }> {
+  if (!isExampleFor(exampleFor)) return { ok: false, error: "Pick what the example teaches (a template or a video type)." };
+  const ids = [...new Set((mediaIds ?? []).map((x) => String(x).toLowerCase()))];
+  if (!ids.length || ids.length > EXAMPLE_MARK_MAX) return { ok: false, error: `Pick 1 to ${EXAMPLE_MARK_MAX} videos.` };
+  if (!ids.every(isUuid)) return { ok: false, error: "One of those isn't a library video." };
+  const found = await db.query(`select id from media where id = any($1::uuid[])`, [ids]);
+  if (found.rows.length !== ids.length) return { ok: false, error: "One of those isn't in the library any more." };
+  return withTx(db, async (q) => {
+    const r = await markExamplesTx(q, ids, exampleFor);
+    if (r.ok) await writeAudit(q, `Marked ${r.marked} video${r.marked === 1 ? "" : "s"} as style example${r.marked === 1 ? "" : "s"} (${exampleFor}); never posted`);
+    return r;
+  });
+}
+
+/** "Not an example": clears example_for (the clip stays archived: restore it from the Library as usual). Audit. */
+export async function unmarkExample(db: AutoEditDb, mediaIds: string[]): Promise<{ ok: true; unmarked: number } | { ok: false; error: string }> {
+  const ids = [...new Set((mediaIds ?? []).map((x) => String(x).toLowerCase()))].filter(isUuid);
+  if (!ids.length) return { ok: false, error: "Pick at least one example." };
+  const upd = await db.query(`update media set example_for = null, updated_at = now() where id = any($1::uuid[]) and example_for is not null returning id`, [ids]);
+  if (upd.rows.length) await writeAudit(db, `${upd.rows.length} video${upd.rows.length === 1 ? " is" : "s are"} no longer a style example`);
+  return { ok: true, unmarked: upd.rows.length };
+}
+
+/** The marked examples (Styles lists them per template), newest first. */
+export async function listExamples(db: AutoEditDb, exampleFor?: ExampleFor | null): Promise<ExampleItem[]> {
+  const { rows } = await db.query(
+    `select id, example_for, source_path, duration_s, poster_key, lifecycle, updated_at from media
+      where example_for is not null and ($1::text is null or example_for = $1) order by updated_at desc, id limit 200`,
+    [exampleFor ?? null],
+  );
+  return (rows as Array<Record<string, unknown>>).map((r) => {
+    const d = Number(r.duration_s);
+    return {
+      mediaId: String(r.id),
+      exampleFor: r.example_for as ExampleFor,
+      name: fileName(r.source_path),
+      durationS: Number.isFinite(d) && d > 0 ? d : null,
+      posterUrl: r.poster_key ? posterUrl(String(r.id)) : null,
+      lifecycle: String(r.lifecycle),
+      markedAt: iso(r.updated_at)!,
+    };
+  });
+}
+
+// ---------- F33: template parameters and learning them from examples ----------
+
+export async function getTemplateParams<T extends LearnableTemplate>(db: AutoEditDb, template: T): Promise<TemplateParamsMap[T]> {
+  return templateParamsOrDefault(template, await readSetting(db, templateParamsKey(template)));
+}
+
+/** Saves a template's parameters (forced inside the bounds), with the settings audit when they changed. */
+export async function setTemplateParams<T extends LearnableTemplate>(db: AutoEditDb, template: T, raw: unknown): Promise<{ ok: true; params: TemplateParamsMap[T]; changes: ReturnType<typeof templateParamsDiff> } | { ok: false; error: string }> {
+  if (!isLearnableTemplate(template)) return { ok: false, error: "Pick a template from the list." };
+  const before = await getTemplateParams(db, template);
+  const params = clampTemplateParams(template, raw, before);
+  const changes = templateParamsDiff(template, before, params);
+  if (changes.length) {
+    await writeSetting(db, templateParamsKey(template), params);
+    await writeAudit(db, `${TEMPLATE_LABELS[template]} parameters changed (${changes.map((c) => c.label.toLowerCase()).join(", ")})`.slice(0, 280));
+  }
+  return { ok: true, params, changes };
+}
+
+export const templateLearnKey = (t: LearnableTemplate): string => `template_learn.${t}`;
+
+export interface TemplateLearnState<T extends LearnableTemplate = LearnableTemplate> {
+  status: "queued" | "running" | "done" | "failed";
+  template: T;
+  exampleIds: string[];
+  requestedAt: string;
+  finishedAt?: string;
+  /** The parameters it would become (bounded) and what changes against the saved ones. */
+  proposed?: TemplateParamsMap[T];
+  changes?: Array<{ field: string; label: string; from: string; to: string }>;
+  measured?: TemplateMeasurement;
+  error?: string;
+  acceptedAt?: string;
+}
+
+/**
+ * "Learn from examples" for a template: marks 1–5 videos as its examples (markAsExample: archived, never posted, never
+ * footage) and queues the measurement. Poll getTemplateLearn; "Use these" = acceptTemplateProposal.
+ */
+export async function requestTemplateLearn(db: AutoEditDb, template: LearnableTemplate, mediaIds: string[], now: Date = new Date()): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!isLearnableTemplate(template)) return { ok: false, error: "Pick a template from the list." };
+  const ids = [...new Set((mediaIds ?? []).map((x) => String(x).toLowerCase()))];
+  if (ids.length < 1 || ids.length > STYLE_LEARN_MAX) return { ok: false, error: `Pick 1 to ${STYLE_LEARN_MAX} example videos.` };
+  if (!ids.every(isUuid)) return { ok: false, error: "One of those isn't a library video." };
+  const { rows } = await db.query(`select id from media where id = any($1::uuid[]) and coalesce(r2_key, '') <> ''`, [ids]);
+  if (rows.length !== ids.length) return { ok: false, error: "An example isn't uploaded yet. Wait for it to finish, then try again." };
+  return withTx(db, async (q) => {
+    const marked = await markExamplesTx(q, ids, template);
+    if (!marked.ok) return marked;
+    const state: TemplateLearnState = { status: "queued", template, exampleIds: ids, requestedAt: now.toISOString() };
+    await writeSetting(q, templateLearnKey(template), state);
+    await writeAudit(q, `Learning ${TEMPLATE_LABELS[template]} from ${ids.length} example${ids.length === 1 ? "" : "s"} (marked as examples, never posted)`);
+    return { ok: true as const };
+  });
+}
+
+export async function getTemplateLearn<T extends LearnableTemplate>(db: AutoEditDb, template: T): Promise<TemplateLearnState<T> | null> {
+  const v = await readSetting(db, templateLearnKey(template));
+  return v && typeof v === "object" ? (v as TemplateLearnState<T>) : null;
+}
+
+/** "Use these": saves the proposal as template_params.<template>. */
+export async function acceptTemplateProposal<T extends LearnableTemplate>(db: AutoEditDb, template: T, now: Date = new Date()) {
+  const st = await getTemplateLearn(db, template);
+  if (!st || st.status !== "done" || !st.proposed) return { ok: false as const, error: "There's no finished suggestion to use yet." };
+  const saved = await setTemplateParams(db, template, st.proposed);
+  if (saved.ok) await writeSetting(db, templateLearnKey(template), { ...st, acceptedAt: now.toISOString() });
+  return saved;
+}
+
+/** Worker: claim the oldest queued template-learn request (atomic). */
+export async function claimTemplateLearn(db: AutoEditDb): Promise<TemplateLearnState | null> {
+  const { rows } = await db.query(
+    `update settings set value = jsonb_set(value, '{status}', '"running"'), updated_at = now()
+      where key = (select key from settings where key like 'template\_learn.%' and value->>'status' = 'queued'
+                    order by value->>'requestedAt' limit 1 for update skip locked)
+      returning key, value`,
+  );
+  const r = rows[0] as { key: string; value: TemplateLearnState } | undefined;
+  if (!r) return null;
+  const t = r.key.slice("template_learn.".length);
+  return isLearnableTemplate(t) ? { ...r.value, template: t } : null;
+}
+
+/** Worker: store the result (only over the run it claimed). */
+export async function finishTemplateLearn(db: AutoEditDb, claimed: TemplateLearnState, patch: Partial<TemplateLearnState>, now: Date = new Date()): Promise<boolean> {
+  const next: TemplateLearnState = { ...claimed, ...patch, status: patch.status ?? "done", finishedAt: now.toISOString() };
+  const { rows } = await db.query(
+    `update settings set value = $2::jsonb, updated_at = now() where key = $1 and value->>'status' = 'running' and value->>'requestedAt' = $3 returning key`,
+    [templateLearnKey(claimed.template), JSON.stringify(next), claimed.requestedAt],
+  );
+  return rows.length === 1;
+}
+
+// ---------- F33: the talking style (Styles → Yap / Trading) ----------
+
+export async function getTalkingStyle(db: AutoEditDb, type: TalkingType): Promise<TalkingStyle> {
+  return talkingStyleOrDefault(await readSetting(db, talkingStyleKey(type)));
+}
+
+/** Validates (a sound that exists) and saves talking_style.<type>, with the settings audit when it changed. */
+export async function setTalkingStyle(db: AutoEditDb, type: TalkingType, raw: unknown): Promise<{ ok: true; style: TalkingStyle } | { ok: false; error: string }> {
+  if (!isTalkingType(type)) return { ok: false, error: "Pick Yap or Trading." };
+  const p = parseTalkingStyle(raw);
+  if (!p.ok) return p;
+  if (p.style.bed.mode === "library" && p.style.bed.soundId) {
+    const x = await db.query("select 1 from sounds where id = $1 and archived_at is null", [p.style.bed.soundId]);
+    if (!x.rows.length) return { ok: false, error: "That sound isn't in Sounds any more. Pick another one." };
+  }
+  const before = await getTalkingStyle(db, type);
+  if (JSON.stringify(before) === JSON.stringify(p.style)) return { ok: true, style: p.style };
+  await writeSetting(db, talkingStyleKey(type), p.style);
+  await writeAudit(db, `${type === "yap" ? "Yap" : "Trading"} talking style changed`);
+  return { ok: true, style: p.style };
+}
+
 // ---------- Learn from examples ----------
 
 export const styleLearnKey = (type: StyleType) => `style_learn.${type}`;
@@ -846,10 +1124,14 @@ export async function requestStyleLearn(db: AutoEditDb, type: StyleType, mediaId
   if (!ids.every(isUuid)) return { ok: false, error: "One of those isn't a library video." };
   const { rows } = await db.query(`select id from media where id = any($1::uuid[]) and coalesce(r2_key, '') <> '' and role = 'final'`, [ids]);
   if (rows.length !== ids.length) return { ok: false, error: "An example isn't uploaded as a finished video yet. Wait for it to finish, then try again." };
-  await db.query(`update media set example_for = $2, updated_at = now() where id = any($1::uuid[]) and example_for is distinct from $2`, [ids, type]);
-  const state: StyleLearnState = { status: "queued", exampleIds: ids, requestedAt: now.toISOString() };
-  await writeSetting(db, styleLearnKey(type), state);
-  return { ok: true };
+  // F33: examples are other creators' videos: marked (archived, never posted or used as footage).
+  return withTx(db, async (q) => {
+    const marked = await markExamplesTx(q, ids, type);
+    if (!marked.ok) return marked;
+    const state: StyleLearnState = { status: "queued", exampleIds: ids, requestedAt: now.toISOString() };
+    await writeSetting(q, styleLearnKey(type), state);
+    return { ok: true as const };
+  });
 }
 
 export async function getStyleLearn(db: AutoEditDb, type: StyleType): Promise<StyleLearnState | null> {

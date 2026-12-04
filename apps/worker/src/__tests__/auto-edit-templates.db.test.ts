@@ -124,7 +124,7 @@ describe.skipIf(!url)("F33 templates through the auto-edit job (db, fake storage
     await put("gym_split", { split: [] });
     await put("editor_rules.workout", {});
     await put("auto_edit_min_queue", 20);
-    await put("auto_edit_daily", { dayBreakdown: true, gymEdit: true, splitWeekly: true, montage: false });
+    await put("auto_edit_daily", { dayBreakdown: true, gymEdit: true, splitWeekly: true, talking: false, montage: false });
     for (const t of ["gym-edit", "day-breakdown", "split-breakdown"] as const) await put(`template.${t}`, DEFAULT_TEMPLATE_OPTIONS[t]);
     const snd = join(dir, "sound.m4a");
     writeFileSync(snd, "sound");

@@ -1,4 +1,4 @@
-# Auto-edit (F27, F31): the app edits gym sets and physique checks
+# Auto-edit (F27, F31, F33): the app edits gym sets, physique checks and talking takes
 
 Code lives in three places:
 - **`packages/media/src/`:**
@@ -10,10 +10,14 @@ Code lives in three places:
   - `edit-hooks.ts`, `sessions.ts`, `style-learn.ts`.
   - `auto-edit-store.ts`: the db helpers the web calls.
   - `edl-run.ts`: the piecewise render.
+  - F33: `templates.ts` (the planners), `templates-pick.ts` (template auto-pick), `template-settings.ts` (template ids,
+    options, parameters, the split, the talking style, the daily defaults), `template-learn.ts`, `drop.ts`,
+    `silence.ts`; the exercise vocabulary is `packages/core/src/exercises.ts`.
 - **`apps/worker/src/jobs/auto-edit.ts`:** the jobs.
-- **`packages/research/src/auto/`:** the AI parts: `style-ai.ts`, `feedback-ai.ts` (F31), `vision-ai.ts` (F31).
+- **`packages/research/src/auto/`:** the AI parts: `style-ai.ts`, `feedback-ai.ts` (F31), `vision-ai.ts` (F31, F33),
+  `frame-text-ai.ts` (F33), `caption-ai.ts` (template captions).
 
-Spec: [design/F27.md](../design/F27.md), [design/F30-F32.md](../design/F30-F32.md) (F31). UI interfaces: [design/F27-interfaces.md](../design/F27-interfaces.md).
+Spec: [design/F27.md](../design/F27.md), [design/F30-F32.md](../design/F30-F32.md) (F31), [design/F33.md](../design/F33.md). UI interfaces: [design/F27-interfaces.md](../design/F27-interfaces.md).
 
 ## What it does
 Gym footage becomes finished vertical videos in the type's style. Every result lands in **Review**: lifecycle `review`, role `final`, folder "Auto edits". Nothing is scheduled, approved or posted by this feature.
@@ -87,6 +91,87 @@ The chips the creator tapped always hold, whatever the AI says.
   - `avoidTransitions`: drops transition samples and frames labelled walking.
   - Too little allowed footage makes the edit shorter, down to the style's shortest length. Below that, the request fails in plain words. It never pads with walking.
 
+## Templates (F33)
+The old beat montage ("Beat montage (old)") stays available; the templates are what the top-up makes now. Each one
+plans a normal EDL, so Review, Redo, Discard and Studio keep working. Results land in Review only.
+
+| Template | What it makes |
+|---|---|
+| **Gym edit** (`gym-edit`) | One clip, one continuous stretch of 4–10 clean reps, 8–12 s (cap 20), in on a rep start, out on a lockout. No speed change, no text (an optional small caps line). The sound's **drop** lands at ~35 % of the clip (measured once per sound, cached in `sounds.beat_drop`). Moody grade on by default. |
+| **Day breakdown** (`day-breakdown`) | One session: a 3–4 s pose (or the hardest rep) under "<Day> Day" from frame 0, then one continuous 6–8 s set per exercise (4–7 exercises) labelled 0.3 s after each cut with the name and "S × R", an optional pose outro. 35–60 s. |
+| **Split breakdown** (`split-breakdown`) | The last 10 days' training days (3–6): "My N-Day Workout Split" over a 2-shot hook, then per day "Day N" + a white muscle pill, 2–5 flashes of 1.2–2 s, and a running "N – CHEST" tally (the day's real set counts). 25–32 s for 6 days. |
+| **Talking** (`talking`, yap / trading) | The whole take: dead air at the head and tail cut to ≤ 0.3 s, the voice polished (highpass ~80 Hz, gentle compression, −14 LUFS), an optional very quiet ambient bed from Sounds (−30 dB under the voice, ducked; default none). No other cuts. Optional hook text, off by default. Up to 3 minutes. |
+
+**Rules every template keeps:** working shots are only clean reps (never walking or setup, whatever the editor rules
+say; the rules' left-out clips and rep-stretch length still apply). Labels come from the exercise vocabulary or the
+creator's split, and every text is linted for places before the render. Classic bold text, white, soft shadow or
+outline; the split's pill is a white box with black text.
+
+**Understanding the clips:**
+- **Exercises** come from the vision labels (Haiku picks one of ~65 exercises, or nothing; with `ANTHROPIC_API_KEY`),
+  else from the clip or folder name ("Bench press 2.MOV"). Without either, day and split breakdowns fail in plain words.
+- **Vision labels version 2** (exercise ids, the new "posing" activity): labels cached before F33 read as missing, so
+  clips are labelled again lazily. While the top-up makes templates, the minute tick labels 2 waiting workout clips per
+  idle minute (about 0.02 cents each, in the shared cap), so auto-pick can see which sessions have 5 exercises.
+- **Rep counts** are the periods in a clip's longest clean rep stretch (motion rhythm). The "R" in "S × R" is the
+  median over the exercise's clips; "S" is the session's clips of that exercise (including ones already posted).
+- **Sessions** are the capture day, a gap over 3 h starting a new one.
+
+**Day names:** the creator's split (Styles → My split, settings `gym_split`: `{ split: [{ name, muscles }] }`) names
+the day the session's muscles fit best; without it the name is inferred (Push, Pull, Leg, Arm, Upper Body, Lower Body,
+Full Body, Abs, or a pair like "Back & Biceps").
+
+**Finished full logs (overlay mode):** a day breakdown whose only source is one clip over 30 s with internal cuts (a
+finished workout log with a voiceover) keeps the whole video and its sound: head and tail trimmed, the title from
+frame 0 (until the first cut, at most 5 s), an exercise label over each segment (a vision label per segment; S × R
+when the rhythm gives R). These may run **up to 180 s** (EDL `long`; every other edit stays ≤ 90 s). Instagram Reels
+and YouTube Shorts take up to 3 minutes and TikTok more, so a log over 3 minutes fails: trim it in Studio first.
+Studio's own editor still stops at 90 s.
+
+**Recency:** every auto-pick prefers the newest footage, and Review lists the newest footage first (`footageAt`).
+
+**Daily top-up (03:30):** while Review + Ready hold fewer than `auto_edit_min_queue` (0 = off), it makes what
+`auto_edit_daily` says: 1 day breakdown and 1 gym edit a day when there is footage (the gym edit shows another set
+than the day breakdown's), a split breakdown once a week, 1 talking edit a day when a yap/trading take waits; the old
+montage only if `montage` is on.
+
+**Captions:** Review passes `captionTemplate`: split "My current four-day split…", day "Push day, full workout…",
+gym edit a hook line, talking the type's usual captions. TikTok goes to the inbox as a draft for the templates (a
+trending sound added there), unless the template's option is off.
+
+## Style examples are other creators' videos (F33)
+The creator uploaded example videos as normal library clips. They are **never posted and never used as footage**:
+- **Library → Use as style example** (`markAsExample`): `media.example_for` names the template or type it teaches; the
+  clip is archived (one already posted stays posted, as history); its pending drafts are rejected. While one of them is
+  being posted it refuses: wait, then mark it.
+- **Migration 0023's guard** refuses any pending post of an example (SQLSTATE AP001, "clip-locked: … is a style
+  example"), on insert and on update. Every picker (weekly, daily, catch-up, Sort, Ready to post, add to calendar,
+  past drafts, auto-edit pools and the job's re-check) excludes `example_for` with the shared `NOT_EXAMPLE_SQL`.
+- **Learn from examples** (style or template) marks its examples the same way. Examples stay usable as learning input
+  while archived. "Not an example" (`unmarkExample`) clears the mark; the clip stays archived.
+- To find them: `select id, example_for, lifecycle from media where example_for is not null;`.
+
+**Learning a template from examples** (Styles → a template → Learn from examples): 1–5 examples are measured
+(length, cuts → shot lengths, music vs voice; with the key Haiku also reads where text sits in frames at the cuts:
+positions only, never the words) and mapped onto bounded template parameters (`template_params.<template>`; defaults =
+the spec's numbers), shown with a diff; "Use these" saves them. The planners follow the saved parameters.
+
+## Deploy (F33)
+1. **Back up, then migrate `0023_edit_templates.sql`** ([migrations.md](migrations.md) steps) **[changes state]**.
+   - It adds `auto_edits.template` (default `montage` for every existing row, checked), `auto_edits.template_options`,
+     `auto_edits.template_info`, `sounds.beat_drop`.
+   - It widens three checks (no row changes): `auto_edits` templates (+ `talking`), `auto_edits.video_type`
+     (+ `yap`, `trading`), `media.example_for` (+ the templates and yap/trading).
+   - It adds the example guard trigger `batch_items_example_guard` (AP001).
+   - Re-running it is safe. Expect `applied: 0023_edit_templates.sql`.
+   - It has to come first: the new worker and web read these columns, and the pools filter on `auto_edits.template`.
+2. Deploy (`git pull`, then `docker compose up -d --build` in `infra/`). The worker logs `[auto-edit-plan] … queued 2
+   (day 1, gym 1)` after 03:30.
+3. **Mark the 9 example videos** (Library → Use as style example, choosing the template each one teaches) before the
+   next top-up, so none of them is ever picked.
+4. **Check:** Review → Make edits → Day breakdown shows a session with its exercises and labels; make one; it lands in
+   Review titled "<Day> Day".
+
 ## Deploy (F31)
 1. **Back up, then migrate `0022_editor_feedback.sql`** ([migrations.md](migrations.md) steps) **[changes state]**.
    - It adds `auto_edits.feedback` (≤ 500 characters, checked), `auto_edits.feedback_parsed` and `auto_edits.rules`.
@@ -116,6 +201,12 @@ The migration has to come first: the new worker and web read `auto_edits` and `m
 | `style_learn.workout`, `style_learn.physique` | State of the last "Learn from examples" request | absent |
 | `ai_caption_spend_<YYYY-MM>` | The shared monthly AI cap with captions ($5) | |
 | `editor_rules.workout`, `editor_rules.physique` | F31: what the editor learned from Redo feedback (Styles → What the editor has learned) | absent = no rules |
+| `gym_split` | F33: the creator's training split `{ split: [{ name, muscles }] }` (names the days, orders the split breakdown) | absent = names inferred |
+| `template.gym-edit`, `template.day-breakdown`, `template.split-breakdown` | F33: per-template toggles and sound (`TemplateOptions`) | absent = defaults (moody grade on for the gym edit, TikTok as inbox draft) |
+| `template_params.<template>` | F33: the numbers a template follows (learned from examples or set by hand; bounded) | absent = the spec's numbers |
+| `template_learn.<template>` | F33: state of the last "Learn from examples" for a template | absent |
+| `talking_style.yap`, `talking_style.trading` | F33: the talking template's bed, its level, trim, hook text | bed none, −30 dB, trim on, no text |
+| `auto_edit_daily` | F33: what the top-up makes `{ dayBreakdown, gymEdit, splitWeekly, talking, montage }` | all on but montage |
 
 The top-up only counts the queue. It never schedules or approves anything.
 
@@ -123,7 +214,9 @@ AI (Haiku 5.5) is used only with `ANTHROPIC_API_KEY`. It is used for:
 - "Tell it what to change",
 - the one-line description of a learned style,
 - reading Redo feedback (F31),
-- the vision labels (F31).
+- the vision labels (F31; F33 adds the exercise vocabulary and "posing"),
+- the text positions of examples when learning a template (F33),
+- template captions (F33).
 
 It's all counted in `ai_caption_spend_<YYYY-MM>`. Without the key, the Styles page still works with its sliders, Redo reads feedback by keywords and chips, and rep detection uses the motion rhythm alone.
 
@@ -156,8 +249,20 @@ With `auto_edit_min_queue` = 4 the top-up runs every night. Until clips are type
 | "Not enough reps found in these clips for a N-second edit…" (F31) | The type requires reps, and the clips hold too little rhythmic rep footage. Add clips with longer sets, lower the style's shortest length, or remove "Only uses moments where you're doing reps" on Styles. |
 | "Not enough footage left once the walking between machines is cut out…" (F31) | The same, for "less walking". |
 | "Every clip here is one you asked the editor to leave out" (F31) | All the request's clips are in the type's left-out list. Remove that rule on Styles, or pick other clips. |
+| "None of these clips has a clean set of at least 4 reps…" (F33 gym edit) | No 4+ rep stretch without walking/setup. Pick a clip with a full set. |
+| "A day breakdown needs at least 4 different exercises…" / "Couldn't tell which exercises these clips show…" (F33) | Too few recognised exercises. With the AI key the labels come in the background; without it, name clips after the exercise. |
+| "A split breakdown needs at least 3 training days…" (F33) | Fewer than 3 sessions with 2+ recognised exercises in the clips. |
+| "This take runs m:ss, longer than the 3 minutes…" (F33 talking / overlay) | Trim it in Studio first. |
+| "This video has no cuts between exercises…" (F33 overlay) | Make a day breakdown from the separate clips instead. |
+| "A clip you picked is a style example (another creator's video), never footage." (F33) | Pick your own clips. |
 
 ## Known limits (v1)
+- (F33) Rep counts come from the motion rhythm. A frame-difference signal can read one rep as two (the bar moves up and
+  down), and rhythms over ~2.7 s aren't measured: check the "S × R" labels on the first edits and fix them in Studio.
+  In overlay mode R often reads low (the segment edges cost a rep or two).
+- (F33) Day and split breakdowns need exercise names: without `ANTHROPIC_API_KEY` only clip/folder names give them.
+- (F33) Studio's editor still allows 10 texts and 90 s: a split breakdown opened there loses texts past the tenth, and
+  a 90–180 s take can't be re-exported from Studio.
 - Sessions group by capture time (`captured_at`, else `created_at`) per creator-local day, with a gap over 3 h starting a new session. A clip's folder wins over its day.
 - Older library clips are only used once they're typed (see above). The pillar is never used as a guess.
 - Music vs voice in "Learn from examples" is a heuristic: voice-band pauses. Check the proposed numbers before tapping Use these.

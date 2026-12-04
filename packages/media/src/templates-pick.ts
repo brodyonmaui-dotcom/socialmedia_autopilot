@@ -11,10 +11,11 @@
  * The job re-checks everything (it labels and measures what isn't cached) and fails in plain words when the footage
  * doesn't hold up.
  */
-import { dayTitle, type Exercise } from "@autopilot/core";
+import { dayNameFromText, dayTitle, type Exercise } from "@autopilot/core";
 import type { AutoEditDb, PoolClip, Session } from "./sessions.js";
 import type { GymSplit, GymTemplate } from "./template-settings.js";
-import { clipFacts, dayNameFor, exerciseLabel, SPLIT_BREAKDOWN, templateRules, type ClipFacts } from "./templates.js";
+import { asSceneMap } from "./silence.js";
+import { clipFacts, dayNameFor, exerciseLabel, OVERLAY_MIN_S, SPLIT_BREAKDOWN, templateRules, type ClipFacts } from "./templates.js";
 import { asVisionLabels, clipExercise, posingWindows, type VisionFrame } from "./vision.js";
 
 /** Most sources one request may name (auto_edits check). */
@@ -33,6 +34,8 @@ export interface PoolFacts {
   bestSetS: number | null;
   effort: number;
   measured: boolean;
+  /** Internal hard cuts (cached scenes of a long take); null = not measured. */
+  cuts: number | null;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -51,7 +54,8 @@ export async function loadPoolFacts(db: AutoEditDb, clips: readonly PoolClip[], 
   const { rows } = await db.query(
     `select m.id, m.r2_key,
             (select x.summary->'motion' from media_analysis x where x.media_id = m.id and x.summary ? 'motion' order by x.created_at desc limit 1) as motion,
-            (select x.summary->'vision' from media_analysis x where x.media_id = m.id and x.summary ? 'vision' order by x.created_at desc limit 1) as vision
+            (select x.summary->'vision' from media_analysis x where x.media_id = m.id and x.summary ? 'vision' order by x.created_at desc limit 1) as vision,
+            (select x.summary->'scenes' from media_analysis x where x.media_id = m.id and x.summary ? 'scenes' order by x.created_at desc limit 1) as scenes
        from media m where m.id = any($1::uuid[])`,
     [clips.map((c) => c.mediaId)],
   );
@@ -65,7 +69,7 @@ export async function loadPoolFacts(db: AutoEditDb, clips: readonly PoolClip[], 
     if (m) {
       f =
         clipFacts(
-          [{ mediaId: c.mediaId, durationS: c.durationS ?? m.durationS, motion: m.motion, luma: m.luma, fps: m.fps, createdAt: c.recordedAt, name: c.name, folder: c.folder, videoType: c.videoType, vision: frames }],
+          [{ mediaId: c.mediaId, durationS: c.durationS ?? m.durationS, motion: m.motion, luma: m.luma, fps: m.fps, createdAt: c.recordedAt, name: c.name, folder: c.folder, videoType: c.videoType === "physique" ? "physique" : "workout", vision: frames }],
           rules,
         )[0] ?? null;
     }
@@ -78,6 +82,11 @@ export async function loadPoolFacts(db: AutoEditDb, clips: readonly PoolClip[], 
       bestSetS: m ? (best ? Math.round((best.b - best.a) * 100) / 100 : 0) : null,
       effort: best?.effort ?? 0,
       measured: !!m,
+      cuts: (() => {
+        const sc = asSceneMap(r?.scenes, typeof r?.r2_key === "string" ? r.r2_key : null);
+        const d = c.durationS ?? m?.durationS ?? 0;
+        return sc ? sc.cuts.filter((x) => x > 1 && x < d - 1).length : null;
+      })(),
     });
   }
   return out;
@@ -168,7 +177,23 @@ export function templatePickRequests(
 
   if (template === "day-breakdown") {
     let most = 0;
-    for (const s of live) {
+    // F33 overlay mode: a finished full log (one finished video over 30 s with internal cuts, or not measured yet) is a
+    // day breakdown on its own. The newest footage wins, a log or a session.
+    const isLog = (c: PoolClip) => c.role === "final" && c.videoType !== "physique" && (c.durationS ?? 0) > OVERLAY_MIN_S && (facts.get(c.mediaId)?.cuts ?? 1) > 0;
+    const logs = live.flatMap((s) => s.clips.filter(isLog).map((c) => ({ c, s })));
+    const newestSession = live.find((s) => exercisesOf({ ...s, clips: s.clips.filter((c) => !isLog(c)) }, facts).length >= DAY_PICK_MIN_EXERCISES);
+    const newestLog = [...logs].sort((a, b) => Date.parse(b.c.recordedAt) - Date.parse(a.c.recordedAt))[0];
+    if (newestLog && (!newestSession || Date.parse(newestLog.c.recordedAt) >= lastAt(newestSession))) {
+      const c = newestLog.c;
+      const f = facts.get(c.mediaId);
+      const name = dayNameFromText(c.name) ?? dayNameFromText(c.folder) ?? (f?.exercise ? dayNameFor([{ id: f.exercise.id, sets: 1 }], opts.split).name : null);
+      return {
+        requests: [{ template, videoType: "workout", sourceIds: [c.mediaId], sessionKey: newestLog.s.key, day: newestLog.s.day, folder: newestLog.s.folder, title: name ? dayTitle(name) : "Full Workout", exercises: [], likelyUsed: [c.mediaId] }],
+        reason: null,
+      };
+    }
+    for (const s0 of live) {
+      const s = { ...s0, clips: s0.clips.filter((c) => !isLog(c)) };
       const xs = exercisesOf(s, facts);
       most = Math.max(most, xs.length);
       if (xs.length < DAY_PICK_MIN_EXERCISES) continue;
@@ -252,7 +277,8 @@ export function templatePickRequests(
   const good = workout
     .map((c) => ({ c, f: facts.get(c.mediaId) }))
     .filter((x) => x.f?.measured && (x.f.reps ?? 0) >= 4 && (x.f.bestSetS ?? 0) >= 5)
-    .sort((a, b) => Math.min(b.f!.reps!, 10) + b.f!.effort / 5 - (Math.min(a.f!.reps!, 10) + a.f!.effort / 5) || Date.parse(b.c.recordedAt) - Date.parse(a.c.recordedAt));
+    // F33 recency: the newest session first, its best clean set first.
+    .sort((a, b) => lastAt(sessionOf.get(b.c.mediaId)!) - lastAt(sessionOf.get(a.c.mediaId)!) || Math.min(b.f!.reps!, 10) + b.f!.effort / 5 - (Math.min(a.f!.reps!, 10) + a.f!.effort / 5) || Date.parse(b.c.recordedAt) - Date.parse(a.c.recordedAt));
   const given = new Set<string>();
   for (const { c, f } of good) {
     if (requests.length >= limit) break;

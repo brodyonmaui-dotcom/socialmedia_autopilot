@@ -62,37 +62,59 @@ These come from `@autopilot/media`:
 - `groupSessions`, `autoPickRequests` and `loadAutoEditPool`.
 - `edlCutTimes`.
 
-## Templates (F33: split breakdown, day breakdown, gym edit)
+## Templates (F33: split breakdown, day breakdown, gym edit, talking; examples; learning)
 Status: built (engine), 2026-12-03. Spec: [F33.md](F33.md). Every template result is a normal auto edit: it lands in
-Review (lifecycle `review`), Redo / Redo with feedback / Discard / Edit in Studio work as above, and nothing is
-scheduled or approved.
+Review (lifecycle `review`), Redo / Discard / Edit in Studio work as above, and nothing is scheduled or approved.
 
 Imports:
 - DB helpers: `@autopilot/media/src/auto-edit-store.js` (it re-exports everything in `template-settings.js`).
-- Template ids, options, the split and the daily defaults: `@autopilot/media/src/template-settings.js` (zod + core
-  only: client components may import it). Muscle names: `MUSCLES` from `@autopilot/core`.
+- Template ids, options, parameters, the split, the talking style and the daily defaults:
+  `@autopilot/media/src/template-settings.js` (zod + core only: client components may import it). Muscle names:
+  `MUSCLES` from `@autopilot/core`.
 
+### Make edits, Review
 | Function | Returns / does |
 |---|---|
-| `previewAutoPick(db, { timeZone, template?, limit?, now? })` | `{ poolSize, edits: AutoPickPreview[], reason? }`. `template`: `"split-breakdown" \| "day-breakdown" \| "gym-edit" \| "montage"` (default montage = the F27 sheet). Each preview now has `template`, `title` ("Push Day", "My 4-Day Workout Split", null), `exercises?` (`[{ id, name, sets, reps, label }]`: the day's exercises and the label each gets, "Lat Pulldown\n4 × 10") and `days?` (`[{ sessionKey, day, name, muscles, exercises }]` in split order). `reason` says in plain words why nothing would be made. Day breakdown = the latest session with ≥ 5 distinct exercises (1 edit); split breakdown = the last 10 days' sessions, 3–6 days (1 edit); gym edit = the best single clips not used yet (up to `limit`). |
+| `previewAutoPick(db, { timeZone, template?, limit?, now? })` | `{ poolSize, edits: AutoPickPreview[], reason? }`. `template`: `"split-breakdown" \| "day-breakdown" \| "gym-edit" \| "talking" \| "montage"` (default montage = the F27 sheet). Each preview has `template`, `title` ("Push Day", "My 4-Day Workout Split", null), `exercises?` (`[{ id, name, sets, reps, label }]`) and `days?` (`[{ sessionKey, day, name, muscles, exercises }]`). `reason` says in plain words why nothing would be made. Newest footage first for every template. Day breakdown = the newest of: a session with ≥ 5 distinct exercises, or a finished full log (one finished video over 30 s with internal cuts → overlay mode). Split = the last 10 days' sessions, 3–6 days. Gym edit = the best clean set of the newest session first. Talking = one per waiting yap/trading take. |
 | `queueAutoPick(db, { timeZone, template?, limit?, origin? })` | Queues those: `{ queued: [{ id, template, videoType, sourceIds, sessionKey }], errors, reason? }` |
-| `queueAutoEdit(db, { videoType: "workout", sourceIds, template?, templateOptions?, origin?, seed? })` | "Pick clips" with a template. Templates are Workout edits. A split breakdown may also use clips that are already `used` (a recap); the others need unsorted clips as before. Returns `{ ok, id, existing } \| { ok: false, error }`. |
-| `redoAutoEdit(db, mediaId)` / `redoWithFeedback(db, …)` | Unchanged signatures; a template edit is redone as the same template with the template's current options ("Different song" also reaches its sound). |
-| `listReviewItems(db, …)` | `ReviewItem` adds `template`, `templateLabel` ("Day breakdown"), `templateInfo` (`TemplateInfo`: `title`, `dayName`, `muscles`, `exercises`, `days`, `exercise`, `reps`, `durationS`; null for a montage) and `captionTemplate`. For templates `tiktokAsDraft` is true by default (the TikTok post goes to the inbox to add a trending sound) and `musicMode` comes from the template's options. |
-| `listAutoEditJobs(db)` / `autoEditStatus(db, ids)` | `AutoEditJob` adds `template`. |
-| `getGymSplit(db)` / `setGymSplit(db, split, { placeSafe })` | "My split" on Styles: `{ split: [{ name, muscles: Muscle[] }] }` in training order, ≤ 7 days, names ≤ 24 characters, 1–6 muscles. Pass `placeSafe` from `@autopilot/research`: a name that names a place is refused. `{ ok, split } \| { ok: false, error }`, settings audit. `{ split: [] }` = none (day names are inferred). |
-| `getTemplateOptions(db, template)` / `getAllTemplateOptions(db)` / `setTemplateOptions(db, template, options)` | Per-template toggles and sound: `TemplateOptions { music, tiktokDraft, grade, outro, setsReps, subtitle, tally, lowerThird }` (each planner reads its own: gym edit grade + lowerThird; day breakdown subtitle + setsReps + outro + grade; split tally + grade). `music` is the `EditStyle` music union. Settings audit. |
-| `getAutoEditDaily(db)` / `setAutoEditDaily(db, daily)` | What the 03:30 top-up makes: `{ dayBreakdown, gymEdit, splitWeekly, montage }`, default `{ true, true, true, false }`. `auto_edit_min_queue` (0 = off) still gates it. |
+| `queueAutoEdit(db, { videoType, sourceIds, template?, templateOptions?, talkingStyle?, origin?, seed? })` | "Pick clips" with a template. Gym templates: `videoType "workout"`; talking: `"yap" \| "trading"` (clips typed the same). A split breakdown may also use clips already `used` (a recap); the others need unsorted clips. A style example is always refused. `{ ok, id, existing } \| { ok: false, error }`. |
+| `redoAutoEdit(db, mediaId)` / `redoWithFeedback(db, …)` | Same signatures; a template edit stays its template. `feedbackContext` / `redoWithFeedback` refuse a talking edit in plain words (use Redo, or change the Yap/Trading style). |
+| `listReviewItems(db, { limit?, mediaIds?, order? })` | `ReviewItem` adds `template`, `templateLabel`, `templateInfo` (`TemplateInfo`: `title`, `dayName`, `muscles`, `exercises`, `days`, `exercise`, `reps`, `mode: "overlay"`, `trimmedS`, `durationS`), `captionTemplate` and `footageAt` (ISO: when its newest source clip was recorded). Default order: newest footage first (`order: "made"` = newest made first). Templates: `tiktokAsDraft` true by default; talking: false, `musicMode` from the bed. |
+| `listAutoEditJobs(db)` / `autoEditStatus(db, ids)` | `AutoEditJob` adds `template`; `videoType` may be `yap` / `trading`. |
 
-Pure helpers (`template-settings.js`): `EDIT_TEMPLATES`, `GYM_TEMPLATES` (picker order), `TEMPLATE_LABELS`,
-`isEditTemplate`, `DEFAULT_TEMPLATE_OPTIONS`, `parseTemplateOptions`, `GYM_SPLIT_BOUNDS`, `parseGymSplit`,
-`DEFAULT_AUTO_EDIT_DAILY`.
+### Styles
+| Function | Returns / does |
+|---|---|
+| `getGymSplit(db)` / `setGymSplit(db, split, { placeSafe })` | "My split": `{ split: [{ name, muscles: Muscle[] }] }` in training order, ≤ 7 days, names ≤ 24 characters, 1–6 muscles. Pass `placeSafe` from `@autopilot/research`. Settings audit. `{ split: [] }` = none (names inferred). |
+| `getTemplateOptions(db, t)` / `getAllTemplateOptions(db)` / `setTemplateOptions(db, t, options)` | Per gym template: `TemplateOptions { music, tiktokDraft, grade, outro, setsReps, subtitle, tally, lowerThird }`. Settings audit. |
+| `getTemplateParams(db, t)` / `setTemplateParams(db, t, params)` | The numbers a template follows (`TemplateParamsMap[t]`, defaults = the spec, `TEMPLATE_PARAM_BOUNDS`, `TEMPLATE_PARAM_LABELS`; `t` = a gym template or `"talking"`). Set forces the bounds and returns `{ ok, params, changes }`. Settings audit. |
+| `requestTemplateLearn(db, t, mediaIds)` | "Learn from examples" for a template: 1–5 videos are marked as its examples (archived, never posted or used) and the measurement is queued. `{ ok } \| { ok: false, error }`. |
+| `getTemplateLearn(db, t)` | `TemplateLearnState \| null`: `{ status, exampleIds, proposed?, changes? ([{ field, label, from, to }]), measured?, error?, acceptedAt? }`. Poll it. |
+| `acceptTemplateProposal(db, t)` | "Use these": saves `proposed` as `template_params.<t>`. |
+| `getTalkingStyle(db, "yap" \| "trading")` / `setTalkingStyle(db, type, style)` | Yap / Trading tabs: `TalkingStyle { bed: { mode: "library", soundId \| null } \| { mode: "none" }, bedDb (−45..−18, default −30), trim (default on), hookText (default off) }`. Default bed: none. Settings audit. |
+| `getAutoEditDaily(db)` / `setAutoEditDaily(db, daily)` | What the 03:30 top-up makes: `{ dayBreakdown, gymEdit, splitWeekly, talking, montage }`, default `{ true, true, true, true, false }`. `auto_edit_min_queue` (0 = off) still gates it. |
+
+### Style examples (other creators' videos; Library "Use as style example", Styles lists them)
+| Function | Returns / does |
+|---|---|
+| `markAsExample(db, mediaIds, exampleFor)` | `exampleFor`: a template or a type (`EXAMPLE_FOR`). 1–20 videos: `example_for` set, archived (one already posted stays posted), pending drafts rejected with an event. Refused while one is being posted. `{ ok, marked, rejectedPosts } \| { ok: false, error }`. Settings audit. Migration 0023's guard refuses any new post of an example (AP001). |
+| `unmarkExample(db, mediaIds)` | Clears `example_for` (the video stays archived). `{ ok, unmarked }`. |
+| `listExamples(db, exampleFor?)` | `ExampleItem[]`: `{ mediaId, exampleFor, name, durationS, posterUrl, lifecycle, markedAt }`, newest first. |
+
+`requestStyleLearn` (F27) now marks its examples the same way (archived). Every picker and pool carries the shared
+predicate `NOT_EXAMPLE_SQL` (`@autopilot/core`, inside `SCHEDULABLE_SQL` / `AUTO_PICKABLE_SQL` from `@autopilot/db`).
+
+Pure helpers (`template-settings.js`): `EDIT_TEMPLATES`, `GYM_TEMPLATES`, `LEARNABLE_TEMPLATES`, `TALKING_TYPES`,
+`TEMPLATE_LABELS`, `isEditTemplate`, `DEFAULT_TEMPLATE_OPTIONS`, `parseTemplateOptions`, `DEFAULT_TEMPLATE_PARAMS`,
+`TEMPLATE_PARAM_BOUNDS`, `TEMPLATE_PARAM_LABELS`, `clampTemplateParams`, `templateParamsDiff`, `DEFAULT_TALKING_STYLE`,
+`TALKING_BOUNDS`, `parseTalkingStyle`, `GYM_SPLIT_BOUNDS`, `parseGymSplit`, `DEFAULT_AUTO_EDIT_DAILY`.
 
 Captions: pass `template: item.captionTemplate` to `composeTemplateCaption` (`@autopilot/core`) or `composeCaption`
-(`@autopilot/research`). Split → "My current four-day split…", day → "Push day, full workout…", gym edit → a hook line;
-the hashtags as before.
+(`@autopilot/research`). Split → "My current four-day split…", day → "Push day, full workout…", gym edit → a hook
+line; talking → null (the type's usual captions).
 
-Studio: EDL v1 gains `grade?: "none" | "moody"` (missing = none; a moody EDL keeps its grade when re-exported only if
-Studio passes the field through) and `EDL_LIMITS.maxTexts` is now 60 (a split breakdown carries up to ~37 texts).
-Studio's own editor limit (`apps/web/lib/studio/editor-state.ts` `LIMITS.maxTexts`) is still 10: raise it to
-`EDL_LIMITS.maxTexts`, or opening a split breakdown in Studio drops its texts past the tenth.
+Studio: EDL v1 gains `grade?: "none" | "moody"`, `long?: true` (a kept take up to 180 s: overlay mode and talking) and
+`audio?: "voice"` (voice polish + a ducked bed); missing = as before. `EDL_LIMITS.maxTexts` is now 60. Studio's own
+editor limits (`apps/web/lib/studio/editor-state.ts` `LIMITS.maxTexts` 10, `maxS` 90) are unchanged: opening a
+split breakdown there drops its texts past the tenth, and a 90–180 s take can't be re-exported from Studio; Studio's
+`toEdl` should also carry `grade` / `long` / `audio` through.

@@ -18,14 +18,16 @@ export interface AutoEditDb {
 
 export interface PoolClip {
   mediaId: string;
-  /** workout | physique (the pool only holds typed clips; null is treated as workout by autoPickRequests). */
-  videoType: "workout" | "physique" | null;
+  /** workout | physique (the pool only holds typed clips; null is treated as workout by autoPickRequests); F33 talking: yap | trading. */
+  videoType: "workout" | "physique" | "yap" | "trading" | null;
   /** Recording time (ISO): when the clip was captured, else when it was added. */
   recordedAt: string;
   name: string | null;
   folder: string | null;
   durationS: number | null;
   posterKey: string | null;
+  /** raw take or finished video (F33: a finished full log can be a day breakdown on its own). */
+  role?: "raw" | "final" | null;
 }
 
 export interface Session {
@@ -159,7 +161,7 @@ export function isAutoEditSource(c: { role: unknown; lifecycle: unknown; videoTy
  * whose result isn't archived (queued and running edits hold their sources too).
  */
 export const autoEditPoolSql = (template: EditTemplate = "montage"): string => `select m.id, m.video_type, m.pillar, coalesce(m.captured_at, m.created_at) as recorded_at, m.source_path,
-       m.folder, m.duration_s, m.poster_key, m.lifecycle
+       m.folder, m.duration_s, m.poster_key, m.lifecycle, m.role
   from media m
  where ${autoEditSourceSql("m", template)}
    and m.video_type in (${template === "talking" ? "'yap','trading'" : "'workout','physique'"})
@@ -179,12 +181,13 @@ export function poolClipFromRow(r: Record<string, unknown>): PoolClip {
   const at = r.recorded_at instanceof Date ? r.recorded_at.toISOString() : new Date(String(r.recorded_at)).toISOString();
   return {
     mediaId: String(r.id),
-    videoType: r.video_type === "workout" || r.video_type === "physique" ? r.video_type : null,
+    videoType: r.video_type === "workout" || r.video_type === "physique" || r.video_type === "yap" || r.video_type === "trading" ? r.video_type : null,
     recordedAt: at,
     name: fileName(r.source_path),
     folder: typeof r.folder === "string" ? r.folder : null,
     durationS: Number.isFinite(d) && d > 0 ? d : null,
     posterKey: typeof r.poster_key === "string" ? r.poster_key : null,
+    role: r.role === "raw" || r.role === "final" ? r.role : null,
   };
 }
 
