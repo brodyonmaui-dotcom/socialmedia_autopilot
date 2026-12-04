@@ -1001,14 +1001,22 @@ async function madeWithin(db: Queryable, template: EditTemplate, hours: number, 
  * talking edit a day when a yap/trading take waits; then, only with `montage` on, F27 montages up to the target.
  * Every auto-pick prefers the newest footage. Never schedules or approves anything.
  */
-export async function runAutoEditPlanOnce(db: Queryable, opts: { timeZone?: string; log?: (l: string) => void; onlyIds?: string[]; now?: Date } = {}): Promise<AutoEditPlanResult> {
+export async function runAutoEditPlanOnce(
+  db: Queryable,
+  opts: { timeZone?: string; log?: (l: string) => void; onlyIds?: string[]; now?: Date; /** Tests only: assume this Review + Ready count. */ have?: number } = {},
+): Promise<AutoEditPlanResult> {
   const min = await getAutoEditMinQueue(db);
   if (min === 0) return { min, have: 0, queued: 0, skipped: "off" };
-  const { rows } = await db.query(
-    `select (select count(*) from media m where m.role = 'final' and m.lifecycle in ('review','ready') and m.status <> 'archived')::int
-          + (select count(*) from auto_edits where status in ('queued','running'))::int as have`,
-  );
-  const have = Number(rows[0]?.have ?? 0);
+  const have =
+    opts.have ??
+    Number(
+      (
+        await db.query(
+          `select (select count(*) from media m where m.role = 'final' and m.lifecycle in ('review','ready') and m.status <> 'archived')::int
+                + (select count(*) from auto_edits where status in ('queued','running'))::int as have`,
+        )
+      ).rows[0]?.have ?? 0,
+    );
   if (have >= min) return { min, have, queued: 0, skipped: "enough" };
   const daily = await getAutoEditDaily(db);
   const byTemplate: Partial<Record<EditTemplate, number>> = {};

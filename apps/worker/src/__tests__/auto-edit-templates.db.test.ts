@@ -284,9 +284,6 @@ describe.skipIf(!url)("F33 templates through the auto-edit job (db, fake storage
   }, 60_000);
 
   it("daily top-up: 1 day breakdown + 1 gym edit (another set than the day's), a split once a week; once a day", async () => {
-    // Review + Ready start empty here (the dev DB's own videos are archived inside this rolled-back transaction).
-    await db.query(`update media set lifecycle = 'archived' where role = 'final' and lifecycle in ('review','ready')`);
-    await db.query(`update auto_edits set status = 'failed' where status in ('queued','running')`);
     // Two sets per exercise: a long one (the day breakdown's best set) and a short 4-rep one (gym-edit material).
     const t0 = Date.parse("2032-05-12T08:00:00Z");
     const at = (k: number) => new Date(t0 + k * 60_000).toISOString();
@@ -294,7 +291,7 @@ describe.skipIf(!url)("F33 templates through the auto-edit job (db, fake storage
     const fresh = exercises.flatMap((ex, k) => [setClip(600 + 2 * k, ex, at(2 * k), 14, { periodS: 1.5 }), setClip(601 + 2 * k, ex, at(2 * k + 1), 6.5, { periodS: 1.5 })]);
     const ids = await insertAll(fresh);
     const firstSets = ids.filter((_, i) => i % 2 === 0);
-    const r = await runAutoEditPlanOnce(db, { onlyIds: ids, timeZone: "UTC", now: NOW });
+    const r = await runAutoEditPlanOnce(db, { onlyIds: ids, timeZone: "UTC", now: NOW, have: 0 });
     expect(r.queued).toBe(2);
     expect(r.byTemplate).toEqual({ "day-breakdown": 1, "gym-edit": 1 }); // no split: one was made this week
     expect(formatAutoEditPlanLine(r)).toMatch(/queued 2 \(day 1, gym 1\)/);
@@ -309,10 +306,10 @@ describe.skipIf(!url)("F33 templates through the auto-edit job (db, fake storage
     if (a.kind !== "done" || b.kind !== "done") throw new Error(JSON.stringify([a, b]));
     expect(a.edl.clips.some((c) => b.edl.clips.some((x) => x.mediaId === c.mediaId))).toBe(false);
     // Once a day.
-    expect(await runAutoEditPlanOnce(db, { onlyIds: ids, timeZone: "UTC", now: NOW })).toMatchObject({ queued: 0, skipped: "no-clips" });
+    expect(await runAutoEditPlanOnce(db, { onlyIds: ids, timeZone: "UTC", now: NOW, have: 0 })).toMatchObject({ queued: 0, skipped: "no-clips" });
     // Off is off.
     await db.query(`update settings set value = '0'::jsonb where key = 'auto_edit_min_queue'`);
-    expect(await runAutoEditPlanOnce(db, { onlyIds: ids, timeZone: "UTC", now: NOW })).toMatchObject({ queued: 0, skipped: "off" });
+    expect(await runAutoEditPlanOnce(db, { onlyIds: ids, timeZone: "UTC", now: NOW, have: 0 })).toMatchObject({ queued: 0, skipped: "off" });
     await db.query(`update settings set value = '20'::jsonb where key = 'auto_edit_min_queue'`);
   }, 60_000);
 

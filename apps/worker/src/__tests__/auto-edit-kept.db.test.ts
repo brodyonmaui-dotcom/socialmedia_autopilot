@@ -113,9 +113,6 @@ describe.skipIf(!url)("F33 additions (db)", () => {
     for (const k of ["template_params.split-breakdown", "talking_style.yap", "talking_style.trading", "gym_split"]) await put(k, k === "gym_split" ? { split: [] } : {});
     await put("auto_edit_min_queue", 20);
     await put("auto_edit_daily", { dayBreakdown: false, gymEdit: false, splitWeekly: false, talking: true, montage: false });
-    // Review + Ready start empty (the dev DB's own videos are archived inside this rolled-back transaction).
-    await db.query(`update media set lifecycle = 'archived' where role = 'final' and lifecycle in ('review','ready')`);
-    await db.query(`update auto_edits set status = 'failed' where status in ('queued','running')`);
   }, 60_000);
   afterAll(async () => {
     if (db) {
@@ -191,9 +188,9 @@ describe.skipIf(!url)("F33 additions (db)", () => {
     const [item] = await listReviewItems(db, { mediaIds: [r.mediaId] });
     expect(item).toMatchObject({ template: "talking", templateLabel: "Talking (whole take)", musicMode: "library", tiktokAsDraft: false, captionTemplate: null });
     // The daily top-up makes one talking edit (the other take), once a day.
-    const t = await runAutoEditPlanOnce(db, { onlyIds: [older, newer], timeZone: "UTC" });
+    const t = await runAutoEditPlanOnce(db, { onlyIds: [older, newer], timeZone: "UTC", have: 0 });
     expect(t).toMatchObject({ queued: 1, byTemplate: { talking: 1 } });
-    expect(await runAutoEditPlanOnce(db, { onlyIds: [older, newer], timeZone: "UTC" })).toMatchObject({ queued: 0 });
+    expect(await runAutoEditPlanOnce(db, { onlyIds: [older, newer], timeZone: "UTC", have: 0 })).toMatchObject({ queued: 0 });
     expect(await queueAutoEdit(db, { videoType: "yap", sourceIds: [older] })).toMatchObject({ ok: false, error: expect.stringMatching(/Talking template/) });
   });
 
