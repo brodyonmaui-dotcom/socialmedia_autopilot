@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { scheduleNote } from "../approve-and-schedule.js";
 import {
+  uploadClipHref,
   backoffMs,
   classifyFiles,
   cleanTopic,
@@ -229,5 +230,16 @@ describe("style example uploads (F33)", () => {
     expect(serializeChoices({ ...DEFAULT_CHOICES, videoType: "workout", exampleFor: "talking" })).not.toContain("talking");
     expect(parseSavedChoices(serializeChoices({ ...DEFAULT_CHOICES, exampleFor: "talking" })).exampleFor).toBeNull();
     expect(doneNote({ status: "done", progress: 1, role: "final", exampleFor: "talking" })).toBe("In your library as a style example · never posted");
+  });
+
+  it("Show it: done, duplicate and already-in-library rows link to their clip in the All chip; nothing without a clip", () => {
+    const id = "0b9f3c1e-7a2d-4c5b-9e8f-1a2b3c4d5e6f";
+    expect(uploadClipHref({ status: "already", mediaId: id })).toBe(`/library?clip=${id}&status=all`);
+    expect(uploadClipHref({ status: "duplicate", mediaId: id })).toBe(`/library?clip=${id}&status=all`);
+    expect(uploadClipHref({ status: "done", mediaId: id })).toBe(`/library?clip=${id}&status=all`);
+    expect(uploadClipHref({ status: "already" })).toBeNull(); // an old upload row without a clip id
+    expect(uploadClipHref({ status: "processing", mediaId: id })).toBeNull();
+    expect(uploadClipHref({ status: "failed", mediaId: id })).toBeNull();
+    expect(uploadClipHref({ status: "done", mediaId: "../settings" })).toBeNull();
   });
 });

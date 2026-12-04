@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { loadClipUses, loadLibrary } from "../data.js";
+import { keptFixCopyOf, loadClipUses, loadLibrary, loadLibraryCounts } from "../data.js";
 
 /**
  * Real dev DB (DATABASE_URL, migrated through 0014). Everything runs in ONE transaction that is rolled back,
@@ -115,5 +115,32 @@ describe.skipIf(!url)("library data layer (db)", () => {
     expect(await loadClipUses(db, clip, now, 2)).toHaveLength(2);
     expect(await loadClipUses(db, "not-a-uuid", now)).toEqual([]);
     expect(mine((await loadLibrary(db, { q: `${run}-uses` })).clips)[0]!.usedIn).toBe(5);
+  });
+
+  it("search: finds a clip by the name of an upload that turned out to be a duplicate of it, in every chip (an archived style example too)", async () => {
+    const ex = await media("orig", qaV2([]));
+    await db.query(`update media set role = 'final', lifecycle = 'archived', status = 'archived', example_for = 'workout' where id = $1`, [ex]);
+    await db.query(
+      `insert into uploads (original_name, size_bytes, content_type, r2_key, status, media_id) values ($1, 10, 'video/mp4', $2, 'duplicate', $3)`,
+      [`${run}-saved-from-phone.mov`, `incoming/dbt-${run}-dup`, ex],
+    );
+    const found = async (q: string, status?: "all" | "examples" | "ready") => mine((await loadLibrary(db, { q, status })).clips).map((c) => c.mediaId);
+    expect(await found(`${run}-saved-from`, "all")).toEqual([ex]); // the upload's name, not the clip's
+    expect(await found(`${run}-orig`, "all")).toEqual([ex]); // the clip's own name still works
+    expect(await found(`${run}-saved-from`, "examples")).toEqual([ex]);
+    expect(await found(`${run}-saved-from`, "ready")).toEqual([]); // a style example is never Ready footage
+    expect(await loadLibraryCounts(db, { q: `${run}-saved-from` })).toMatchObject({ examples: 1, archived: 1, ready: 0, unsorted: 0, all: 1 });
+    expect(await found(`${run}-nothing-like-it`, "all")).toEqual([]);
+  });
+
+  it("keptFixCopyOf: a link to an original whose touch-up fix was kept resolves to the kept copy; anything else to null", async () => {
+    const orig = await media("kept-orig", qaV2([]));
+    const copy = await media("kept-copy", qaV2([]));
+    await db.query("insert into media_fixes (media_id, ops, status, fixed_media_id, finished_at) values ($1, '{trim}', 'kept', $2, now())", [orig, copy]);
+    expect(await keptFixCopyOf(db, orig)).toBe(copy);
+    expect(await keptFixCopyOf(db, copy)).toBeNull();
+    expect(await keptFixCopyOf(db, "not-a-uuid")).toBeNull();
+    // The Library shows the copy, not the original.
+    expect(mine((await loadLibrary(db, { q: `${run}-kept`, status: "all" })).clips).map((c) => c.mediaId)).toEqual([copy]);
   });
 });

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { LibraryClip } from "../data.js";
 import {
+  clipChipLabels,
+  sectionOrderFor,
+  SORT_LABEL,
   calendarLockNote,
   calendarLockReason,
   cardTags,
@@ -44,6 +47,7 @@ const clip = (o: Partial<LibraryClip> = {}): LibraryClip => ({
   folder: null,
   marks: {},
   at: "2026-11-25T12:00:00.000Z",
+  addedAt: "2026-11-25T12:00:00.000Z",
   focused: false,
   href: "/library",
   ...o,
@@ -266,8 +270,33 @@ describe("library grouping", () => {
     expect(s.map((x) => [x.title, x.count])).toEqual([["Week of Nov 23", 1], ["Upper body", 1], ["No folder", 3]]);
   });
 
+  it("Recently added: sections follow the upload order, so a clip added yesterday but recorded long ago comes first", () => {
+    const added = [
+      clip({ mediaId: "new-footage", at: "2026-11-30T09:00:00.000Z", addedAt: "2026-11-30T10:00:00.000Z" }),
+      clip({ mediaId: "old-example", at: "2025-03-04T09:00:00.000Z", addedAt: "2026-12-03T20:00:00.000Z" }),
+      clip({ mediaId: "mid", at: "2026-11-24T09:00:00.000Z", addedAt: "2026-11-24T10:00:00.000Z" }),
+    ];
+    expect(sectionOrderFor("newest")).toBe("added-desc");
+    expect(sectionOrderFor("oldest")).toBe("added-asc");
+    expect(sectionOrderFor("longest")).toBe("recorded");
+    expect(groupClips(added, "week", "UTC", "added-desc").map((x) => x.title)).toEqual(["Week of Mar 3", "Week of Nov 30", "Week of Nov 23"]);
+    expect(groupClips(added, "week", "UTC", "added-asc").map((x) => x.title)).toEqual(["Week of Nov 23", "Week of Nov 30", "Week of Mar 3"]);
+    expect(groupClips(added, "week", "UTC").map((x) => x.title)).toEqual(["Week of Nov 30", "Week of Nov 23", "Week of Mar 3"]); // by recording
+    expect(SORT_LABEL.newest).toBe("Recently added");
+  });
+
   it("none: one flat section without a title; empty list: no sections", () => {
     expect(groupClips(clips, "none", "UTC")).toMatchObject([{ title: null, count: 5 }]);
     expect(groupClips([], "week", "UTC")).toEqual([]);
+  });
+
+  it("Shown under: the chips a clip is listed in (same rules as the chip queries)", () => {
+    expect(clipChipLabels({ role: "final", lifecycle: "archived", exampleFor: "workout" })).toEqual(["Examples", "Archived"]);
+    expect(clipChipLabels({ role: "final", lifecycle: "new", exampleFor: "physique" })).toEqual(["Examples"]); // marked before F33 archived examples
+    expect(clipChipLabels({ role: "final", lifecycle: "new", exampleFor: null })).toEqual(["Unsorted"]);
+    expect(clipChipLabels({ role: "final", lifecycle: "ready", exampleFor: null })).toEqual(["Ready"]);
+    expect(clipChipLabels({ role: "raw", lifecycle: "new", exampleFor: null })).toEqual(["Raw takes"]);
+    expect(clipChipLabels({ role: "raw", lifecycle: "used", exampleFor: null })).toEqual(["All"]);
+    expect(clipChipLabels({ role: "final", lifecycle: "posted", exampleFor: null })).toEqual(["Posted"]);
   });
 });

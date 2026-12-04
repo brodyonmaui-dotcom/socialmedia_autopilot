@@ -19,6 +19,22 @@ export function checkFolderLabel(raw: unknown): FolderCheck {
   return { ok: true, folder };
 }
 
+/** Earliest recording time the library believes. An older embedded creation time is a format's zero, not a date. */
+export const CAPTURE_MIN_MS = Date.UTC(2005, 0, 1);
+
+/**
+ * A video's embedded creation time if it is believable (ISO), else null. Downloaded or re-encoded videos often carry
+ * 1904-01-01 / 1970-01-01 (QuickTime's and Unix's zero), which filed a clip uploaded today under a long-gone week at
+ * the bottom of the Library. With `now` (ingest), a time more than a day ahead is refused too (a wrong camera clock).
+ */
+export function plausibleCapturedAt(raw: unknown, opts: { now?: Date } = {}): string | null {
+  if (raw == null || raw === "") return null;
+  const t = raw instanceof Date ? raw.getTime() : typeof raw === "string" || typeof raw === "number" ? new Date(raw).getTime() : Number.NaN;
+  if (!Number.isFinite(t) || t < CAPTURE_MIN_MS) return null;
+  if (opts.now && t > opts.now.getTime() + 86_400_000) return null;
+  return new Date(t).toISOString();
+}
+
 /** Monday (YYYY-MM-DD) of the week holding `ymd`. */
 export const weekMonday = (ymd: string): string => addCalendarDays(ymd, -weekdayIndex(ymd));
 

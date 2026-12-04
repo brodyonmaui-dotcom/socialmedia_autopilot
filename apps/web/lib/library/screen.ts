@@ -128,7 +128,7 @@ export function groupOptions(p: LibraryParams, folders = true): FilterOption[] {
 // ---------- Status chips, sort, per-platform marks ----------
 
 export const STATUS_LABEL: Record<LibraryStatus, string> = { unsorted: "Unsorted", ready: "Ready", scheduled: "Scheduled", posted: "Posted", archived: "Archived", raw: "Raw takes", examples: "Examples", all: "All" };
-export const SORT_LABEL: Record<LibrarySort, string> = { newest: "Newest", oldest: "Oldest", longest: "Longest", shortest: "Shortest" };
+export const SORT_LABEL: Record<LibrarySort, string> = { newest: "Recently added", oldest: "Oldest added", longest: "Longest", shortest: "Shortest" };
 
 /** The lifecycle chips with counts; changing one drops the page cursor and any open dialog (select mode stays). */
 export function statusChips(p: LibraryParams, counts: Record<LibraryStatus, number>): Array<{ status: LibraryStatus; label: string; count: number; href: string; current: boolean }> {
@@ -184,6 +184,22 @@ export function clipBadges(c: Pick<LibraryClip, "lifecycle" | "role" | "videoTyp
   return out;
 }
 
+/**
+ * The Library chips this clip is listed under (the same predicates as data.ts STATUS_SQL), for the dialog's
+ * "Shown under" line: a clip opened from search or an upload's "Show it" says where to find it again.
+ */
+export function clipChipLabels(c: Pick<LibraryClip, "lifecycle" | "role" | "exampleFor">): string[] {
+  const out: LibraryStatus[] = [];
+  if (c.exampleFor) out.push("examples");
+  if (c.role === "final" && c.lifecycle === "new" && !c.exampleFor) out.push("unsorted");
+  if (c.role === "final" && c.lifecycle === "ready" && !c.exampleFor) out.push("ready");
+  if (c.lifecycle === "scheduled") out.push("scheduled");
+  if (c.lifecycle === "posted") out.push("posted");
+  if (c.lifecycle === "archived") out.push("archived");
+  if (c.role === "raw" && c.lifecycle !== "used") out.push("raw");
+  return (out.length ? out : (["all"] as LibraryStatus[])).map((s) => STATUS_LABEL[s]);
+}
+
 /** Why "Add to calendar" is off for this clip (posted, archived, used or a raw take), else null. The database refuses these anyway. */
 export function calendarLockReason(c: Pick<LibraryClip, "lifecycle" | "role"> & { exampleFor?: string | null }): string | null {
   if (c.exampleFor) return "A style example: never posted";
@@ -217,19 +233,42 @@ export const NO_FOLDER = "No folder";
  * clips sharing a title share a section. Folder: the label, "No folder" last. Sections newest first (by their newest
  * clip); clips keep the loader's order inside a section.
  */
-export function groupClips<T extends Pick<LibraryClip, "folder" | "at">>(clips: readonly T[], group: LibraryGroup, timeZone: string): Array<ClipSection<T>> {
+/**
+ * Section order: "recorded" = newest recording first (Longest / Shortest). With Recently added / Oldest added the
+ * sections follow the sort too ("added-desc" / "added-asc"): the section holding the clip added last comes first,
+ * even when that clip was recorded long ago. Before, a video uploaded yesterday with an old recording date sat in a
+ * section at the bottom of the page.
+ */
+export type SectionOrder = "recorded" | "added-desc" | "added-asc";
+
+export const sectionOrderFor = (sort: LibrarySort): SectionOrder => (sort === "newest" ? "added-desc" : sort === "oldest" ? "added-asc" : "recorded");
+
+export function groupClips<T extends Pick<LibraryClip, "folder" | "at"> & { addedAt?: string }>(
+  clips: readonly T[],
+  group: LibraryGroup,
+  timeZone: string,
+  order: SectionOrder = "recorded",
+): Array<ClipSection<T>> {
   if (group === "none") return clips.length ? [{ key: "all", title: null, count: clips.length, clips: [...clips] }] : [];
-  const by = new Map<string, { title: string; newest: number; clips: T[] }>();
+  const by = new Map<string, { title: string; newest: number; addedFirst: number; addedLast: number; clips: T[] }>();
+  const ms = (iso: string | undefined) => {
+    const t = iso ? Date.parse(iso) : Number.NaN;
+    return Number.isNaN(t) ? 0 : t;
+  };
   for (const c of clips) {
     const t = Date.parse(c.at);
     const title = c.folder ?? (group === "week" ? weekFolderLabel(new Date(t), timeZone) : NO_FOLDER);
-    const g = by.get(title) ?? { title, newest: -Infinity, clips: [] };
+    const g = by.get(title) ?? { title, newest: -Infinity, addedFirst: Infinity, addedLast: -Infinity, clips: [] };
     g.newest = Math.max(g.newest, Number.isNaN(t) ? 0 : t);
+    const added = ms(c.addedAt ?? c.at);
+    g.addedFirst = Math.min(g.addedFirst, added);
+    g.addedLast = Math.max(g.addedLast, added);
     g.clips.push(c);
     by.set(title, g);
   }
+  const key = (g: { newest: number; addedFirst: number; addedLast: number }) => (order === "added-desc" ? -g.addedLast : order === "added-asc" ? g.addedFirst : -g.newest);
   return [...by.values()]
-    .sort((a, b) => Number(a.title === NO_FOLDER && group === "folder") - Number(b.title === NO_FOLDER && group === "folder") || b.newest - a.newest || a.title.localeCompare(b.title))
+    .sort((a, b) => Number(a.title === NO_FOLDER && group === "folder") - Number(b.title === NO_FOLDER && group === "folder") || key(a) - key(b) || a.title.localeCompare(b.title))
     .map((g) => ({ key: g.title, title: g.title, count: g.clips.length, clips: g.clips }));
 }
 

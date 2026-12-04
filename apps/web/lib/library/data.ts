@@ -3,7 +3,7 @@
  * ever deleted, no file is touched, and nothing here publishes. (The Touch-up "Fix it" screens were removed in
  * S1.5; the media_fixes / touchup_dismissals tables stay, and the predicates below still read them.)
  */
-import { checkFolderLabel, isLifecycle, isMediaRole, isVideoType, NOT_EXAMPLE_SQL, type Lifecycle, type MediaRole, type Platform, type VideoType } from "@autopilot/core";
+import { checkFolderLabel, isLifecycle, isMediaRole, isVideoType, NOT_EXAMPLE_SQL, plausibleCapturedAt, type Lifecycle, type MediaRole, type Platform, type VideoType } from "@autopilot/core";
 import type { Pool } from "pg";
 import { mediaLabel } from "../batches/pg-store.js";
 import { flaggedIssues, focusHref, infoTags, issuesOf } from "./qa-issues.js";
@@ -76,8 +76,10 @@ export interface LibraryClip {
   folder: string | null;
   /** Per-platform "posted" / "scheduled at" marks (one batched query per page). */
   marks: PlatformMarks;
-  /** ISO instant the week bucket comes from: captured_at, else created_at. */
+  /** ISO instant the week bucket comes from: captured_at when believable (plausibleCapturedAt), else created_at. */
   at: string;
+  /** ISO instant the clip was added to the library (created_at): what "Recently added" orders by. */
+  addedAt: string;
   focused: boolean;
   href: string;
 }
@@ -166,7 +168,8 @@ function toClip(r: LibraryRow, focused: boolean, marks: PlatformMarks = {}): Lib
     derivedFrom: r.derived_from,
     folder: r.folder ?? null,
     marks,
-    at: new Date(r.captured_at ?? r.created_at).toISOString(),
+    at: new Date(plausibleCapturedAt(r.captured_at) ?? r.created_at).toISOString(),
+    addedAt: new Date(r.created_at).toISOString(),
     focused,
     href: focusHref(label, r.id),
   };
@@ -199,7 +202,12 @@ function baseFilter(q: string, pillar: string | null | undefined, noType = false
   const where = [`not ${HIDDEN}`];
   if (q) {
     params.push(`%${likeEscape(q)}%`);
-    where.push(`(${NAME_SQL} ilike $${params.length} or m.pillar ilike $${params.length})`);
+    // Also the name of any upload that led to this clip: an upload whose bytes were already in the library becomes
+    // "Already in your library" / "Duplicate" and points at the older clip, which carries the older file name.
+    where.push(
+      `(${NAME_SQL} ilike $${params.length} or m.pillar ilike $${params.length}
+        or exists (select 1 from uploads su where su.media_id = m.id and su.original_name ilike $${params.length}))`,
+    );
   }
   if (pillar) {
     params.push(pillar);
@@ -362,6 +370,20 @@ export interface ClipUse {
  * The clip Dialog's "Where it's used" lines (only loaded for the open clip, never for the grid): up to
  * `limit` items, upcoming first (soonest first), then untimed drafts, then past ones (newest first).
  */
+/**
+ * A deep link (`?clip=`, an upload's "Show it") to a clip the Library hides because its touch-up fix was kept: the
+ * kept copy is what the Library shows instead. Its id, else null.
+ */
+export async function keptFixCopyOf(pool: Db, mediaId: string): Promise<string | null> {
+  if (!isUuid(mediaId)) return null;
+  const { rows } = await pool.query(
+    `select fixed_media_id from media_fixes where media_id = $1 and status = 'kept' and fixed_media_id is not null order by finished_at desc nulls last limit 1`,
+    [mediaId],
+  );
+  const id = (rows as Array<{ fixed_media_id: string | null }>)[0]?.fixed_media_id;
+  return id ? String(id) : null;
+}
+
 export async function loadClipUses(pool: Db, mediaId: string, now: Date, limit = 5): Promise<ClipUse[]> {
   if (!isUuid(mediaId)) return [];
   const { rows } = (await pool.query(

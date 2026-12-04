@@ -232,6 +232,18 @@ export function doneNote(r: RowView): string | null {
   return `In your library as ${t}${r.role === "raw" ? " · raw take" : ""}`;
 }
 
+const HAS_CLIP: ReadonlySet<RowStatus> = new Set(["done", "duplicate", "already"]);
+
+/**
+ * "Show it": the Library clip this upload is (done) or matched (Already in your library / Duplicate: the older
+ * clip, which may carry another file name, be a style example or be archived). Opens in the All chip, so it shows
+ * whatever chip it's filed under. null while there is no clip.
+ */
+export function uploadClipHref(r: { status: RowStatus; mediaId?: string }): string | null {
+  if (!HAS_CLIP.has(r.status) || !r.mediaId || !/^[0-9a-f-]{36}$/i.test(r.mediaId)) return null;
+  return `/library?clip=${r.mediaId}&status=all`;
+}
+
 export interface OverallRow {
   status: RowStatus;
   size: number;

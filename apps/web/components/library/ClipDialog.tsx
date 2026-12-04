@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { LibraryClip } from "../../lib/library/data.js";
-import { calendarLockReason, clipBadges, durationText, scheduledLong, type ClipUseLine } from "../../lib/library/screen.js";
+import { calendarLockReason, clipBadges, clipChipLabels, durationText, scheduledLong, type ClipUseLine } from "../../lib/library/screen.js";
 import { moveFolderForm } from "../../app/library/form-actions.js";
 import { Button, ButtonLink, Chip, Input, Select, cx, Dialog, FOCUS, Icon } from "../ui/index.js";
 import { ClipVideo } from "./ClipVideo.js";
@@ -29,6 +29,7 @@ export function ClipDialog({
   const facts: Array<{ label: string; value: string }> = [
     { label: "Length", value: durationText(clip.durationS) ?? "–" },
     { label: "Topic", value: clip.pillar ? clip.pillar.charAt(0).toUpperCase() + clip.pillar.slice(1) : "None" },
+    { label: "Shown under", value: clipChipLabels(clip).join(" · ") },
   ];
   const badges = clipBadges(clip);
   const lock = calendarLockReason(clip);
