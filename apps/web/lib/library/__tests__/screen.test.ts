@@ -296,6 +296,8 @@ describe("library grouping", () => {
     expect(clipChipLabels({ role: "final", lifecycle: "new", exampleFor: null })).toEqual(["Unsorted"]);
     expect(clipChipLabels({ role: "final", lifecycle: "ready", exampleFor: null })).toEqual(["Ready"]);
     expect(clipChipLabels({ role: "raw", lifecycle: "new", exampleFor: null })).toEqual(["Raw takes"]);
+    expect(clipChipLabels({ role: "raw", lifecycle: "archived", exampleFor: "split-breakdown" })).toEqual(["Examples", "Archived"]); // uploaded as Raw, then marked
+    expect(clipChipLabels({ role: "raw", lifecycle: "archived", exampleFor: null })).toEqual(["Archived"]);
     expect(clipChipLabels({ role: "raw", lifecycle: "used", exampleFor: null })).toEqual(["All"]);
     expect(clipChipLabels({ role: "final", lifecycle: "posted", exampleFor: null })).toEqual(["Posted"]);
   });

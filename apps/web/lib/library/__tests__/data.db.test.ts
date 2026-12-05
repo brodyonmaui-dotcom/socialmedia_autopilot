@@ -143,4 +143,18 @@ describe.skipIf(!url)("library data layer (db)", () => {
     // The Library shows the copy, not the original.
     expect(mine((await loadLibrary(db, { q: `${run}-kept`, status: "all" })).clips).map((c) => c.mediaId)).toEqual([copy]);
   });
+
+  it("Raw takes chip: raw takes waiting to be edited only, not archived ones or style examples uploaded as Raw", async () => {
+    const take = await media("raw-take", qaV2([]));
+    const ex = await media("raw-example", qaV2([]));
+    const old = await media("raw-archived", qaV2([]));
+    await db.query(`update media set role = 'raw', lifecycle = 'new' where id = $1`, [take]);
+    await db.query(`update media set role = 'raw', lifecycle = 'archived', example_for = 'split-breakdown' where id = $1`, [ex]);
+    await db.query(`update media set role = 'raw', lifecycle = 'archived' where id = $1`, [old]);
+    const inChip = async (status: "raw" | "examples" | "archived") => mine((await loadLibrary(db, { q: `${run}-raw-`, status })).clips).map((c) => c.mediaId).sort();
+    expect(await inChip("raw")).toEqual([take]);
+    expect(await inChip("examples")).toEqual([ex]);
+    expect(await inChip("archived")).toEqual([ex, old].sort());
+    expect(await loadLibraryCounts(db, { q: `${run}-raw-` })).toMatchObject({ raw: 1, examples: 1, archived: 2, all: 3 });
+  });
 });

@@ -196,7 +196,7 @@ export function clipChipLabels(c: Pick<LibraryClip, "lifecycle" | "role" | "exam
   if (c.lifecycle === "scheduled") out.push("scheduled");
   if (c.lifecycle === "posted") out.push("posted");
   if (c.lifecycle === "archived") out.push("archived");
-  if (c.role === "raw" && c.lifecycle !== "used") out.push("raw");
+  if (c.role === "raw" && c.lifecycle !== "used" && c.lifecycle !== "archived" && !c.exampleFor) out.push("raw");
   return (out.length ? out : (["all"] as LibraryStatus[])).map((s) => STATUS_LABEL[s]);
 }
 

@@ -187,8 +187,11 @@ const SCHEDULED_SQL = `(m.lifecycle = 'scheduled')`;
 /** The Posted folder: filed as posted, or every post went out. */
 const POSTED_SQL = `(m.lifecycle = 'posted')`;
 const ARCHIVED_SQL = `(m.lifecycle = 'archived')`;
-/** Raw takes still waiting to be edited (a take an edit was made from becomes 'used'). */
-const RAW_SQL = `(m.role = 'raw' and m.lifecycle <> 'used')`;
+/**
+ * Raw takes still waiting to be edited (a take an edit was made from becomes 'used'). Not archived takes, and never a
+ * style example: an example uploaded as Raw before F33 (another creator's video) is listed under Examples only.
+ */
+const RAW_SQL = `(m.role = 'raw' and m.lifecycle not in ('used','archived') and ${NOT_EXAMPLE_SQL("m")})`;
 /** F33: other creators' videos marked "Use as style example" (never posted, never footage). */
 const EXAMPLES_SQL = `(m.example_for is not null)`;
 /** Badge/sidebar count of the Sort queue (the same predicates as loadSortQueue: also hides touch-up copies). */

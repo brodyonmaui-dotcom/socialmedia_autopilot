@@ -17,10 +17,15 @@ function walk(dir: string): string[] {
   });
 }
 
-/** Plain HTML forms and anchors pointing at an app path ("/…", not "//…"). Pure, so it can be tested on snippets. */
+/**
+ * Plain HTML forms and anchors pointing at an app path ("/…", not "//…"), and plain anchors whose href is computed
+ * (`href={x}`) without target="_blank" (only external links open in a new tab here; an internal one must be next/link).
+ * Pure, so it can be tested on snippets.
+ */
 export function plainAppUrls(src: string): string[] {
   const out: string[] = [];
   for (const m of src.matchAll(/<(form|a)\b[^>]*?\b(action|href)=["'](\/(?!\/)[^"']*)["']/g)) out.push(`<${m[1]} ${m[2]}="${m[3]}">`);
+  for (const m of src.matchAll(/<a\b([^>]*?)\bhref=\{([^}]*)\}([^>]*)>/g)) if (!/target=["']_blank["']/.test(`${m[1]}${m[3]}`)) out.push(`<a href={${m[2]}}>`);
   return out;
 }
 
@@ -33,6 +38,8 @@ describe("app URLs keep the /app basePath", () => {
     expect(plainAppUrls(`<a href="#add-creator">`)).toEqual([]);
     expect(plainAppUrls(`<a href="https://example.com/x">`)).toEqual([]);
     expect(plainAppUrls(`<a href="//cdn.example.com/x">`)).toEqual([]);
+    expect(plainAppUrls(`<a href={doneHref} className="x">`)).toEqual([`<a href={doneHref}>`]); // select mode's Done, 2026-12-05
+    expect(plainAppUrls(`<a href={item.postUrl} target="_blank" rel="noopener noreferrer">`)).toEqual([]); // an external post
   });
 
   it("no page or component uses one", () => {
