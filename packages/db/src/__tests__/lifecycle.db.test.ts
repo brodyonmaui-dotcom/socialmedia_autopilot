@@ -204,15 +204,32 @@ describe.skipIf(!url)("clip lifecycle (db, migration 0019)", () => {
     expect(facts.get(gone)).toMatchObject({ lifecycle: "posted", pending: false, wentOut: true });
   });
 
+  // The other db test files run in parallel on the same database. As written, 0019 locks media first and batch_items
+  // later, while app writes lock batch_items first and reach media through the lifecycle trigger: run bare, the
+  // re-run could deadlock with them, and Postgres would kill the OTHER file's statement (that made the handoff
+  // store's race tests flaky). So it takes every table lock it needs up front, in the app's order, with a lock_timeout
+  // well under deadlock_timeout (1 s by default), and retries when a lock isn't free: it waits its turn and always
+  // backs off before the deadlock detector could pick a victim. The set is what 0019 locks (checked in pg_locks).
+  const RERUN_LOCKS = "lock table batch_items, batch_item_events, media, uploads in access exclusive mode; lock table media_analysis in share mode";
+
   it("migration 0019 re-runs cleanly on a migrated database (functions, triggers, backfill)", async () => {
     const sql = readFileSync(new URL("../../migrations/0019_lifecycle.sql", import.meta.url), "utf8");
-    const c = await pool.connect();
-    try {
-      await c.query("begin");
-      await c.query(sql);
-      await c.query("rollback");
-    } finally {
-      c.release();
+    for (let attempt = 1; ; attempt++) {
+      const c = await pool.connect();
+      try {
+        await c.query("begin");
+        await c.query("set local lock_timeout = '100ms'");
+        await c.query(RERUN_LOCKS);
+        await c.query(sql);
+        await c.query("rollback");
+        return;
+      } catch (err) {
+        await c.query("rollback").catch(() => {});
+        if ((err as { code?: string }).code !== "55P03" || attempt >= 200) throw err; // 55P03: lock_timeout
+      } finally {
+        c.release();
+      }
+      await new Promise((r) => setTimeout(r, 20 + Math.random() * 30));
     }
-  });
+  }, 30_000);
 });

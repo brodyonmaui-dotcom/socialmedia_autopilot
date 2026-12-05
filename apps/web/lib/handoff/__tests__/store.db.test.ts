@@ -12,10 +12,14 @@ import { dropItem, listHandoff, loadShareable, markPosted, RELOAD, SKIP_LOCK_KEY
  * At the end every fixture item (title "f10-…") is left rejected and both batches draft. Nothing is ever deleted.
  * The weeks are this file's alone: no other test seeds 2097-11, and skipToNextDay counts every Snapchat
  * item in the DB, so another test's posts here would shift the expected days. Keep other tests off it.
+ * The two skip-race tests each use their own "today" and day window (RACE_NOW, WAIT_NOW), so their expected days
+ * don't depend on what an earlier test left behind: one failure stays one failure.
  */
 const url = process.env.DATABASE_URL;
 const TZ = "Europe/London"; // fixture zone, not the creator's
 const NOW = new Date("2097-11-13T12:00:00.000Z"); // local day 2097-11-13 (GMT)
+const RACE_NOW = new Date("2097-11-20T12:00:00.000Z"); // concurrent-skips test: due 11-20, nothing else on 11-20..12-04
+const WAIT_NOW = new Date("2097-11-27T12:00:00.000Z"); // in-flight-skip test: due 11-27, nothing else on 11-27..12-11
 const SESSION = randomUUID();
 
 describe.skipIf(!url)("handoff store (db)", () => {
@@ -30,6 +34,17 @@ describe.skipIf(!url)("handoff store (db)", () => {
   const events = async (id: string, kind: string) =>
     (await pool.query("select * from batch_item_events where batch_item_id = $1 and kind = $2 and session_id = $3 order by id", [id, kind, SESSION])).rows;
   const ours = <T extends { batchId: string }>(xs: T[]): T[] => xs.filter((x) => x.batchId === okBatch || x.batchId === draftBatch);
+
+  /** Waits (pg_locks, not a sleep) until `n` sessions are queued on an advisory lock held by `holderPid`; fails after 10 s. */
+  const queuedBehind = async (holderPid: number, n: number): Promise<void> => {
+    const until = Date.now() + 10_000;
+    for (;;) {
+      const { rows } = await pool.query(`select count(*)::int as n from pg_locks where locktype = 'advisory' and not granted and $1 = any(pg_blocking_pids(pid))`, [holderPid]);
+      if (rows[0].n >= n) return;
+      if (Date.now() > until) throw new Error(`expected ${n} skip(s) queued behind the held skip lock, saw ${rows[0].n}`);
+      await new Promise((r) => setTimeout(r, 10));
+    }
+  };
 
   const batch = async (week: string, status: string): Promise<string> => {
     const found = (await pool.query("select id from batches where week_start = $1 order by created_at, id limit 1", [week])).rows[0];
@@ -53,7 +68,7 @@ describe.skipIf(!url)("handoff store (db)", () => {
   };
 
   beforeAll(async () => {
-    pool = new pg.Pool({ connectionString: url, max: 4 });
+    pool = new pg.Pool({ connectionString: url, max: 6 });
     const clip = async (hash: string, r2: string | null): Promise<string> => {
       await pool.query("insert into media (content_hash, source_path, r2_key, status, role) values ($1, $2, $3, 'ready', 'final') on conflict (content_hash) do nothing", [hash, `/clips/${hash}.mp4`, r2]);
       return (await pool.query("select id from media where content_hash = $1", [hash])).rows[0].id;
@@ -142,36 +157,56 @@ describe.skipIf(!url)("handoff store (db)", () => {
   });
 
   it("two concurrent skips never land on the same day", async () => {
-    const x = await fixture("f10-race-x", okBatch, clean, "snapchat", "2097-11-13T09:00:00Z", "approved", true);
-    const y = await fixture("f10-race-y", okBatch, clean, "snapchat", "2097-11-13T10:00:00Z", "approved", true);
-    const [rx, ry] = await Promise.all([skipToNextDay(pool, x, SESSION, TZ, NOW), skipToNextDay(pool, y, SESSION, TZ, NOW)]);
-    expect(rx.ok && ry.ok).toBe(true);
-    const days = [rx, ry].map((r) => (r.ok ? r.to : "")).sort();
-    // 11-14 (skipped item) and 11-15 (future item) are taken.
-    expect(days).toEqual(["2097-11-16", "2097-11-17"]);
-  });
+    const x = await fixture("f10-race-x", okBatch, clean, "snapchat", "2097-11-20T09:00:00Z", "approved", true);
+    const y = await fixture("f10-race-y", okBatch, clean, "snapchat", "2097-11-20T10:00:00Z", "approved", true);
+    // Both skips start while a held skip lock makes them wait, and race for it the moment it's released: they really
+    // overlap, instead of one perhaps finishing before the other starts.
+    const gate = await pool.connect();
+    await gate.query("begin");
+    const gatePid: number = (await gate.query("select pg_backend_pid() as pid")).rows[0].pid;
+    await gate.query("select pg_advisory_xact_lock(hashtext($1))", [SKIP_LOCK_KEY]);
+    const both = Promise.allSettled([skipToNextDay(pool, x, SESSION, TZ, RACE_NOW), skipToNextDay(pool, y, SESSION, TZ, RACE_NOW)]);
+    try {
+      await queuedBehind(gatePid, 2);
+    } finally {
+      await gate.query("commit").catch(() => {});
+      gate.release();
+      await both; // allSettled never throws: no skip outlives this test
+    }
+    const [rx, ry] = (await both).map((r) => (r.status === "fulfilled" ? r.value : { ok: false as const, reason: String(r.reason) }));
+    expect(rx).toMatchObject({ ok: true });
+    expect(ry).toMatchObject({ ok: true });
+    const days = [rx, ry].map((r) => (r?.ok ? r.to : "")).sort();
+    // Nothing else holds 11-21 or 11-22: the first two free days after today, one each.
+    expect(days).toEqual(["2097-11-21", "2097-11-22"]);
+  }, 20_000); // room for queuedBehind's own 10 s limit, so a skip that never queues fails with its message
 
   it("a skip waits for an in-flight skip and sees the day it took", async () => {
-    // Simulate skip A mid-transaction: it holds the skip lock and has moved z onto 2097-11-18 but not committed.
-    const z = await fixture("f10-race-z", okBatch, clean, "snapchat", "2097-11-13T09:30:00Z", "approved", true);
-    const w = await fixture("f10-race-w", okBatch, clean, "snapchat", "2097-11-13T10:30:00Z", "approved", true);
+    // Simulate skip A mid-transaction: it holds the skip lock and has moved z onto 11-28, the first free day after
+    // WAIT_NOW (so the day B would pick from a stale read), but not committed.
+    const z = await fixture("f10-race-z", okBatch, clean, "snapchat", "2097-11-27T09:30:00Z", "approved", true);
+    const w = await fixture("f10-race-w", okBatch, clean, "snapchat", "2097-11-27T10:30:00Z", "approved", true);
     const a = await pool.connect();
+    let b: Promise<unknown> | undefined;
     try {
       await a.query("begin");
+      const aPid: number = (await a.query("select pg_backend_pid() as pid")).rows[0].pid;
       await a.query("select pg_advisory_xact_lock(hashtext($1))", [SKIP_LOCK_KEY]);
-      await a.query("update batch_items set scheduled_for = '2097-11-18T09:30:00Z' where id = $1", [z]);
+      await a.query("update batch_items set scheduled_for = '2097-11-28T09:30:00Z' where id = $1", [z]);
       let settled = false;
-      const b = skipToNextDay(pool, w, SESSION, TZ, NOW).finally(() => (settled = true));
-      await new Promise((r) => setTimeout(r, 300));
-      expect(settled).toBe(false); // B is blocked behind A
+      const skip = skipToNextDay(pool, w, SESSION, TZ, WAIT_NOW).finally(() => (settled = true));
+      b = skip.catch(() => {});
+      await queuedBehind(aPid, 1); // B is queued on the skip lock behind A (seen in pg_locks, not assumed after a sleep)
+      expect(settled).toBe(false);
       await a.query("commit");
-      // 11-14..11-17 are taken by now; without the lock B would read z on 11-13 and pick 11-18 too.
-      expect(await b).toEqual({ ok: true, to: "2097-11-19" });
+      // Without the lock B would read z on 11-27 and pick 11-28 too.
+      expect(await skip).toEqual({ ok: true, to: "2097-11-29" });
     } finally {
       await a.query("rollback").catch(() => {});
       a.release();
+      await b; // no skip outlives this test
     }
-  });
+  }, 20_000);
 
   it("drop rejects with F2 semantics + a snap-drop event; a second drop is refused", async () => {
     expect(await dropItem(pool, ids.future!, SESSION, NOW)).toEqual({ ok: true });
