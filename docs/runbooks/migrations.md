@@ -21,6 +21,8 @@
 
 - `0021_ig_catchup.sql` (F28, Instagram catch-up) **pending**: two nullable columns on `media` (`source`, `ig_media_id` + a unique index) and a guard trigger that refuses any pending Instagram post for a clip that came from an Instagram reel (SQLSTATE AP001, like 0019). Additive only, re-running is safe. **Order:** back up → migrate → *then* deploy (the catch-up job writes the new columns). Nothing runs until you set the probe flag: [catchup.md](catchup.md).
 
+- `0024_lifecycle_lock.sql` (lifecycle trigger lock) **pending**: replaces one function, `media_lifecycle_sync`, changing only how it locks the clip row (`FOR NO KEY UPDATE` instead of `FOR UPDATE`). Two transactions writing posts for the same clip at once could deadlock, and Postgres then aborted one of the writes. No table or data changes, no table locks; re-running it is safe. **Order:** any time after 0020 (back up → migrate); no code depends on it, so before or after a deploy both work. Expect `applied: 0024_lifecycle_lock.sql` (after any earlier pending files). A hand re-run of 0019 or 0020 puts the old lock back: re-run 0024 after them.
+
 ## Steps (from the laptop, through the SSH tunnel)
 This is the route proven on 2026-11-11: the laptop's `.env` `DATABASE_URL` points at local port 5433, forwarded to the VPS loopback Postgres.
 

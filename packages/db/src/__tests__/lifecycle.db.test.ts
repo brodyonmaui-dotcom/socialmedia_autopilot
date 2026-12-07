@@ -204,6 +204,45 @@ describe.skipIf(!url)("clip lifecycle (db, migration 0019)", () => {
     expect(facts.get(gone)).toMatchObject({ lifecycle: "posted", pending: false, wentOut: true });
   });
 
+  it("two transactions writing posts for the same clip at once don't deadlock (0024: FOR NO KEY UPDATE)", async () => {
+    const def: string = (await pool.query(`select pg_get_functiondef('media_lifecycle_sync(uuid)'::regprocedure) as d`)).rows[0].d;
+    expect(def, "this database is missing migration 0024: run the migrate CLI on it").toMatch(/from media where id = mid for no key update/i);
+    const m = await clip();
+    const insert = (c: pg.PoolClient, platform: string, h: number) =>
+      c
+        .query(`insert into batch_items (batch_id, media_id, platform, scheduled_for, status) values ($1, $2, $3, $4, 'draft')`, [batchId, m, platform, at(h)])
+        .then(
+          () => "ok",
+          (err: { code?: string; message: string }) => err.code ?? err.message,
+        );
+    const a = await pool.connect();
+    const b = await pool.connect();
+    try {
+      await a.query("begin");
+      await b.query("begin");
+      // Each insert's foreign-key check takes FOR KEY SHARE on the clip row. Taking it in both transactions first
+      // pins the interleaving that deadlocked: under FOR UPDATE each sync waited for the other's key-share lock.
+      await a.query("select 1 from media where id = $1 for key share", [m]);
+      await b.query("select 1 from media where id = $1 for key share", [m]);
+      const pa = insert(a, "instagram", 9);
+      const pb = insert(b, "youtube", 10);
+      // One sync gets the clip lock straight away; the other queues behind it (not a deadlock: SQLSTATE 40P01).
+      const [first, firstResult] = await Promise.race([pa.then((r) => ["a", r] as const), pb.then((r) => ["b", r] as const)]);
+      expect(firstResult).toBe("ok");
+      const [winner, loser, loserResult] = first === "a" ? [a, b, pb] : [b, a, pa];
+      await winner.query("commit");
+      expect(await loserResult).toBe("ok");
+      await loser.query("commit");
+    } finally {
+      for (const c of [a, b]) {
+        await c.query("rollback").catch(() => {});
+        c.release();
+      }
+    }
+    expect((await pool.query(`select count(*)::int as n from batch_items where media_id = $1 and status = 'draft'`, [m])).rows[0].n).toBe(2);
+    expect((await life(m)).lifecycle).toBe("scheduled");
+  });
+
   // The other db test files run in parallel on the same database. As written, 0019 locks media first and batch_items
   // later, while app writes lock batch_items first and reach media through the lifecycle trigger: run bare, the
   // re-run could deadlock with them, and Postgres would kill the OTHER file's statement (that made the handoff
