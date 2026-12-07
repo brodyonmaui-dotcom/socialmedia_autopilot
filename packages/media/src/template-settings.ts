@@ -4,7 +4,7 @@
  * (settings `auto_edit_daily`). Pure (zod + core only, no node:*), so the web may deep-import
  * `@autopilot/media/src/template-settings.js` for the Styles page and validate with the exact worker rules.
  */
-import { MUSCLES, type Muscle, type SplitDay } from "@autopilot/core";
+import { MUSCLES, WEEKDAYS, type Muscle, type SplitDay, type Weekday } from "@autopilot/core";
 import { z } from "zod";
 import type { StyleMusic } from "./style.js";
 
@@ -147,13 +147,19 @@ export function templateOptionsOrDefault(template: GymTemplate, raw: unknown): T
 // ---------- The creator's split (settings gym_split) ----------
 
 export const GYM_SPLIT_KEY = "gym_split";
-export const GYM_SPLIT_BOUNDS = { days: 7, nameChars: 24, muscles: 6 } as const;
+export const GYM_SPLIT_BOUNDS = { days: 7, nameChars: 24, muscles: 6, exercises: 20, exerciseChars: 40 } as const;
 
 export interface GymSplitDay extends SplitDay {
   name: string;
   muscles: Muscle[];
+  weekday?: Weekday;
+  exercises?: string[];
 }
-/** `split: [{ name: "Push", muscles: ["Chest","Shoulders","Triceps"] }, …]` in training order. */
+/**
+ * `split: [{ name: "Push", muscles: ["Chest","Shoulders","Triceps"], weekday?: "mon", exercises?: ["Flat Bench Press", …] }, …]`
+ * in training order. The weekday and the exercises help tell days apart (two leg days); the exercise names also become
+ * the labels when a clip shows that exercise. Only names: never sets, reps or notes.
+ */
 export interface GymSplit {
   split: GymSplitDay[];
 }
@@ -173,17 +179,38 @@ const dayName = z
       .refine((s) => !PLACE_WORDS.test(s)),
   );
 
+/** One written exercise name: the day name's characters, up to 40, no places. */
+export const splitExerciseName = z
+  .string()
+  .transform((s) => s.replace(/\s+/g, " ").trim())
+  .pipe(
+    z
+      .string()
+      .min(1)
+      .max(GYM_SPLIT_BOUNDS.exerciseChars)
+      .regex(/^[\p{L}\p{N} &/+'-]+$/u)
+      .refine((s) => !PLACE_WORDS.test(s)),
+  );
+
 export const GymSplitSchema = z.object({
   split: z
     .array(
-      z.object({
-        name: dayName,
-        muscles: z
-          .array(z.enum(MUSCLES))
-          .min(1)
-          .max(GYM_SPLIT_BOUNDS.muscles)
-          .transform((ms) => [...new Set(ms)]),
-      }),
+      z
+        .object({
+          name: dayName,
+          muscles: z
+            .array(z.enum(MUSCLES))
+            .min(1)
+            .max(GYM_SPLIT_BOUNDS.muscles)
+            .transform((ms) => [...new Set(ms)]),
+          weekday: z.enum(WEEKDAYS).nullish(),
+          exercises: z.array(splitExerciseName).max(GYM_SPLIT_BOUNDS.exercises).nullish(),
+        })
+        .transform(({ name, muscles, weekday, exercises }) => {
+          const seen = new Set<string>();
+          const ex = (exercises ?? []).filter((x) => !seen.has(x.toLowerCase()) && !!seen.add(x.toLowerCase()));
+          return { name, muscles, ...(weekday ? { weekday } : {}), ...(ex.length ? { exercises: ex } : {}) };
+        }),
     )
     .max(GYM_SPLIT_BOUNDS.days),
 });
@@ -207,6 +234,9 @@ export function parseGymSplit(raw: unknown): { ok: true; split: GymSplit } | { o
     if (path[0] === "split" && path.length === 1) return { ok: false, error: `Keep the split to ${GYM_SPLIT_BOUNDS.days} days or fewer.` };
     if (path[2] === "name") return { ok: false, error: `${day}: give it a short name (letters, numbers, & or /, up to ${GYM_SPLIT_BOUNDS.nameChars} characters, no places).` };
     if (path[2] === "muscles") return { ok: false, error: `${day}: pick 1 to ${GYM_SPLIT_BOUNDS.muscles} muscle groups from the list.` };
+    if (path[2] === "weekday") return { ok: false, error: `${day}: pick a weekday from the list.` };
+    if (path[2] === "exercises")
+      return { ok: false, error: `${day}: list up to ${GYM_SPLIT_BOUNDS.exercises} exercises, one per line (letters, numbers, & or /, up to ${GYM_SPLIT_BOUNDS.exerciseChars} characters each, no places).` };
     return { ok: false, error: "The split couldn't be read." };
   }
   return { ok: true, split: r.data as GymSplit };

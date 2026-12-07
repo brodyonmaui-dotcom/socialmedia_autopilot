@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { edlCutTimes } from "../autoedit.js";
 import { outputDuration, parseEdl, type Edl } from "../edl.js";
 import { DEFAULT_TEMPLATE_OPTIONS, type TemplateOptions } from "../template-settings.js";
-import { captionTemplateFor, planDayBreakdown, planGymEdit, planSplitBreakdown, TEMPLATE_TEXT, type TemplateClip } from "../templates.js";
+import { exerciseById } from "@autopilot/core";
+import { captionTemplateFor, dayNameFor, labelNamer, planDayBreakdown, planGymEdit, planSplitBreakdown, sessionHints, TEMPLATE_TEXT, weekdayOf, type TemplateClip } from "../templates.js";
 import { fixtureClip, session, setClip, uuid, type FixtureClip } from "./template-fixtures.js";
 
 /**
@@ -218,6 +219,69 @@ describe("day breakdown (F33)", () => {
     const ids = info.exercises!.map((x) => order.indexOf(x.id));
     expect([...ids].sort((a, b) => a - b)).toEqual(ids);
     expect(outputDuration(edl)).toBeLessThanOrEqual(60);
+  });
+});
+
+describe("the creator's split with weekdays and exercise names (2026-12-07)", () => {
+  // Two push days with the same muscles; a made-up split, not anyone's real program.
+  const twoPush = {
+    split: [
+      { name: "Heavy Push", muscles: ["Chest" as const, "Shoulders" as const, "Triceps" as const], weekday: "thu" as const, exercises: ["Bench Press", "Overhead Press", "Triceps Pushdown"] },
+      { name: "Light Push", muscles: ["Chest" as const, "Shoulders" as const, "Triceps" as const], weekday: "mon" as const, exercises: ["Incline Dumbbell Press", "Lateral Raise", "Rope Tricep Pushdowns"] },
+    ],
+  };
+  const ids = ["bench-press", "incline-dumbbell-press", "overhead-press", "lateral-raise", "triceps-pushdown"];
+
+  it("day breakdown: the weekday breaks a tie between two days, and the matched day's own exercise names become the labels", () => {
+    const monday = session(800, "2026-11-30T15:00:00Z", ids, 2, { pose: true }); // a Monday
+    const a = planDayBreakdown({ clips: clips(monday), options: opts("day-breakdown"), seed: 1, split: twoPush, timeZone: "UTC" });
+    expect(a.info.title).toBe("Light Push Day");
+    expect(a.edl.texts.some((t) => t.text.startsWith("Rope Tricep Pushdowns"))).toBe(true);
+    expect(a.info.exercises!.map((e) => e.name)).toContain("Rope Tricep Pushdowns");
+    const thursday = session(820, "2026-12-03T15:00:00Z", ids, 2, { pose: true });
+    const b = planDayBreakdown({ clips: clips(thursday), options: opts("day-breakdown"), seed: 1, split: twoPush, timeZone: "UTC" });
+    expect(b.info.title).toBe("Heavy Push Day");
+    expect(b.edl.texts.some((t) => t.text.startsWith("Triceps Pushdown"))).toBe(true); // Heavy Push's own name for it
+    // No split: the vocabulary's names, as before.
+    expect(planDayBreakdown({ clips: clips(monday), options: opts("day-breakdown"), seed: 1 }).edl.texts.some((t) => t.text.startsWith("Rope"))).toBe(false);
+  });
+
+  it("dayNameFor / sessionHints / labelNamer: a clip name's day word and the creator's names, pure", () => {
+    const hints = sessionHints([{ recordedAt: "2026-12-03T15:00:00Z", name: "pull day 3.mov", folder: null }], "UTC");
+    expect(hints).toEqual({ weekday: "thu", dayWord: "Pull" });
+    expect(sessionHints([{ recordedAt: null, name: null, folder: "Leg day" }], "UTC", "2026-12-01")).toEqual({ weekday: "tue", dayWord: "Leg" });
+    expect(weekdayOf("2026-12-07T05:00:00Z", "UTC")).toBe("mon");
+    expect(weekdayOf("nope")).toBeNull();
+    const nameOf = labelNamer(twoPush, 1);
+    expect(nameOf(exerciseById("triceps-pushdown")!)).toBe("Rope Tricep Pushdowns");
+    expect(nameOf(exerciseById("squat")!)).toBe("Squat");
+    expect(labelNamer(null)(exerciseById("triceps-pushdown")!)).toBe("Triceps Pushdown");
+    expect(dayNameFor([{ id: "face-pull", sets: 3 }], twoPush, { weekday: "thu" }).name).toBe("Heavy Push");
+  });
+
+  it("split breakdown: two leg days with the same muscles each get their own session (told apart by the exercises), in the split's order", () => {
+    const legs = ["Quads" as const, "Hamstrings" as const, "Glutes" as const, "Calves" as const];
+    const split = {
+      split: [
+        { name: "Push", muscles: ["Chest" as const, "Shoulders" as const, "Triceps" as const], weekday: "mon" as const, exercises: ["Bench Press", "Overhead Press", "Triceps Pushdown"] },
+        { name: "Strength Legs", muscles: legs, weekday: "tue" as const, exercises: ["Back Squat", "RDL", "Calf Raise"] },
+        { name: "Pull", muscles: ["Back" as const, "Biceps" as const], weekday: "wed" as const, exercises: ["Lat Pulldown", "Barbell Row", "Dumbbell Curl"] },
+        { name: "Jump Legs", muscles: legs, weekday: "fri" as const, exercises: ["Box Jump", "Skater Jump", "Broad Jump"] },
+      ],
+    };
+    const week = [
+      ...session(900, "2026-11-23T15:00:00Z", ["bench-press", "overhead-press", "triceps-pushdown"], 2),
+      ...session(910, "2026-11-24T15:00:00Z", ["squat", "romanian-deadlift", "calf-raise"], 2),
+      ...session(920, "2026-11-25T15:00:00Z", ["lat-pulldown", "barbell-row", "dumbbell-curl"], 2),
+      ...session(930, "2026-11-27T15:00:00Z", ["box-jump", "skater-jump", "broad-jump"], 2),
+    ];
+    const { info } = planSplitBreakdown({ clips: clips(week), options: opts("split-breakdown"), seed: 3, timeZone: "UTC", split });
+    expect(info.days!.map((d) => [d.name, d.day])).toEqual([
+      ["Push", "2026-11-23"],
+      ["Strength Legs", "2026-11-24"],
+      ["Pull", "2026-11-25"],
+      ["Jump Legs", "2026-11-27"],
+    ]);
   });
 });
 

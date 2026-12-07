@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { composeTemplateCaption, templateCaptionLeads, templateCaptionPrefix } from "../caption-compose.js";
-import { dayMuscles, dayTitle, EXERCISE_GROUPS, EXERCISE_IDS, EXERCISES, exerciseById, inferDay, matchExercise, matchSplitDay, MUSCLES, muscleSets, tallyLine } from "../exercises.js";
+import { dayMuscles, dayTitle, EXERCISE_GROUPS, EXERCISE_IDS, EXERCISES, exerciseById, inferDay, matchExercise, matchSplitDay, MUSCLES, muscleSets, splitDayExerciseIds, splitExerciseNames, tallyLine, type SplitDay } from "../exercises.js";
 
 const sets = (...xs: Array<[string, number]>) => xs.map(([id, n]) => ({ id, sets: n }));
 
 describe("EXERCISES vocabulary (F33)", () => {
-  it("about 60 exercises, unique ids, every one mapped to known muscles and a group", () => {
-    expect(EXERCISES.length).toBeGreaterThanOrEqual(55);
-    expect(EXERCISES.length).toBeLessThanOrEqual(75);
+  it("about 90 exercises, unique ids, every one mapped to known muscles and a group", () => {
+    expect(EXERCISES.length).toBeGreaterThanOrEqual(85);
+    expect(EXERCISES.length).toBeLessThanOrEqual(100);
     expect(new Set(EXERCISE_IDS).size).toBe(EXERCISES.length);
     for (const e of EXERCISES) {
       expect(e.id, e.id).toMatch(/^[a-z][a-z-]*[a-z]$/);
@@ -83,6 +83,69 @@ describe("EXERCISES vocabulary (F33)", () => {
     expect(matchSplitDay(split, sets(["squat", 3], ["leg-curl", 2], ["calf-raise", 2]))).toBe(2);
     expect(matchSplitDay(split, sets(["crunch", 3]))).toBe(-1);
     expect(matchSplitDay([], sets(["squat", 3]))).toBe(-1);
+  });
+
+  it("2026-12-07 additions: athletic and shoulder-health work is named, the longest phrase still wins", () => {
+    const id = (t: string) => matchExercise(t)?.id ?? null;
+    expect(id("Single-Arm Landmine Press")).toBe("landmine-press");
+    expect(id("Rear Delt Rows")).toBe("rear-delt-row"); // not Rear Delt Fly
+    expect(id("Goal-Post Wall Angels")).toBe("wall-angel");
+    expect(id("Sidelying External Rotations")).toBe("external-rotation");
+    expect(id("Single-Leg Glute Bridge")).toBe("glute-bridge"); // no longer Hip Thrust
+    expect(id("Barbell hip thrust")).toBe("hip-thrust");
+    expect(id("Single-Leg RDL Reach")).toBe("single-leg-rdl"); // not Romanian Deadlift
+    expect(id("Weighted Romanian Deadlift")).toBe("romanian-deadlift");
+    expect(id("Trap Bar Jump Squat")).toBe("jump-squat"); // not Squat
+    expect(id("Single-Leg Box Jump")).toBe("box-jump");
+    expect(id("Lateral Bound / Skater Jump")).toBe("skater-jump");
+    expect(id("5-10-5 Pro Agility Shuttle")).toBe("agility-shuttle");
+    expect(id("Lateral Sled Drags")).toBe("sled-drag");
+    expect(id("Banded Lateral Walks")).toBe("lateral-band-walk");
+    expect(id("Pallof Press progressing to Chop")).toBe("pallof-press");
+    expect(id("Half-Kneeling Chop")).toBe("woodchop");
+    expect(id("Med Ball Rotational Throws")).toBe("med-ball-throw");
+    expect(id("Side Plank")).toBe("side-plank");
+    expect(id("Bird Dog")).toBe("bird-dog");
+    expect(id("Single-Leg Leg Press")).toBe("leg-press");
+    expect(id("Arm Circles")).toBeNull();
+  });
+
+  // A made-up five-day split with two leg days and shoulder work on both upper days (not anyone's real program).
+  const five: SplitDay[] = [
+    { name: "Push", weekday: "mon", muscles: ["Chest", "Shoulders", "Triceps"], exercises: ["Bench Press", "Landmine Press", "Face Pulls", "Triceps Pushdown"] },
+    { name: "Legs", weekday: "tue", muscles: ["Quads", "Hamstrings", "Glutes"], exercises: ["Back Squat", "RDL", "Split Squat", "Leg Curl"] },
+    { name: "Pull", weekday: "wed", muscles: ["Back", "Shoulders", "Biceps"], exercises: ["Pull-Ups or Lat Pulldown", "Barbell Row", "Face Pulls", "Hammer Curl"] },
+    { name: "Core", weekday: "thu", muscles: ["Abs"], exercises: ["Pallof Press", "Bird Dog", "Dead Bug"] },
+    { name: "Jump Legs", weekday: "fri", muscles: ["Quads", "Glutes"], exercises: ["Box Jump", "Skater Jump", "Broad Jump", "Sled Drag"] },
+  ];
+
+  it("the split's own exercises tell two leg days apart; weekday and a clip name's day word break ties", () => {
+    expect(matchSplitDay(five, sets(["squat", 3], ["romanian-deadlift", 3], ["leg-curl", 3]))).toBe(1);
+    expect(matchSplitDay(five, sets(["box-jump", 3], ["skater-jump", 3], ["broad-jump", 3]))).toBe(4);
+    expect(matchSplitDay(five, sets(["bench-press", 3], ["landmine-press", 3], ["triceps-pushdown", 3]))).toBe(0);
+    expect(matchSplitDay(five, sets(["lat-pulldown", 3], ["barbell-row", 3], ["hammer-curl", 2]))).toBe(2); // "or" alternatives count
+    // Shoulder work only (on both upper days): the weekday decides, else the clip name.
+    const cuff = sets(["face-pull", 3]);
+    expect(matchSplitDay(five, cuff, { weekday: "wed" })).toBe(2);
+    expect(matchSplitDay(five, cuff, { weekday: "mon" })).toBe(0);
+    expect(matchSplitDay(five, cuff, { dayWord: "Pull" })).toBe(2);
+    // A weekday never outvotes the exercises.
+    expect(matchSplitDay(five, sets(["box-jump", 3], ["skater-jump", 3]), { weekday: "tue" })).toBe(4);
+    // Nothing recognised and nothing else known: no day.
+    expect(matchSplitDay(five, [], {})).toBe(-1);
+  });
+
+  it("splitDayExerciseIds / splitExerciseNames: the creator's names map to vocabulary ids; the matched day's names win", () => {
+    expect([...splitDayExerciseIds(five[2]!)].sort()).toEqual(["barbell-row", "face-pull", "hammer-curl", "lat-pulldown", "pull-up"]);
+    expect(splitDayExerciseIds({ exercises: ["Arm Circles", "Foam Roll"] }).size).toBe(0);
+    const days: SplitDay[] = [
+      { name: "A", muscles: ["Quads"], exercises: ["Weighted Back Squat", "Lateral Bound / Skater Jump"] },
+      { name: "B", muscles: ["Quads"], exercises: ["Box Squat", "A Very Long Exercise Name For Leg Press Day"] },
+    ];
+    expect(splitExerciseNames(days).get("squat")).toBe("Weighted Back Squat");
+    expect(splitExerciseNames(days, 1).get("squat")).toBe("Box Squat");
+    expect(splitExerciseNames(days).get("skater-jump")).toBe("Lateral Bound"); // the part that names it
+    expect(splitExerciseNames(days).has("leg-press")).toBe(false); // too long for a label
   });
 });
 

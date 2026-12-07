@@ -1,5 +1,5 @@
 /** Pure helpers for the template parts of /styles (F33): tabs, per-template toggles, My split draft, talking style, daily. No DB, no React. */
-import { MUSCLES, type Muscle } from "@autopilot/core";
+import { isWeekday, MUSCLES, splitDayExerciseIds, WEEKDAY_LABELS, WEEKDAYS, type Muscle, type Weekday } from "@autopilot/core";
 import {
   GYM_SPLIT_BOUNDS,
   TALKING_BOUNDS,
@@ -9,6 +9,7 @@ import {
   type TalkingStyle,
   type TemplateOptions,
 } from "@autopilot/media/src/template-settings.js";
+import type { ProgramImport } from "@autopilot/media/src/split-import.js";
 import { STYLE_TYPES, type StyleType } from "@autopilot/media/src/style.js";
 
 // ---------- Tabs ----------
@@ -79,10 +80,44 @@ export function withMusic(o: TemplateOptions, choice: TemplateMusicChoice, sound
 export interface SplitDayDraft {
   name: string;
   muscles: Muscle[];
+  /** "" = any day. */
+  weekday?: Weekday | "";
+  /** The creator's exercise names, one per line (as typed in the box). */
+  exercises?: string;
 }
 
 export const SPLIT_MUSCLES: readonly Muscle[] = MUSCLES;
-export const splitDraftOf = (s: GymSplit): SplitDayDraft[] => s.split.map((d) => ({ name: d.name, muscles: [...d.muscles] }));
+export const WEEKDAY_CHOICES: ReadonlyArray<{ value: Weekday | ""; label: string }> = [{ value: "", label: "Any day" }, ...WEEKDAYS.map((w) => ({ value: w, label: WEEKDAY_LABELS[w] }))];
+export const splitDraftOf = (s: GymSplit): SplitDayDraft[] =>
+  s.split.map((d) => ({ name: d.name, muscles: [...d.muscles], ...(d.weekday ? { weekday: d.weekday } : {}), ...(d.exercises?.length ? { exercises: d.exercises.join("\n") } : {}) }));
+
+/** The exercise box's lines, trimmed, empty ones dropped. */
+export const exerciseLines = (text: string | undefined): string[] =>
+  (text ?? "")
+    .split(/\r?\n/)
+    .map((l) => l.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+
+/** "6 of 8 can be spotted in videos" (the rest only help when a clip is named that way), or null for an empty box. */
+export function exercisesNote(text: string | undefined): string | null {
+  const lines = exerciseLines(text);
+  if (!lines.length) return null;
+  const known = lines.filter((l) => splitDayExerciseIds({ exercises: [l] }).size > 0).length;
+  return known === lines.length ? `All ${lines.length} can be spotted in videos.` : `${known} of ${lines.length} can be spotted in videos.`;
+}
+
+export const setWeekday = (d: readonly SplitDayDraft[], i: number, w: string): SplitDayDraft[] => d.map((x, j) => (j === i ? { ...x, weekday: isWeekday(w) ? w : "" } : x));
+export const setExercises = (d: readonly SplitDayDraft[], i: number, text: string): SplitDayDraft[] => d.map((x, j) => (j === i ? { ...x, exercises: text } : x));
+
+/** A pasted program's days as a draft, and one plain line on what was left out. */
+export function draftFromImport(r: ProgramImport): { days: SplitDayDraft[]; note: string } {
+  const days: SplitDayDraft[] = r.days.map((d) => ({ name: d.name, muscles: [...d.muscles], weekday: d.weekday ?? "", exercises: d.exercises.join("\n") }));
+  if (!days.length) return { days, note: "No training days found. Start each day with its weekday (“Monday — Push”) or “Day 1”, then one exercise per line." };
+  const parts = [`Filled in ${days.length} day${days.length === 1 ? "" : "s"} from your program. Check them, then Save.`];
+  if (r.leftOut.length) parts.push(`Left out (no exercises): ${r.leftOut.join(", ")}.`);
+  if (r.unknown.length) parts.push(`Not kept, the editor can't spot them in a video yet: ${r.unknown.join(", ")}.`);
+  return { days, note: parts.join(" ") };
+}
 
 export function addDay(d: readonly SplitDayDraft[]): SplitDayDraft[] {
   return d.length >= GYM_SPLIT_BOUNDS.days ? [...d] : [...d, { name: "", muscles: [] }];
@@ -115,12 +150,23 @@ export function splitProblems(d: readonly SplitDayDraft[]): string[] {
   d.forEach((x, i) => {
     if (!x.name.trim()) out.push(`Day ${i + 1}: give it a name, like “Push”.`);
     if (x.muscles.length === 0) out.push(`Day ${i + 1}: pick at least one muscle.`);
+    const lines = exerciseLines(x.exercises);
+    if (lines.length > GYM_SPLIT_BOUNDS.exercises) out.push(`Day ${i + 1}: keep it to ${GYM_SPLIT_BOUNDS.exercises} exercises.`);
+    const long = lines.find((l) => l.length > GYM_SPLIT_BOUNDS.exerciseChars);
+    if (long) out.push(`Day ${i + 1}: “${long.slice(0, 20)}…” is too long (${GYM_SPLIT_BOUNDS.exerciseChars} characters at most).`);
+    const odd = lines.find((l) => !/^[\p{L}\p{N} &/+'-]+$/u.test(l));
+    if (odd) out.push(`Day ${i + 1}: “${odd.slice(0, 24)}” — use letters, numbers, & or / only (no sets, reps or notes).`);
   });
   return out;
 }
 
-/** The draft as the store's input (names trimmed). */
-export const splitPayload = (d: readonly SplitDayDraft[]): { split: SplitDayDraft[] } => ({ split: d.map((x) => ({ name: x.name.trim(), muscles: x.muscles })) });
+/** The draft as the store's input (names trimmed; weekday and exercises only when set). */
+export const splitPayload = (d: readonly SplitDayDraft[]): { split: Array<{ name: string; muscles: Muscle[]; weekday?: Weekday; exercises?: string[] }> } => ({
+  split: d.map((x) => {
+    const ex = exerciseLines(x.exercises);
+    return { name: x.name.trim(), muscles: x.muscles, ...(x.weekday ? { weekday: x.weekday } : {}), ...(ex.length ? { exercises: ex } : {}) };
+  }),
+});
 
 // ---------- Talking ----------
 

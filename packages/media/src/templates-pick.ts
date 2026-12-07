@@ -15,7 +15,7 @@ import { dayNameFromText, dayTitle, type Exercise } from "@autopilot/core";
 import type { AutoEditDb, PoolClip, Session } from "./sessions.js";
 import type { GymSplit, GymTemplate } from "./template-settings.js";
 import { asSceneMap } from "./silence.js";
-import { clipFacts, dayNameFor, exerciseLabel, OVERLAY_MIN_S, SPLIT_BREAKDOWN, templateRules, type ClipFacts } from "./templates.js";
+import { clipFacts, dayNameFor, exerciseLabel, labelNamer, OVERLAY_MIN_S, sessionHints, SPLIT_BREAKDOWN, templateRules, type ClipFacts } from "./templates.js";
 import { asVisionLabels, clipExercise, posingWindows, type VisionFrame } from "./vision.js";
 
 /** Most sources one request may name (auto_edits check). */
@@ -170,6 +170,7 @@ export function templatePickRequests(
 ): TemplatePickResult {
   const limit = Math.max(0, opts.limit);
   if (!limit) return { requests: [], reason: null };
+  const hintsOf = (s: Pick<Session, "clips" | "day">) => sessionHints(s.clips.map((c) => ({ recordedAt: c.recordedAt, name: c.name, folder: c.folder })), opts.timeZone, s.day);
   const exclude = opts.exclude ?? new Set<string>();
   const live = sessions
     .map((s) => ({ ...s, clips: s.clips.filter((c) => !exclude.has(c.mediaId)) }))
@@ -186,7 +187,7 @@ export function templatePickRequests(
     if (newestLog && (!newestSession || Date.parse(newestLog.c.recordedAt) >= lastAt(newestSession))) {
       const c = newestLog.c;
       const f = facts.get(c.mediaId);
-      const name = dayNameFromText(c.name) ?? dayNameFromText(c.folder) ?? (f?.exercise ? dayNameFor([{ id: f.exercise.id, sets: 1 }], opts.split).name : null);
+      const name = dayNameFromText(c.name) ?? dayNameFromText(c.folder) ?? (f?.exercise ? dayNameFor([{ id: f.exercise.id, sets: 1 }], opts.split, hintsOf({ ...newestLog.s, clips: [c] })).name : null);
       return {
         requests: [{ template, videoType: "workout", sourceIds: [c.mediaId], sessionKey: newestLog.s.key, day: newestLog.s.day, folder: newestLog.s.folder, title: name ? dayTitle(name) : "Full Workout", exercises: [], likelyUsed: [c.mediaId] }],
         reason: null,
@@ -203,10 +204,12 @@ export function templatePickRequests(
       const keep = new Set([...known, ...poses, ...rest].slice(0, MAX_SOURCES));
       const sourceIds = s.clips.map((c) => c.mediaId).filter((id) => keep.has(id));
       const sets = xs.map((x) => ({ id: x.ex.id, sets: x.ids.length }));
-      const name = dayNameFor(sets, opts.split).name;
+      const named = dayNameFor(sets, opts.split, hintsOf(s));
+      const name = named.name;
+      const nameOf = labelNamer(opts.split, named.splitIndex);
       const exercises = xs.map((x) => {
         const reps = median(x.reps);
-        return { id: x.ex.id, name: x.ex.name, sets: x.ids.length, reps, label: exerciseLabel(x.ex.name, x.ids.length, reps) };
+        return { id: x.ex.id, name: nameOf(x.ex), sets: x.ids.length, reps, label: exerciseLabel(nameOf(x.ex), x.ids.length, reps) };
       });
       const title = dayTitle(name);
       const best = (ids: string[]) => [...ids].sort((a, b) => (facts.get(b)?.bestSetS ?? 0) - (facts.get(a)?.bestSetS ?? 0) || (facts.get(b)?.effort ?? 0) - (facts.get(a)?.effort ?? 0))[0]!;
@@ -237,7 +240,7 @@ export function templatePickRequests(
     if (split) {
       for (let i = 0; i < split.split.length; i++) {
         const hit = recent
-          .filter((d) => !chosen.includes(d) && dayNameFor(d.xs.map((x) => ({ id: x.ex.id, sets: x.ids.length })), split).splitIndex === i)
+          .filter((d) => !chosen.includes(d) && dayNameFor(d.xs.map((x) => ({ id: x.ex.id, sets: x.ids.length })), split, hintsOf(d.s)).splitIndex === i)
           .sort((a, b) => lastAt(b.s) - lastAt(a.s))[0];
         if (hit) chosen.push(hit);
       }
@@ -255,8 +258,9 @@ export function templatePickRequests(
       const order = new Map(d.s.clips.map((c, i) => [c.mediaId, i]));
       sourceIds.push(...take.sort((a, b) => order.get(a)! - order.get(b)!));
       const sets = d.xs.map((x) => ({ id: x.ex.id, sets: x.ids.length }));
-      const named = dayNameFor(sets, split);
-      days.push({ sessionKey: d.s.key, day: d.s.day, name: named.name, muscles: named.muscles, exercises: d.xs.map((x) => x.ex.name) });
+      const named = dayNameFor(sets, split, hintsOf(d.s));
+      const nameOf = labelNamer(split, named.splitIndex);
+      days.push({ sessionKey: d.s.key, day: d.s.day, name: named.name, muscles: named.muscles, exercises: d.xs.map((x) => nameOf(x.ex)) });
     }
     const newest = [...chosen].sort((a, b) => lastAt(b.s) - lastAt(a.s))[0]!.s;
     return {
@@ -296,7 +300,7 @@ export function templatePickRequests(
       day: s.day,
       folder: s.folder,
       title: null,
-      exercises: f!.exercise ? [{ id: f!.exercise.id, name: f!.exercise.name, sets: 1, reps: f!.reps, label: f!.exercise.name }] : [],
+      exercises: f!.exercise ? [{ id: f!.exercise.id, name: labelNamer(opts.split)(f!.exercise), sets: 1, reps: f!.reps, label: labelNamer(opts.split)(f!.exercise) }] : [],
       likelyUsed: [c.mediaId],
     });
   }

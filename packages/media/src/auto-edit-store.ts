@@ -873,6 +873,8 @@ export async function setGymSplit(db: AutoEditDb, raw: unknown, opts: { placeSaf
   if (!p.ok) return p;
   const bad = opts.placeSafe ? p.split.split.findIndex((d) => !opts.placeSafe!(d.name)) : -1;
   if (bad >= 0) return { ok: false, error: `Day ${bad + 1}: the name looks like it names a place. Use a training name like “Push” or “Legs”.` };
+  const badEx = opts.placeSafe ? p.split.split.findIndex((d) => (d.exercises ?? []).some((x) => !opts.placeSafe!(x))) : -1;
+  if (badEx >= 0) return { ok: false, error: `Day ${badEx + 1}: an exercise name looks like it names a place. Use the exercise's name only.` };
   const before = await getGymSplit(db);
   if (JSON.stringify(before) === JSON.stringify(p.split)) return { ok: true, split: p.split };
   await writeSetting(db, GYM_SPLIT_KEY, p.split);
