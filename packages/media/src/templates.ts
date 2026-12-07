@@ -15,9 +15,10 @@
  *    an outline, no boxes except the split's muscle pill (white box, black text). No call-to-action text.
  *
  * Every label comes from the exercise vocabulary (@autopilot/core EXERCISES) or the creator's split (place-checked
- * when saved; the worker lints every text again before rendering): never a place.
+ * when saved; the worker lints every text again before rendering): never a place. When the split lists the creator's
+ * own name for an exercise ("Rope Tricep Pushdowns"), the label uses it (splitExerciseNames).
  */
-import { dayMuscles, dayNameFromText, dayTitle, inferDay, matchSplitDay, muscleSets, tallyLine, type CaptionTemplateContext, type Exercise, type Muscle } from "@autopilot/core";
+import { dayMuscles, dayNameFromText, dayTitle, inferDay, localDate, matchSplitDay, muscleSets, splitExerciseNames, tallyLine, weekdayIndex, WEEKDAYS, type CaptionTemplateContext, type Exercise, type Muscle, type SessionHints } from "@autopilot/core";
 import { allowedSegments, AutoEditPlanError, recordingOrder, type AutoEditClip } from "./autoedit.js";
 import { EDL_LIMITS, parseEdl, type Edl, type EdlClip, type EdlText } from "./edl.js";
 import { seededRandom } from "./edit-hooks.js";
@@ -342,6 +343,10 @@ interface PlanCommon {
   /** The type's editor rules (left-out clips, rep stretch length); reps-only and no-walking always apply. */
   rules?: Partial<EditorRules> | null;
   seed: number;
+  /** The creator's split (settings gym_split): day names, and the creator's own exercise names for labels. */
+  split?: GymSplit | null;
+  /** TZ_CREATOR (a session's weekday and day); never stored. */
+  timeZone?: string;
 }
 
 // ---------- 1) Gym edit ----------
@@ -387,7 +392,7 @@ export function planGymEdit(input: GymEditInput): TemplatePlan {
   const reps = P ? Math.max(1, Math.round((outS - inS) / P)) : null;
   const sound = bed(input.options, input.soundId, dropOffset(input.drop, T, G.dropAt));
   const texts: EdlText[] = [];
-  if (input.options.lowerThird && pick.f.exercise) texts.push(text(pick.f.exercise.name.toUpperCase(), 0.3, T, TEMPLATE_TEXT.gymLine.y, TEMPLATE_TEXT.gymLine.size));
+  if (input.options.lowerThird && pick.f.exercise) texts.push(text(labelNamer(input.split)(pick.f.exercise).toUpperCase(), 0.3, T, TEMPLATE_TEXT.gymLine.y, TEMPLATE_TEXT.gymLine.size));
   // Cover: the hardest moment of the set.
   let coverS = 0;
   let peak = -Infinity;
@@ -399,7 +404,7 @@ export function planGymEdit(input: GymEditInput): TemplatePlan {
     }
   }
   const edl = finish({ v: 1, fit: "fill", clips: tl.clips, texts, sound, originalVolume: originalVolume(sound), coverS, ...(input.options.grade ? { grade: "moody" as const } : {}) });
-  return { edl, info: { template: "gym-edit", title: null, exercise: pick.f.exercise?.name ?? null, reps, durationS: T } };
+  return { edl, info: { template: "gym-edit", title: null, exercise: pick.f.exercise ? labelNamer(input.split)(pick.f.exercise) : null, reps, durationS: T } };
 }
 
 // ---------- shared: exercises of one session ----------
@@ -446,16 +451,51 @@ function sessionExercises(facts: readonly ClipFacts[], minLen: number, setCounts
 
 const setsOf = (xs: readonly SessionExercise[]) => xs.map((x) => ({ id: x.ex.id, sets: x.sets }));
 
+/** The creator-local weekday of an instant ("mon"…"sun"); UTC for a missing or unknown zone, null for a bad date. Pure. */
+export function weekdayOf(iso: string | null | undefined, timeZone?: string): SessionHints["weekday"] {
+  const t = Date.parse(iso ?? "");
+  if (!Number.isFinite(t) || t <= 0) return null;
+  let ymd: string;
+  try {
+    ymd = localDate(new Date(t), timeZone || "UTC");
+  } catch {
+    ymd = new Date(t).toISOString().slice(0, 10);
+  }
+  return WEEKDAYS[weekdayIndex(ymd)] ?? null;
+}
+
 /**
- * A day's name and muscles from its sets per exercise id (pure): the split day its muscles fit (with that day's
- * muscles), else inferred from the exercises ("Push", "Back & Biceps"; "Gym" when nothing is known).
+ * What a session's clips say besides their exercises (pure): the weekday of its first recording (or of `day`, the
+ * session's creator-local date) and a day word in a clip or folder name ("push day 2.mov" → "Push"). Helps
+ * matchSplitDay tell apart days that train the same muscles.
  */
-export function dayNameFor(sets: ReadonlyArray<{ id: string; sets: number }>, split?: GymSplit | null): { name: string; muscles: Muscle[]; splitIndex: number } {
-  const i = split?.split.length ? matchSplitDay(split.split, sets) : -1;
+export function sessionHints(clips: ReadonlyArray<{ recordedAt: string | null; name: string | null; folder: string | null }>, timeZone?: string, day?: string | null): SessionHints {
+  const first = clips
+    .map((c) => c.recordedAt)
+    .filter((x): x is string => !!x && Date.parse(x) > 0)
+    .sort()[0];
+  const weekday = day && /^\d{4}-\d{2}-\d{2}$/.test(day) ? WEEKDAYS[weekdayIndex(day)]! : weekdayOf(first, timeZone);
+  const dayWord = clips.map((c) => dayNameFromText(c.name)).find(Boolean) ?? clips.map((c) => dayNameFromText(c.folder)).find(Boolean) ?? null;
+  return { weekday, dayWord };
+}
+
+/**
+ * A day's name and muscles from its sets per exercise id (pure): the split day it fits (its exercises and muscles,
+ * plus the session's weekday and clip names; with that day's muscles), else inferred from the exercises ("Push",
+ * "Back & Biceps"; "Gym" when nothing is known).
+ */
+export function dayNameFor(sets: ReadonlyArray<{ id: string; sets: number }>, split?: GymSplit | null, hints: SessionHints = {}): { name: string; muscles: Muscle[]; splitIndex: number } {
+  const i = split?.split.length ? matchSplitDay(split.split, sets, hints) : -1;
   if (i >= 0) return { name: split!.split[i]!.name, muscles: [...split!.split[i]!.muscles].slice(0, 4), splitIndex: i };
   return { name: inferDay(sets)?.name ?? "Gym", muscles: dayMuscles(sets, 3), splitIndex: -1 };
 }
-const nameDay = (xs: readonly SessionExercise[], split: GymSplit | null | undefined) => dayNameFor(setsOf(xs), split);
+const nameDay = (xs: readonly SessionExercise[], split: GymSplit | null | undefined, hints: SessionHints = {}) => dayNameFor(setsOf(xs), split, hints);
+
+/** The name drawn for an exercise: the creator's own (from the split, the matched day's first), else the vocabulary's. Pure. */
+export function labelNamer(split: GymSplit | null | undefined, splitIndex = -1): (ex: Exercise) => string {
+  const names = split?.split.length ? splitExerciseNames(split.split, splitIndex) : new Map<string, string>();
+  return (ex) => names.get(ex.id) ?? ex.name;
+}
 
 /** A day breakdown's exercise label: the name, then "S × R" when both are known and wanted. Pure. */
 export function exerciseLabel(name: string, sets: number | null | undefined, reps: number | null | undefined, setsReps = true): string {
@@ -497,7 +537,6 @@ function repWindow(facts: readonly ClipFacts[], len: number, used: Used, exclude
 // ---------- 2) Day breakdown ----------
 
 export interface DayBreakdownInput extends PlanCommon {
-  split?: GymSplit | null;
   /** The session's real set count per exercise id (the job counts the day's clips); absent = the clips given. */
   setCounts?: Record<string, number> | null;
 }
@@ -557,7 +596,8 @@ export function planDayBreakdown(input: DayBreakdownInput): TemplatePlan {
   if (hook && !hookPose) markUsed(used, hook.f.mediaId, hook.w[0], hook.w[1]);
   const seq = [...(hook ? [{ mediaId: hook.f.mediaId, inS: hook.w[0], outS: hook.w[1] }] : []), ...shots, ...(outroPose ? [{ mediaId: outroPose.f.mediaId, inS: outroPose.w[0], outS: outroPose.w[1] }] : [])];
   const tl = timeline(seq);
-  const named = nameDay(xs, input.split);
+  const named = nameDay(xs, input.split, sessionHints(facts, input.timeZone));
+  const nameOf = labelNamer(input.split, named.splitIndex);
   const title = dayTitle(named.name);
   const firstCut = tl.ends[0]!;
   const T = tl.total;
@@ -567,11 +607,11 @@ export function planDayBreakdown(input: DayBreakdownInput): TemplatePlan {
   const offset = hook ? 1 : 0;
   shots.forEach((sh, i) => {
     const x = sh.x!;
-    const label = exerciseLabel(x.ex.name, x.sets, x.reps, o.setsReps);
+    const label = exerciseLabel(nameOf(x.ex), x.sets, x.reps, o.setsReps);
     const start = tl.starts[i + offset]!;
     const end = tl.ends[i + offset]!;
     texts.push(text(label, Math.min(end - 0.1, start + D.labelDelayS), end, D.labelY, TEMPLATE_TEXT.dayLabel.size));
-    exercises.push({ id: x.ex.id, name: x.ex.name, sets: x.sets, reps: x.reps, label });
+    exercises.push({ id: x.ex.id, name: nameOf(x.ex), sets: x.sets, reps: x.reps, label });
   });
   const sound = bed(o, input.soundId);
   const edl = finish({
@@ -590,9 +630,6 @@ export function planDayBreakdown(input: DayBreakdownInput): TemplatePlan {
 // ---------- 3) Split breakdown ----------
 
 export interface SplitBreakdownInput extends PlanCommon {
-  split?: GymSplit | null;
-  /** TZ_CREATOR (session days); never stored. */
-  timeZone?: string;
   /** Per session key (templateSessions): the session's real set count per exercise id; absent = the clips given. */
   sessionSetCounts?: Record<string, Record<string, number>> | null;
 }
@@ -627,7 +664,7 @@ export function planSplitBreakdown(input: SplitBreakdownInput): TemplatePlan {
     .map((s) => {
       const fs = s.clips.map((c) => byId.get(c.mediaId)).filter((f): f is ClipFacts => !!f);
       const xs = sessionExercises(fs, S.flashS[0], input.sessionSetCounts?.[s.key], rng).filter((x) => x.best);
-      return { s, fs, xs, at: Math.min(...fs.map((f) => Date.parse(f.recordedAt ?? "") || 0)) };
+      return { s, fs, xs, at: Math.min(...fs.map((f) => Date.parse(f.recordedAt ?? "") || 0)), hints: sessionHints(fs, input.timeZone, s.day) };
     })
     .filter((d) => d.xs.length >= S.minExercises);
   if (sessions.length < S.minDays) {
@@ -640,7 +677,7 @@ export function planSplitBreakdown(input: SplitBreakdownInput): TemplatePlan {
   let chosen: typeof sessions = [];
   const split = input.split?.split.length ? input.split : null;
   if (split) {
-    const fits = sessions.map((d) => ({ d, i: matchSplitDay(split.split, setsOf(d.xs)) }));
+    const fits = sessions.map((d) => ({ d, i: matchSplitDay(split.split, setsOf(d.xs), d.hints) }));
     for (let i = 0; i < split.split.length; i++) {
       const hit = fits.filter((x) => x.i === i && !chosen.includes(x.d)).sort((a, b) => b.d.at - a.d.at)[0];
       if (hit) chosen.push(hit.d);
@@ -703,7 +740,7 @@ export function planSplitBreakdown(input: SplitBreakdownInput): TemplatePlan {
     const lastIdx = idx + p.flashes.length - 1;
     const dayStart = Math.max(tl.starts[first]!, hookShots.length ? 0 : hookEnd);
     const dayEnd = tl.ends[lastIdx]!;
-    const named = nameDay(p.d.xs, split);
+    const named = nameDay(p.d.xs, split, p.d.hints);
     const muscles = named.muscles.length ? named.muscles : dayMuscles(setsOf(p.d.xs), 3);
     texts.push(text(`Day ${di + 1}`, dayStart, dayEnd, S.headerY, TEMPLATE_TEXT.splitHeader.size, { bg: "outline" }));
     if (muscles.length)
@@ -721,7 +758,8 @@ export function planSplitBreakdown(input: SplitBreakdownInput): TemplatePlan {
         lines.push(line);
       });
     }
-    days.push({ n: di + 1, day: p.d.s.day, name: named.name, muscles, exercises: p.flashes.map((fl) => fl.x.ex.name), tally: lines });
+    const nameOf = labelNamer(split, named.splitIndex);
+    days.push({ n: di + 1, day: p.d.s.day, name: named.name, muscles, exercises: p.flashes.map((fl) => nameOf(fl.x.ex)), tally: lines });
     idx = lastIdx + 1;
   });
   const sound = bed(o, input.soundId);
@@ -881,7 +919,8 @@ export function planDayOverlay(input: DayOverlayInput): TemplatePlan {
     else spans.push({ a: sg.a, b: sg.b, ex: sg.ex });
   }
   const sets = [...per.values()].map((x) => ({ id: x.ex.id, sets: x.sets }));
-  const named = sets.length ? dayNameFor(sets, input.split) : null;
+  const named = sets.length ? dayNameFor(sets, input.split, sessionHints([{ recordedAt: c.createdAt ?? null, name: c.name ?? null, folder: c.folder ?? null }], input.timeZone)) : null;
+  const nameOf = labelNamer(input.split, named?.splitIndex ?? -1);
   const dayName = named?.name ?? dayNameFromText(c.name) ?? dayNameFromText(c.folder);
   const title = dayName ? dayTitle(dayName) : "Full Workout";
   const firstCut = r3(pts[1]! - inS);
@@ -891,11 +930,11 @@ export function planDayOverlay(input: DayOverlayInput): TemplatePlan {
   for (const sp of spans.slice(0, EDL_LIMITS.maxTexts - texts.length)) {
     const x = per.get(sp.ex.id)!;
     const R = x.reps.length ? [...x.reps].sort((p, q) => p - q)[Math.floor((x.reps.length - 1) / 2)]! : null;
-    const label = exerciseLabel(sp.ex.name, x.sets, R, o.setsReps);
+    const label = exerciseLabel(nameOf(sp.ex), x.sets, R, o.setsReps);
     const start = r3(sp.a - inS);
     const end = r3(sp.b - inS);
     texts.push(text(label, Math.min(end - 0.1, start + D.labelDelayS), end, D.labelY, TEMPLATE_TEXT.dayLabel.size));
-    if (!exercises.some((e) => e.id === sp.ex.id)) exercises.push({ id: sp.ex.id, name: sp.ex.name, sets: x.sets, reps: R, label });
+    if (!exercises.some((e) => e.id === sp.ex.id)) exercises.push({ id: sp.ex.id, name: nameOf(sp.ex), sets: x.sets, reps: R, label });
   }
   const edl = finish({
     v: 1,

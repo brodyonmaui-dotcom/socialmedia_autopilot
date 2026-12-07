@@ -1,12 +1,13 @@
+import Form from "next/form";
 import { AppFrame } from "../../components/AppFrame.js";
 import { loadFrameCounts } from "../../components/frame-counts.js";
 import { ClipDialog, ClipTile, FocusScroll, SelectSectionButton, SelectShell } from "../../components/library/index.js";
 import { Button, ButtonLink, ChipLink, cx, Dropdown, EmptyState, FOCUS, Icon, InlineNotice, PageHeader, SearchField } from "../../components/ui/index.js";
 import { requireSession } from "../../lib/auth/require.js";
 import { getPool } from "../../lib/db.js";
-import { hasFolderColumn, loadClipUses, loadFolders, loadLibrary, loadLibraryCounts, type LibraryClip } from "../../lib/library/data.js";
+import { hasFolderColumn, keptFixCopyOf, loadClipUses, loadFolders, loadLibrary, loadLibraryCounts, type LibraryClip } from "../../lib/library/data.js";
 import { loadPillars } from "../../lib/library/pillars.js";
-import { clipUseLines, EMPTY_BY_STATUS, groupClips, groupOptions, libraryUrl, parseLibraryParams, pillarOptions, resultNote, sortOptions, statusChips, tagOptions } from "../../lib/library/screen.js";
+import { clipUseLines, EMPTY_BY_STATUS, groupClips, groupOptions, libraryUrl, parseLibraryParams, pillarOptions, resultNote, sectionOrderFor, sortOptions, statusChips, tagOptions } from "../../lib/library/screen.js";
 import { creatorZone } from "../../lib/calendar/load.js";
 
 export const dynamic = "force-dynamic"; // always the latest ingest
@@ -68,14 +69,22 @@ async function renderLibrary(p: ReturnType<typeof parseLibraryParams>, sp: Await
 
   // The open clip: from this page, else on its own (a deep link to a clip further down). Not in select mode.
   let open: LibraryClip | null = null;
-  if (p.clip && !p.select) open = page.clips.find((c) => c.mediaId === p.clip) ?? (await loadLibrary(pool, { focus: p.clip, limit: 1, now })).clips.find((c) => c.mediaId === p.clip) ?? null;
+  const loadOne = async (id: string) => page.clips.find((c) => c.mediaId === id) ?? (await loadLibrary(pool, { focus: id, limit: 1, now })).clips.find((c) => c.mediaId === id) ?? null;
+  if (p.clip && !p.select) open = await loadOne(p.clip);
+  // A link to a clip the Library hides: its kept touch-up copy stands in for it; anything else gets a plain note.
+  let clipNote: string | null = null;
+  if (p.clip && !p.select && !open) {
+    const copy = await keptFixCopyOf(pool, p.clip);
+    open = copy ? await loadOne(copy) : null;
+    clipNote = open ? "Showing the touched-up copy of that clip: the copy replaced the original in your library." : "That clip isn't in your library view any more: it's a touch-up copy waiting for a decision, or it was removed.";
+  }
   // Only the open clip's next few uses (one small query; the grid keeps its count only).
   const uses = open && open.usedIn > 0 ? clipUseLines(await loadClipUses(pool, open.mediaId, now), zone) : [];
 
   const unsorted = counts.unsorted ?? 0;
   const filtered = Boolean(p.q || p.pillar || p.tag || p.noType);
   const note = resultNote(sp);
-  const sections = groupClips(page.clips, group, zone);
+  const sections = groupClips(page.clips, group, zone, sectionOrderFor(p.sort));
   const focusId = page.clips[0]?.focused ? page.clips[0].mediaId : null;
   const empty = EMPTY_BY_STATUS[p.status];
   const back = libraryUrl({ ...p, select: false, clip: null, cursor: null, focus: null });
@@ -138,6 +147,11 @@ async function renderLibrary(p: ReturnType<typeof parseLibraryParams>, sp: Await
           {note.text}
         </InlineNotice>
       ) : null}
+      {clipNote ? (
+        <InlineNotice tone="info" live className="mb-3 lg:mb-4">
+          {clipNote}
+        </InlineNotice>
+      ) : null}
       {!foldersOn ? (
         <InlineNotice tone="warn" className="mb-3 lg:mb-4">
           Folders need database update 0016. Ask to apply it (docs/runbooks/migrations.md).
@@ -156,19 +170,21 @@ async function renderLibrary(p: ReturnType<typeof parseLibraryParams>, sp: Await
       </nav>
 
       <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center lg:mb-4">
-        <form action="/library" method="get" role="search" className="flex min-w-0 flex-1 gap-2">
+        {/* next/form adds the /app basePath; a plain HTML form left the app (Caddy: "not public" 404). basepath-urls.test.ts */}
+        <Form action="/library" role="search" className="flex min-w-0 flex-1 gap-2">
           <SearchField label="Search clips" name="q" defaultValue={p.q} placeholder="Clip name" autoComplete="off" className="min-w-0 flex-1 sm:max-w-[420px]" />
           {p.pillar ? <input type="hidden" name="pillar" value={p.pillar} /> : null}
           {p.group !== "week" ? <input type="hidden" name="group" value={p.group} /> : null}
           {p.tag ? <input type="hidden" name="tag" value={p.tag} /> : null}
           {p.noType ? <input type="hidden" name="type" value="none" /> : null}
-          {p.status !== "ready" ? <input type="hidden" name="status" value={p.status} /> : null}
+          {/* A search looks in every chip (the chips then show where the matches are, with the search kept). */}
+          <input type="hidden" name="status" value="all" />
           {p.sort !== "newest" ? <input type="hidden" name="sort" value={p.sort} /> : null}
           {p.select ? <input type="hidden" name="select" value="1" /> : null}
           <Button type="submit" variant="outline">
             Search
           </Button>
-        </form>
+        </Form>
         <div className="flex flex-wrap gap-2">
           <Dropdown label="Sort" align="start" options={sortOptions(p)} />
           <Dropdown label="Group by" align="start" options={groupOptions({ ...p, group }, foldersOn)} />

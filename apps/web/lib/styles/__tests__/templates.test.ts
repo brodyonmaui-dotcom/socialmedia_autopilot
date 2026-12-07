@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_TALKING_STYLE, DEFAULT_TEMPLATE_OPTIONS } from "@autopilot/media/src/template-settings.js";
 import { EXAMPLE_TARGETS, markedNote, unmarkedNote } from "../examples.js";
-import { addDay, bedDbText, bedHelper, DAILY_TOGGLES, moveDay, musicChoiceOf, removeDay, renameDay, splitPayload, splitProblems, tabFromParam, talkingFrom, TEMPLATE_TOGGLES, toggleMuscle, withMusic } from "../templates.js";
+import { parseGymSplit } from "@autopilot/media/src/template-settings.js";
+import { addDay, bedDbText, bedHelper, DAILY_TOGGLES, draftFromImport, exercisesNote, moveDay, musicChoiceOf, removeDay, renameDay, setExercises, setWeekday, splitDraftOf, splitPayload, splitProblems, tabFromParam, talkingFrom, TEMPLATE_TOGGLES, toggleMuscle, withMusic } from "../templates.js";
 
 describe("styles tabs", () => {
   it("reads ?type= with a Workout default", () => {
@@ -53,6 +54,30 @@ describe("My split draft", () => {
     expect(splitProblems([{ name: " ", muscles: [] }])).toEqual(["Day 1: give it a name, like “Push”.", "Day 1: pick at least one muscle."]);
     expect(splitProblems([])).toEqual([]);
     expect(splitPayload([{ name: " Push ", muscles: ["Chest"] }])).toEqual({ split: [{ name: "Push", muscles: ["Chest"] }] });
+  });
+
+  it("2026-12-07: weekday and exercise lines round-trip; the payload carries them only when set and saves as is", () => {
+    let d = addDay([]);
+    d = renameDay(d, 0, "Push");
+    d = toggleMuscle(d, 0, "Chest");
+    d = setWeekday(d, 0, "mon");
+    d = setExercises(d, 0, " Flat Bench Press \n\nRope Tricep Pushdowns\nArm Circles");
+    expect(splitPayload(d)).toEqual({ split: [{ name: "Push", muscles: ["Chest"], weekday: "mon", exercises: ["Flat Bench Press", "Rope Tricep Pushdowns", "Arm Circles"] }] });
+    expect(parseGymSplit(splitPayload(d))).toMatchObject({ ok: true });
+    expect(splitPayload(setWeekday(d, 0, "someday")).split[0]!.weekday).toBeUndefined();
+    expect(exercisesNote(d[0]!.exercises)).toBe("2 of 3 can be spotted in videos.");
+    expect(exercisesNote("Face Pulls")).toBe("All 1 can be spotted in videos.");
+    expect(exercisesNote("  ")).toBeNull();
+    expect(splitDraftOf({ split: [{ name: "Push", muscles: ["Chest"], weekday: "mon", exercises: ["A b", "C d"] }] })).toEqual([{ name: "Push", muscles: ["Chest"], weekday: "mon", exercises: "A b\nC d" }]);
+    expect(splitProblems(setExercises(d, 0, "Bench: heavy"))).toEqual(["Day 1: “Bench: heavy” — use letters, numbers, & or / only (no sets, reps or notes)."]);
+    expect(splitProblems(setExercises(d, 0, "x".repeat(41)))).toHaveLength(1);
+  });
+
+  it("draftFromImport: the parsed days as a draft and one plain note on what was left out", () => {
+    const r = draftFromImport({ days: [{ name: "Push", weekday: "mon", muscles: ["Chest"], exercises: ["Bench Press", "Face Pulls"] }], leftOut: ["Sunday"], unknown: ["Arm Circles"] });
+    expect(r.days).toEqual([{ name: "Push", muscles: ["Chest"], weekday: "mon", exercises: "Bench Press\nFace Pulls" }]);
+    expect(r.note).toBe("Filled in 1 day from your program. Check them, then Save. Left out (no exercises): Sunday. Not kept, the editor can't spot them in a video yet: Arm Circles.");
+    expect(draftFromImport({ days: [], leftOut: [], unknown: [] }).note).toMatch(/^No training days found/);
   });
 });
 

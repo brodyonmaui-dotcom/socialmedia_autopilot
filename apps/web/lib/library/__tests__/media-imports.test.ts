@@ -8,7 +8,8 @@ import { describe, expect, it } from "vitest";
  * and node:fs). Only these may be imported from the web app: the import-free `qa-types`, `reel-plan` and `edl` (Studio, F24), and
  * `storage` (the R2 client for sound uploads: aws-sdk + node:fs streams, no ffmpeg / child_process), and
  * F27's `auto-edit-store` + `style` (SQL and zod only, no node:* imports: /review, /styles, Studio's EDL), and F33's
- * `template-settings` (zod + core only: template ids, options, split, talking style; client components may import it).
+ * `template-settings` (zod + core only: template ids, options, split, talking style; client components may import it),
+ * and `split-import` (2026-12-07: core + template-settings only; "Paste your program" reads the text in the browser).
  */
 const web = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const SKIP = new Set(["node_modules", "__tests__", "public"]);
@@ -32,12 +33,12 @@ describe("web imports of @autopilot/media", () => {
     expect(files.some((f) => f.endsWith(join("lib", "library", "qa-issues.ts")))).toBe(true);
   });
 
-  it("only via @autopilot/media/src/qa-types, reel-plan, edl, storage, auto-edit-store, style, template-settings or feedback", () => {
+  it("only via @autopilot/media/src/qa-types, reel-plan, edl, storage, auto-edit-store, style, template-settings, split-import or feedback", () => {
     const bad: string[] = [];
     let ok = 0;
     for (const f of files) {
       for (const m of readFileSync(f, "utf8").matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)["'](@autopilot\/media(?:\/[^"']*)?)["']/g)) {
-        if (/^@autopilot\/media\/src\/(qa-types|reel-plan|edl|storage|auto-edit-store|style|template-settings|feedback)(\.js|\.ts)?$/.test(m[1]!)) ok++;
+        if (/^@autopilot\/media\/src\/(qa-types|reel-plan|edl|storage|auto-edit-store|style|template-settings|split-import|feedback)(\.js|\.ts)?$/.test(m[1]!)) ok++;
         else bad.push(`${relative(web, f)}: ${m[1]}`);
       }
     }
@@ -51,5 +52,10 @@ describe("web imports of @autopilot/media", () => {
       expect(src).not.toMatch(/from\s+["'](node:)?child_process["']|from\s+["']\.\/(exec|probe|fix|qa|poster)\.js["']/);
     }
     for (const f of ["reel-plan.ts", "edl.ts"]) expect(readFileSync(resolve(web, "../../packages/media/src", f), "utf8")).not.toMatch(/^import /m);
+  });
+
+  it("split-import (read in the browser) imports only core and template-settings", () => {
+    const src = readFileSync(resolve(web, "../../packages/media/src", "split-import.ts"), "utf8");
+    expect([...src.matchAll(/^import [^;]*?from ["']([^"']+)["']/gm)].map((m) => m[1])).toEqual(["@autopilot/core", "./template-settings.js"]);
   });
 });

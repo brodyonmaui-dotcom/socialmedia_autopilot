@@ -27,12 +27,13 @@ import {
   splitParts,
   startState,
   statusLabel,
+  uploadClipHref,
   withRetry,
   type PickedFile,
   type RowStatus,
   type UploadChoices,
 } from "../../lib/library/upload-queue.js";
-import { Button, Checkbox, Chip, cx, Icon, InlineNotice, Thumb } from "../ui/index.js";
+import { Button, ButtonLink, Checkbox, Chip, cx, Icon, InlineNotice, Thumb } from "../ui/index.js";
 import { ProgressBar } from "../ui/ProgressBar.js";
 import { NewVideoPanel } from "./NewVideoPanel.js";
 
@@ -594,6 +595,7 @@ function QueueRow({ row: r, locked, canRetry, onToggle, onRetry, onResume }: { r
   const tone = r.status === "failed" ? "danger" : r.status === "duplicate" || r.status === "already" || r.status === "paused" ? "warn" : r.status === "done" ? "accent" : "neutral";
   const showBar = r.status === "uploading" || r.status === "paused";
   const note = doneNote(r);
+  const clipHref = uploadClipHref(r);
   return (
     <li className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 lg:flex-nowrap lg:gap-x-4 lg:px-5">
       <div className="flex w-full min-w-0 items-center gap-3 lg:w-auto lg:flex-1">
@@ -614,6 +616,11 @@ function QueueRow({ row: r, locked, canRetry, onToggle, onRetry, onResume }: { r
           {statusLabel(r)}
           {r.status === "failed" && r.error ? ` · ${r.error}` : ""}
         </Chip>
+        {clipHref ? (
+          <ButtonLink href={clipHref} size="sm" variant="outline" aria-label={`Show ${r.name} in the library`}>
+            Show it
+          </ButtonLink>
+        ) : null}
         {r.status === "paused" ? (
           <Button size="sm" variant="solid" onClick={onResume} aria-label={`Resume ${r.name}`}>
             Resume

@@ -1,3 +1,4 @@
+import { plausibleCapturedAt } from "@autopilot/core";
 import { run } from "./exec.js";
 
 export interface ProbeResult {
@@ -104,7 +105,8 @@ function probeFromJson(data: any, filePath: string): ProbeResult {
   };
   const hasLocationTags = findLocationTagKeys(data).length > 0;
 
-  const capturedAt = (allTags.creation_time as string | undefined) ?? undefined;
+  // Only a believable recording time (not 1904/1970 zeros or a clock in the future): else the upload time stands in.
+  const capturedAt = plausibleCapturedAt(allTags.creation_time, { now: new Date() }) ?? undefined;
 
   return {
     width: Number(video.width ?? 0),

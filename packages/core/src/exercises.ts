@@ -32,7 +32,7 @@ export interface Exercise {
 
 const E = (id: string, name: string, primary: Muscle, secondary: Muscle[], group: ExerciseGroup, aliases: string[] = []): Exercise => ({ id, name, primary, secondary, group, aliases });
 
-/** ~65 common gym exercises. Ids never change once shipped (cached labels refer to them). */
+/** ~85 common gym exercises (strength, jumps, core and shoulder-health work). Ids never change once shipped (cached labels refer to them). */
 export const EXERCISES: readonly Exercise[] = [
   // Push: chest
   E("bench-press", "Bench Press", "Chest", ["Triceps", "Shoulders"], "push", ["barbell bench", "flat bench", "bench"]),
@@ -55,6 +55,7 @@ export const EXERCISES: readonly Exercise[] = [
   E("cable-lateral-raise", "Cable Lateral Raise", "Shoulders", [], "push", ["cable side raise", "cable lat raise"]),
   E("front-raise", "Front Raise", "Shoulders", [], "push"),
   E("close-grip-bench-press", "Close-Grip Bench Press", "Triceps", ["Chest"], "push", ["close grip bench", "cgbp"]),
+  E("landmine-press", "Landmine Press", "Shoulders", ["Chest", "Triceps"], "push", ["single arm landmine press", "landmine shoulder press", "half kneeling landmine press"]),
   // Pull
   E("deadlift", "Deadlift", "Back", ["Hamstrings", "Glutes", "Forearms"], "pull", ["conventional deadlift", "sumo deadlift", "deadlifts"]),
   E("pull-up", "Pull-Ups", "Back", ["Biceps"], "pull", ["pullup", "pull up", "weighted pull up"]),
@@ -71,6 +72,11 @@ export const EXERCISES: readonly Exercise[] = [
   E("rear-delt-fly", "Rear Delt Fly", "Shoulders", ["Back"], "pull", ["reverse fly", "reverse pec deck", "rear delt", "reverse flye"]),
   E("shrug", "Shrugs", "Back", ["Forearms"], "pull", ["shrugs", "barbell shrug", "dumbbell shrug", "trap shrug"]),
   E("back-extension", "Back Extension", "Back", ["Glutes", "Hamstrings"], "pull", ["hyperextension", "back extensions", "45 degree back extension"]),
+  // Pull: shoulder health (added 2026-12-07; generic names only)
+  E("rear-delt-row", "Rear Delt Row", "Shoulders", ["Back"], "pull", ["rear delt rows", "face away row"]),
+  E("wall-angel", "Wall Angels", "Shoulders", ["Back"], "pull", ["wall angel", "goal post wall angel", "wall slide", "wall slides"]),
+  E("external-rotation", "External Rotation", "Shoulders", [], "pull", ["external rotations", "side lying external rotation", "sidelying external rotation", "cable external rotation", "band external rotation"]),
+  E("band-pull-apart", "Band Pull-Aparts", "Shoulders", ["Back"], "pull", ["band pull apart", "banded pull apart", "pull apart", "pull aparts"]),
   // Arms
   E("barbell-curl", "Barbell Curl", "Biceps", ["Forearms"], "arms", ["bb curl", "ez bar curl", "ez curl", "straight bar curl"]),
   E("dumbbell-curl", "Dumbbell Curl", "Biceps", ["Forearms"], "arms", ["db curl", "bicep curl", "biceps curl", "alternating curl", "curls"]),
@@ -96,19 +102,37 @@ export const EXERCISES: readonly Exercise[] = [
   E("leg-extension", "Leg Extension", "Quads", [], "legs", ["leg extensions", "quad extension"]),
   E("romanian-deadlift", "Romanian Deadlift", "Hamstrings", ["Glutes", "Back"], "legs", ["rdl", "rdls", "stiff leg deadlift", "stiff legged deadlift", "sldl"]),
   E("leg-curl", "Leg Curl", "Hamstrings", [], "legs", ["hamstring curl", "lying leg curl", "seated leg curl", "leg curls"]),
-  E("hip-thrust", "Hip Thrust", "Glutes", ["Hamstrings"], "legs", ["hip thrusts", "barbell hip thrust", "glute bridge"]),
+  E("nordic-curl", "Nordic Curl", "Hamstrings", [], "legs", ["nordic curls", "nordic hamstring curl", "nordics"]),
+  E("hip-thrust", "Hip Thrust", "Glutes", ["Hamstrings"], "legs", ["hip thrusts", "barbell hip thrust"]),
+  E("glute-bridge", "Glute Bridge", "Glutes", ["Hamstrings"], "legs", ["glute bridges", "single leg glute bridge", "hip bridge"]),
   E("glute-kickback", "Glute Kickback", "Glutes", [], "legs", ["cable kickback", "kickbacks"]),
   E("hip-abduction", "Hip Abduction", "Glutes", [], "legs", ["abductor", "abductor machine", "hip abductor"]),
   E("hip-adduction", "Hip Adduction", "Quads", [], "legs", ["adductor", "adductor machine", "hip adductor"]),
   E("calf-raise", "Calf Raise", "Calves", [], "legs", ["calf raises", "standing calf raise", "calves"]),
   E("seated-calf-raise", "Seated Calf Raise", "Calves", [], "legs", ["seated calf"]),
+  E("single-leg-rdl", "Single-Leg RDL", "Hamstrings", ["Glutes"], "legs", ["single leg rdl", "single leg romanian deadlift", "single leg deadlift", "sl rdl"]),
+  E("lateral-band-walk", "Lateral Band Walk", "Glutes", [], "legs", ["banded lateral walk", "lateral walk", "band walk", "banded walk", "monster walk"]),
+  // Legs: jumps and athletic work
+  E("jump-squat", "Jump Squat", "Quads", ["Glutes", "Calves"], "legs", ["jump squats", "squat jump", "trap bar jump squat"]),
+  E("box-jump", "Box Jump", "Quads", ["Glutes", "Calves"], "legs", ["box jumps", "single leg box jump"]),
+  E("broad-jump", "Broad Jump", "Quads", ["Glutes", "Hamstrings"], "legs", ["broad jumps", "single leg broad jump", "standing long jump"]),
+  E("skater-jump", "Skater Jump", "Glutes", ["Quads"], "legs", ["skater jumps", "skaters", "lateral bound", "lateral bounds"]),
+  E("lateral-hop", "Lateral Hop", "Calves", ["Quads"], "legs", ["lateral hops", "single leg lateral hop", "single leg hop"]),
+  E("agility-shuttle", "Pro Agility Shuttle", "Quads", ["Calves"], "legs", ["pro agility", "5 10 5", "shuttle run", "agility drill"]),
+  E("sled-drag", "Sled Drag", "Quads", ["Glutes"], "legs", ["sled drags", "lateral sled drag", "sled pull"]),
   // Core
   E("crunch", "Crunches", "Abs", [], "core", ["crunches", "sit up", "situp"]),
   E("cable-crunch", "Cable Crunch", "Abs", [], "core", ["kneeling cable crunch", "rope crunch"]),
   E("hanging-leg-raise", "Hanging Leg Raise", "Abs", [], "core", ["leg raise", "leg raises", "hanging knee raise", "knee raise"]),
-  E("plank", "Plank", "Abs", [], "core", ["planks"]),
+  E("plank", "Plank", "Abs", [], "core", ["planks", "bear plank"]),
   E("ab-wheel", "Ab Wheel Rollout", "Abs", [], "core", ["ab wheel", "ab rollout", "rollout"]),
   E("russian-twist", "Russian Twist", "Abs", [], "core", ["russian twists"]),
+  E("side-plank", "Side Plank", "Abs", [], "core", ["side planks"]),
+  E("pallof-press", "Pallof Press", "Abs", [], "core", ["pallof", "anti rotation press"]),
+  E("woodchop", "Cable Woodchop", "Abs", ["Shoulders"], "core", ["woodchop", "wood chop", "cable chop", "half kneeling chop", "chop"]),
+  E("bird-dog", "Bird Dog", "Abs", ["Glutes"], "core", ["bird dogs"]),
+  E("dead-bug", "Dead Bug", "Abs", [], "core", ["dead bugs", "deadbug"]),
+  E("med-ball-throw", "Med Ball Throw", "Abs", ["Shoulders"], "core", ["med ball throws", "med ball rotational throw", "rotational throw", "medicine ball throw"]),
 ];
 
 const BY_ID = new Map(EXERCISES.map((e) => [e.id, e]));
@@ -229,28 +253,91 @@ export function dayTitle(name: string): string {
   return /\bday$/i.test(t) ? t.replace(/day$/i, "Day") : `${t} Day`;
 }
 
+export const WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
+export type Weekday = (typeof WEEKDAYS)[number];
+export const isWeekday = (v: unknown): v is Weekday => typeof v === "string" && (WEEKDAYS as readonly string[]).includes(v);
+export const WEEKDAY_LABELS: Record<Weekday, string> = { mon: "Monday", tue: "Tuesday", wed: "Wednesday", thu: "Thursday", fri: "Friday", sat: "Saturday", sun: "Sunday" };
+
 /** One configured split day (settings gym_split; schema in packages/media template-settings.ts). */
 export interface SplitDay {
   name: string;
   muscles: readonly Muscle[];
+  /** The weekday it is usually trained on (optional). */
+  weekday?: Weekday;
+  /** The creator's own exercise names for the day ("Single-Arm Landmine Press"), optional. */
+  exercises?: readonly string[];
+}
+
+/** The alternatives a written exercise names ("Lateral Bound / Skater Jump", "Box Squat or Goblet Squat"), whole name first. */
+const alternativesOf = (name: string): string[] => {
+  const parts = name.split(/\s+(?:\/|or)\s+/i).map((x) => x.trim()).filter(Boolean);
+  return parts.length > 1 ? [name, ...parts] : [name];
+};
+
+/** Vocabulary ids of a split day's written exercises (names the vocabulary doesn't know are skipped). Pure. */
+export function splitDayExerciseIds(day: Pick<SplitDay, "exercises">): Set<string> {
+  const out = new Set<string>();
+  for (const n of day.exercises ?? []) for (const alt of alternativesOf(n)) {
+    const e = matchExercise(alt);
+    if (e) out.add(e.id);
+  }
+  return out;
+}
+
+/** Longest creator-written exercise name drawn as a label; longer ones keep the vocabulary name. */
+export const SPLIT_LABEL_MAX = 28;
+
+/**
+ * The creator's own name for each exercise the split lists (vocabulary id → name, e.g. "triceps-pushdown" → "Rope Tricep
+ * Pushdowns"): the given day's names first, then the other days' in order; the first name wins. For "A / B" the part
+ * that names the exercise is used. Names over SPLIT_LABEL_MAX characters are skipped. Pure.
+ */
+export function splitExerciseNames(split: readonly SplitDay[], dayIndex = -1): Map<string, string> {
+  const out = new Map<string, string>();
+  const order = dayIndex >= 0 && dayIndex < split.length ? [split[dayIndex]!, ...split.filter((_, i) => i !== dayIndex)] : [...split];
+  for (const d of order)
+    for (const n of d.exercises ?? []) {
+      const alts = alternativesOf(n.replace(/\s+/g, " ").trim());
+      for (const alt of alts.length > 1 ? alts.slice(1) : alts) {
+        const e = matchExercise(alt);
+        if (e && !out.has(e.id) && alt.length <= SPLIT_LABEL_MAX) out.set(e.id, alt);
+      }
+    }
+  return out;
+}
+
+/** What else is known about a session besides its exercises: the weekday it was recorded and a day word in its clip names. */
+export interface SessionHints {
+  weekday?: Weekday | null;
+  /** dayNameFromText of a clip or folder name ("Push", "Leg"). */
+  dayWord?: string | null;
 }
 
 /**
- * The configured split day a session fits best (pure): the share of the session's sets whose primary muscle is one
- * of the day's muscles, minus a little for configured muscles it didn't train. Index into `split`, or -1 when nothing
- * fits at least half.
+ * The configured split day a session fits best (pure). Per day: when the day lists exercises, 0.6 × the share of the
+ * session's sets that are those exercises + 0.4 × the share whose primary muscle is one of the day's; else the muscle
+ * share minus a little for configured muscles it didn't train. Then +0.2 when the session was recorded on the day's
+ * weekday and +0.3 when a clip name says the day's word ("push day.mp4" for "Push A"). Index into `split`, or −1
+ * when no day scores over 0.5. Two days with the same muscles (two leg days) are told apart by their exercises and weekday.
  */
-export function matchSplitDay(split: readonly SplitDay[], sets: ReadonlyArray<{ id: string; sets: number }>): number {
-  const ms = muscleSets(sets);
+export function matchSplitDay(split: readonly SplitDay[], sets: ReadonlyArray<{ id: string; sets: number }>, hints: SessionHints = {}): number {
+  if (!split.length) return -1;
+  const known = sets.filter((s) => exerciseById(s.id) && s.sets > 0);
+  const ms = muscleSets(known);
   const total = ms.reduce((s, x) => s + x.sets, 0);
-  if (!total || !split.length) return -1;
+  if (!total && !hints.weekday && !hints.dayWord) return -1;
   let best = -1;
   let bestScore = 0.5 - 1e-9;
   split.forEach((d, i) => {
-    const want = new Set(d.muscles);
-    const hit = ms.filter((x) => want.has(x.muscle)).reduce((s, x) => s + x.sets, 0) / total;
-    const missing = d.muscles.filter((m) => !ms.some((x) => x.muscle === m)).length / Math.max(1, d.muscles.length);
-    const score = hit - 0.15 * missing;
+    let base = 0;
+    if (total) {
+      const want = new Set(d.muscles);
+      const hit = ms.filter((x) => want.has(x.muscle)).reduce((s, x) => s + x.sets, 0) / total;
+      const ids = splitDayExerciseIds(d);
+      if (ids.size) base = 0.6 * (known.filter((s) => ids.has(s.id)).reduce((n, s) => n + s.sets, 0) / total) + 0.4 * hit;
+      else base = hit - 0.15 * (d.muscles.filter((m) => !ms.some((x) => x.muscle === m)).length / Math.max(1, d.muscles.length));
+    }
+    const score = base + (hints.weekday && d.weekday === hints.weekday ? 0.2 : 0) + (hints.dayWord && dayNameFromText(d.name) === hints.dayWord ? 0.3 : 0);
     if (score > bestScore + 1e-9) {
       bestScore = score;
       best = i;
