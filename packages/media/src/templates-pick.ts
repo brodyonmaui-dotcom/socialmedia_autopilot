@@ -15,7 +15,7 @@ import { dayNameFromText, dayTitle, type Exercise } from "@autopilot/core";
 import type { AutoEditDb, PoolClip, Session } from "./sessions.js";
 import type { GymSplit, GymTemplate } from "./template-settings.js";
 import { asSceneMap } from "./silence.js";
-import { clipFacts, dayNameFor, exerciseLabel, labelNamer, OVERLAY_MIN_S, sessionHints, SPLIT_BREAKDOWN, templateRules, type ClipFacts } from "./templates.js";
+import { clipFacts, dayNameFor, exerciseLabel, GYM_EDIT, GYM_EDIT_SLACK_S, labelNamer, OVERLAY_MIN_S, sessionHints, SPLIT_BREAKDOWN, templateRules, type ClipFacts } from "./templates.js";
 import { asVisionLabels, clipExercise, posingWindows, type VisionFrame } from "./vision.js";
 
 /** Most sources one request may name (auto_edits check). */
@@ -280,7 +280,8 @@ export function templatePickRequests(
   const workout = live.flatMap((s) => s.clips.filter((c) => c.videoType !== "physique"));
   const good = workout
     .map((c) => ({ c, f: facts.get(c.mediaId) }))
-    .filter((x) => x.f?.measured && (x.f.reps ?? 0) >= 4 && (x.f.bestSetS ?? 0) >= 5)
+    // The planner's floor (8 s, 0.5 s slack): a shorter best set would only make the job fail (or, before 2026-12-08, a 6 s edit).
+    .filter((x) => x.f?.measured && (x.f.reps ?? 0) >= 4 && (x.f.bestSetS ?? 0) >= GYM_EDIT.minS - GYM_EDIT_SLACK_S)
     // F33 recency: the newest session first, its best clean set first.
     .sort((a, b) => lastAt(sessionOf.get(b.c.mediaId)!) - lastAt(sessionOf.get(a.c.mediaId)!) || Math.min(b.f!.reps!, 10) + b.f!.effort / 5 - (Math.min(a.f!.reps!, 10) + a.f!.effort / 5) || Date.parse(b.c.recordedAt) - Date.parse(a.c.recordedAt));
   const given = new Set<string>();

@@ -24,6 +24,8 @@ export const QUEUES = {
   autoEditPlan: "auto-edit-plan",
   /** F30: hourly, drafts (only) more than 15 min past their time move to the next open slots; they stay drafts (settings.roll_past_drafts, default on). */
   rollPastDrafts: "roll-past-drafts",
+  /** Daily 09:41 creator-local: one 'review-waiting' alert when edits wait in Review (or nothing was made in 2 days). */
+  reviewNudge: "review-nudge",
 } as const;
 
 export function createQueue(databaseUrl: string): PgBoss {

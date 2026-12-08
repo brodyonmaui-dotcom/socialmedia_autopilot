@@ -22,6 +22,7 @@ import { registerDailyInstagramJob } from "./jobs/daily-instagram.js";
 import { registerWeeklyDraftJob } from "./jobs/weekly-draft.js";
 import { registerIgCatchupJob } from "./jobs/ig-catchup.js";
 import { registerRollPastDraftsJob } from "./jobs/roll-past-drafts.js";
+import { registerReviewNudgeJob } from "./jobs/review-nudge.js";
 import { pgFfmpegLock } from "./jobs/ffmpeg-lock.js";
 
 if (process.env.NODE_ENV !== "production") {
@@ -94,6 +95,10 @@ await registerDailyInstagramJob(boss, pool, timeZone);
 // slots and STAY drafts (never approved); one 'drafts-rolled' alert per run that moved anything. Paused by
 // settings.roll_past_drafts = false (default on). Own tables only, so it runs in dry-run too. No zone → not scheduled.
 await registerRollPastDraftsJob(boss, pool, timeZone);
+
+// Review nudge (2026-12-08): daily 09:41 creator-local, one 'review-waiting' alert (pushed) when edits wait in Review,
+// or when nothing was made in 2 days. Never approves or makes anything. Own tables only, so it runs in dry-run too.
+await registerReviewNudgeJob(boss, pool, timeZone);
 
 // Own media tables only (nothing is published), so these run in dry-run too.
 const mediaStorage = r2StorageFromEnv(process.env);

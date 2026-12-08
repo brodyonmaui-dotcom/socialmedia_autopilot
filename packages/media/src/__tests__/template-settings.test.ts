@@ -173,6 +173,19 @@ describe("template-aware auto-pick (F33, pure)", () => {
     expect(templatePickRequests("gym-edit", sessions, f, { limit: 1, now: NOW, exclude: new Set(s.map((c) => c.mediaId)) }).reason).toMatch(/No gym clips/);
   });
 
+  it("gym edit: a measured clip whose best set is under ~8 s isn't queued (the planner refuses it; 2026-12-08 a 6 s edit got made)", () => {
+    const s = day(700, "2026-12-02", ["a", "b", "c"]);
+    const f = facts([
+      [700, "back-extension", { reps: 4, bestSetS: 6 }],
+      [701, "back-extension", { reps: 5, bestSetS: 7.2 }],
+      [702, "squat", { reps: 6, bestSetS: 7.6 }],
+    ]);
+    const sessions = groupSessions(s, { timeZone: "UTC" });
+    expect(templatePickRequests("gym-edit", sessions, f, { limit: 3, now: NOW }).requests.map((q) => q.likelyUsed)).toEqual([[id(702)]]);
+    const short = templatePickRequests("gym-edit", groupSessions(s.slice(0, 2), { timeZone: "UTC" }), f, { limit: 3, now: NOW });
+    expect(short).toEqual({ requests: [], reason: expect.stringMatching(/about 8 seconds or longer/) });
+  });
+
   it("day breakdown: a finished full log (one finished video over 30 s with cuts) is picked on its own when it's the newest footage", () => {
     const older = day(700, "2026-12-01", ["bench-press", "overhead-press", "lateral-raise", "triceps-pushdown", "cable-fly"]);
     const log = clip(800, "2026-12-02T18:00:00Z", { role: "final", durationS: 95, name: "leg day log.mp4" });

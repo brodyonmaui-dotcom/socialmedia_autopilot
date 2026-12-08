@@ -51,7 +51,9 @@ export const TEMPLATE_TEXT = {
   gymLine: { y: 0.76, size: 0.042 },
 } as const;
 
-export const GYM_EDIT = { minReps: 4, maxReps: 10, lengthS: [8, 12] as const, capS: 20, minS: 5 } as const;
+/** minS: the floor whatever the learned lengthS says (the spec's 8 s; an edit may end up to GYM_EDIT_SLACK_S shorter on a rep boundary). */
+export const GYM_EDIT = { minReps: 4, maxReps: 10, lengthS: [8, 12] as const, capS: 20, minS: 8 } as const;
+export const GYM_EDIT_SLACK_S = 0.5;
 export const DAY_BREAKDOWN = { minExercises: 4, maxExercises: 7, shotS: [6, 8] as const, minShotS: 4.5, hookS: 3.5, minHookS: 3, outroS: 4, minOutroS: 3, lengthS: [35, 60] as const } as const;
 export const SPLIT_BREAKDOWN = { minDays: 3, maxDays: 6, minExercises: 2, flashS: [1.2, 2] as const, flashes: [2, 5] as const, hookShotS: 1.3, hooks: 2, lastS: 1.5, perDayS: 4.4, capS: 35, recentDays: 10 } as const;
 
@@ -365,28 +367,60 @@ export function planGymEdit(input: GymEditInput): TemplatePlan {
   const rng = seededRandom(input.seed);
   const G = { ...DEFAULT_TEMPLATE_PARAMS["gym-edit"], ...(input.params as Partial<TemplateParamsMap["gym-edit"]> | null | undefined) };
   const facts = clipFacts(input.clips, input.rules).filter((f) => f.videoType !== "physique");
-  const cands = facts
+  // 2026-12-08: never under the floor (8 s; learned settings can raise it, not lower it) nor under minReps. Sets of
+  // ~6–9 s used to give 5–7 s edits, some with 3 reps (whole reps were counted down to fit the set, nothing checked).
+  const floor = Math.max(GYM_EDIT.minS, G.lengthS[0]);
+  const shortest = floor - GYM_EDIT_SLACK_S;
+  let cands = facts
     .flatMap((f) => f.sets.map((s) => ({ f, s, len: r3(s.b - s.a) })))
-    .filter((x) => x.len >= GYM_EDIT.minS - 1e-6 && (x.s.reps != null ? x.s.reps >= G.minReps : x.len >= G.lengthS[0]));
+    .filter((x) => x.len >= shortest - 1e-6 && (x.s.reps == null || x.s.reps >= G.minReps));
   if (!cands.length)
     throw new AutoEditPlanError(
-      "None of these clips has a clean set of at least 4 reps (about 8–12 seconds of reps, no walking or setup), so there's no gym edit to make. Pick a clip with a full set in it.",
+      "None of these clips has a clean set of at least 4 reps (about 8 seconds or more of reps, no walking or setup), so there's no gym edit to make. Pick a clip with a full set in it.",
     );
-  const pick = pickSeeded(cands, (x) => Math.min(x.s.reps ?? Math.round(x.len / 2.5), G.maxReps) + x.s.effort / 5, rng)!;
-  const P = pick.s.periodS;
-  let len: number;
-  let k: number | null = null;
-  if (P) {
-    k = clamp(Math.round(10 / P), G.minReps, G.maxReps);
-    while (k > G.minReps && k * P > G.lengthS[1]) k--;
-    while (k < G.maxReps && k * P < G.lengthS[0] && (k + 1) * P <= pick.len + 1e-6) k++;
-    while (k > 1 && k * P > pick.len + 1e-6) k--;
-    len = Math.min(k * P, G.capS, pick.len);
-    if (len < GYM_EDIT.minS) len = Math.min(pick.len, G.lengthS[0]);
-  } else len = Math.min(pick.len, 10);
-  const win = windowIn(pick.f, [pick.s.a, pick.s.b], len, { boundaries: pick.s.boundaries, snapOut: P ? 0.45 * P : undefined, maxLen: G.capS, rng }) ?? windowIn(pick.f, [pick.s.a, pick.s.b], Math.min(len, pick.len));
-  if (!win) throw new AutoEditPlanError("The set in this clip couldn't be cut cleanly for a gym edit. Pick another clip.");
-  const [inS, outS] = win[1] - win[0] > G.capS ? [win[0], r3(win[0] + G.capS)] : win;
+  const score = (x: (typeof cands)[number]) => Math.min(x.s.reps ?? Math.round(x.len / 2.5), G.maxReps) + x.s.effort / 5;
+  // The cut for one candidate set, or null when it can't reach the floor with minReps whole reps.
+  const cut = (pick: (typeof cands)[number]): { pick: (typeof cands)[number]; inS: number; outS: number; P: number | null } | null => {
+    const P = pick.s.periodS;
+    // With a tempo, the usable stretch runs from the first rep start to the last lockout: the detected set edges may
+    // still hold a moment of the walk-in or walk-out, which only shows when the window takes (nearly) the whole set.
+    const bs = P ? (pick.s.boundaries ?? []) : [];
+    const a0 = bs.find((t) => t >= pick.s.a - 1e-6) ?? pick.s.a;
+    // The detected end can run ~0.5 s into the walk-out (and the boundaries with it): the last lockout used sits clear of it.
+    const b0 = P ? ([...bs].reverse().find((t) => t <= pick.s.b - GYM_EDIT_SLACK_S + 1e-6 && t > a0) ?? pick.s.b - GYM_EDIT_SLACK_S) : pick.s.b;
+    const avail = r3(b0 - a0);
+    if (avail < shortest - 1e-6) return null;
+    let len: number;
+    if (P) {
+      let k = clamp(Math.round(10 / P), G.minReps, G.maxReps);
+      while (k > G.minReps && k * P > G.lengthS[1]) k--;
+      while (k < G.maxReps && k * P < floor && (k + 1) * P <= avail + 1e-6) k++;
+      while (k > 1 && k * P > avail + 1e-6) k--;
+      len = Math.min(k * P, G.capS, avail);
+      // Whole reps fall short of the floor: take the floor (the out-point still snaps to a lockout below).
+      if (len < floor) len = Math.min(avail, floor);
+    } else len = Math.min(avail, Math.max(10, floor));
+    const win =
+      windowIn(pick.f, [a0, b0], len, { boundaries: pick.s.boundaries, snapOut: P ? 0.45 * P : undefined, maxLen: G.capS, rng }) ??
+      windowIn(pick.f, [a0, b0], Math.min(len, avail));
+    if (!win) return null;
+    const [inS, outS] = win[1] - win[0] > G.capS ? [win[0], r3(win[0] + G.capS)] : win;
+    if (outS - inS < shortest - 1e-6) return null;
+    if (P && Math.round((outS - inS) / P) < G.minReps) return null;
+    return { pick, inS, outS, P };
+  };
+  // The best set first (seeded among near-ties, as before); one that can't be cut long enough gives way to the next.
+  let got: ReturnType<typeof cut> = null;
+  while (!got && cands.length) {
+    const pick = pickSeeded(cands, score, rng)!;
+    got = cut(pick);
+    if (!got) cands = cands.filter((x) => x !== pick);
+  }
+  if (!got)
+    throw new AutoEditPlanError(
+      "The sets in these clips are too short for a gym edit: it needs about 8 seconds or more of clean reps (4 or more), in one take. Pick a clip with a longer set.",
+    );
+  const { pick, inS, outS, P } = got;
   const tl = timeline([{ mediaId: pick.f.mediaId, inS, outS }]);
   const T = tl.total;
   const reps = P ? Math.max(1, Math.round((outS - inS) / P)) : null;

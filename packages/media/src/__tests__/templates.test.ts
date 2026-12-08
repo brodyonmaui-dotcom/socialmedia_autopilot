@@ -88,6 +88,67 @@ describe("gym edit (F33)", () => {
     expect(() => planGymEdit({ clips: clips([walking, short]), options: opts("gym-edit"), seed: 1 })).toThrow(/clean set of at least 4 reps/);
   });
 
+  // 2026-12-08: the creator got a 6 s gym edit (a few quick hyperextensions + a song). Sets of about 6–9 s used to give
+  // 5–7 s edits, some with 3 reps: whole reps were counted down to fit the set and nothing checked the result.
+  const quick = (n: number, repsS: number, periodS: number) =>
+    fixtureClip(n, [["walk", 3], ["reps", repsS], ["walk", 3]], { exercise: "back-extension", at: "2026-11-30T15:00:00Z", periodS, seed: n });
+
+  it("never under 8 s (7.5 with slack) nor under 4 reps, at any tempo: a short set fails in plain words instead", () => {
+    let made = 0;
+    let refused = 0;
+    for (const P of [1.2, 1.5, 1.8, 2, 2.4]) {
+      for (const repsS of [6, 7, 8, 9, 10]) {
+        const c = quick(90, repsS, P);
+        for (let seed = 1; seed <= 6; seed++) {
+          let r: ReturnType<typeof planGymEdit>;
+          try {
+            r = planGymEdit({ clips: [c.clip], options: opts("gym-edit"), soundId: SOUND, seed });
+          } catch (err) {
+            expect((err as Error).message, `P=${P} ${repsS}s`).toMatch(/about 8 seconds/);
+            refused++;
+            continue;
+          }
+          made++;
+          expect(outputDuration(r.edl), `P=${P} ${repsS}s seed ${seed}`).toBeGreaterThanOrEqual(7.5);
+          expect(r.info.reps!, `P=${P} ${repsS}s seed ${seed}`).toBeGreaterThanOrEqual(4);
+          expectNoWalking(r.edl, [c]);
+        }
+      }
+    }
+    // Both happen across these shapes: long-enough sets still make edits, short ones are refused.
+    expect(made).toBeGreaterThan(0);
+    expect(refused).toBeGreaterThan(0);
+  });
+
+  it("a short set never wins over a full one, whatever the seed (the old pick could land on either)", () => {
+    const short = quick(91, 7, 1.5);
+    const full = quick(92, 12, 2);
+    for (let seed = 1; seed <= 25; seed++) {
+      const { edl } = planGymEdit({ clips: [short.clip, full.clip], options: opts("gym-edit"), soundId: SOUND, seed });
+      expect(edl.clips[0]!.mediaId, `seed ${seed}`).toBe(full.clip.mediaId);
+      expect(outputDuration(edl), `seed ${seed}`).toBeGreaterThanOrEqual(7.5);
+    }
+  });
+
+  it("learned settings can't take it under 8 s: lengthS [5, 9] learned from short examples still gives ≥ 7.5 s or a plain refusal", () => {
+    let made = 0;
+    for (const [repsS, P] of [[7, 1.5], [8, 1.5], [8, 1.2], [9.5, 1.5], [10, 2]] as const) {
+      const c = quick(95, repsS, P);
+      for (let seed = 1; seed <= 6; seed++) {
+        let r: ReturnType<typeof planGymEdit>;
+        try {
+          r = planGymEdit({ clips: [c.clip], options: opts("gym-edit"), params: { lengthS: [5, 9] }, soundId: SOUND, seed });
+        } catch (err) {
+          expect((err as Error).message).toMatch(/about 8 seconds/);
+          continue;
+        }
+        expect(outputDuration(r.edl), `${repsS}s P=${P} seed ${seed}`).toBeGreaterThanOrEqual(7.5);
+        made++;
+      }
+    }
+    expect(made).toBeGreaterThan(0);
+  });
+
   it("the editor's left-out clips are respected; a redo seed varies within the best sets", () => {
     const longer = setClip(52, "leg-press", "2026-11-30T15:02:00Z", 11);
     const a = planGymEdit({ clips: clips([squat, press, longer]), options: opts("gym-edit"), seed: 1, rules: { avoidSourceIds: [uuid(50)] } });
