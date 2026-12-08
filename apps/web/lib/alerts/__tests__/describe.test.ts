@@ -46,7 +46,7 @@ describe("describeAlert", () => {
   });
 
   it("review-waiting (2026-12-08): the count, why it matters, and a link to Review", () => {
-    const d = describeAlert(view({ kind: "review-waiting", source: "all", platform: null, batchId: null, batchItemId: null, message: "3 edits are waiting in Review (the oldest since yesterday). Nothing posts until you tap Approve & schedule; Discard the ones you don't want." }));
+    const d = describeAlert(view({ kind: "review-waiting", source: "all", platform: null, batchId: null, batchItemId: null, message: "3 edits are waiting in Review (the oldest since yesterday). Nothing posts until you tap Approve & schedule; Discard the ones you don't want." }), NOW, TZ);
     expect(d.title).toBe("Your edits are waiting in Review");
     expect(d.body).toContain("3 edits are waiting in Review");
     expect(d.why).toMatch(/only post after you approve/);
