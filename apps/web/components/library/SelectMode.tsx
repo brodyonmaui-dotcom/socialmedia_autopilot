@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, useTransition, type ReactNode } from "react";
 import { addToCalendarForm, moveFolderForm } from "../../app/library/form-actions.js";
@@ -82,20 +83,26 @@ export function SelectShell({ children, folders, canMove, back, doneHref, exampl
             {calendarLockNote(ids.length, locked) ? <p className="ds-helper">{calendarLockNote(ids.length, locked)}</p> : null}
           </div>
           {examplesView ? (
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={ids.length === 0 || unmarking}
-              onClick={() =>
-                unmark(async () => {
-                  const r = await unmarkExampleAction(ids);
-                  setExNote(r.ok ? unmarkedNote(r.unmarked) : r.reason);
-                  if (r.ok) router.refresh();
-                })
-              }
-            >
-              {unmarking ? "Working…" : "Not an example"}
-            </Button>
+            <>
+              {/* Re-marking replaces what an example teaches (markAsExample sets example_for again). */}
+              <Button variant="outline" size="sm" disabled={ids.length === 0} onClick={() => setDialog("example")}>
+                Change what it teaches…
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={ids.length === 0 || unmarking}
+                onClick={() =>
+                  unmark(async () => {
+                    const r = await unmarkExampleAction(ids);
+                    setExNote(r.ok ? unmarkedNote(r.unmarked) : r.reason);
+                    if (r.ok) router.refresh();
+                  })
+                }
+              >
+                {unmarking ? "Working…" : "Not an example"}
+              </Button>
+            </>
           ) : (
             <>
               {canMove ? (
@@ -121,9 +128,10 @@ export function SelectShell({ children, folders, canMove, back, doneHref, exampl
               </Button>
             </>
           )}
-          <a href={doneHref} className="inline-flex min-h-11 items-center px-2 text-[15px] font-semibold text-ds-muted hover:text-ds-text">
+          {/* next/link adds the /app basePath (a plain anchor left the app: Caddy's "not public" 404). */}
+          <Link href={doneHref} className="inline-flex min-h-11 items-center px-2 text-[15px] font-semibold text-ds-muted hover:text-ds-text">
             Done
-          </a>
+          </Link>
         </div>
       </div>
       {canMove ? <MoveDialog open={dialog === "move"} onClose={() => setDialog(null)} ids={ids} folders={folders} back={back} /> : null}

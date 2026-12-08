@@ -64,6 +64,23 @@ describe("the creator's split, settings gym_split (F33)", () => {
     expect(parseGymSplit({ split: [] })).toEqual({ ok: true, split: { split: [] } });
   });
 
+  it("2026-12-07: a day may carry its weekday and the creator's exercise names (trimmed, de-duplicated); null/empty ones are left out", () => {
+    const r = parseGymSplit({
+      split: [
+        { name: "Push", muscles: ["Chest"], weekday: "mon", exercises: [" Flat  Bench Press ", "Face Pulls", "face pulls"] },
+        { name: "Pull", muscles: ["Back"], weekday: null, exercises: [] },
+      ],
+    });
+    expect(r).toEqual({ ok: true, split: { split: [{ name: "Push", muscles: ["Chest"], weekday: "mon", exercises: ["Flat Bench Press", "Face Pulls"] }, { name: "Pull", muscles: ["Back"] }] } });
+    expect(parseGymSplit({ split: [{ name: "Push", muscles: ["Chest"], weekday: "monday" }] })).toEqual({ ok: false, error: "Day 1: pick a weekday from the list." });
+    const bad = (exercises: string[]) => parseGymSplit({ split: [{ name: "Push", muscles: ["Chest"], exercises }] });
+    expect(bad(["Bench Press 3x5"])).toMatchObject({ ok: true });
+    expect(bad(["Bench: heavy"])).toMatchObject({ ok: false, error: expect.stringMatching(/^Day 1: list up to 20 exercises/) });
+    expect(bad(["x".repeat(41)])).toMatchObject({ ok: false });
+    expect(bad(["Squats at the park"])).toMatchObject({ ok: false, error: expect.stringMatching(/no places/) });
+    expect(bad(Array.from({ length: 21 }, (_, i) => `Move ${i}`))).toMatchObject({ ok: false });
+  });
+
   it("refuses in plain words: too many days, empty or long names, places, unknown muscles", () => {
     const day = { name: "Push", muscles: ["Chest"] };
     expect(parseGymSplit({ split: Array(8).fill(day) })).toEqual({ ok: false, error: "Keep the split to 7 days or fewer." });

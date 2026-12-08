@@ -711,6 +711,7 @@ async function makeEdit(d: AutoEditDeps, job: Job, failed: (reason: string) => P
         rules,
         seed: job.seed,
         split: await getGymSplit(d.db),
+        timeZone: d.timeZone ?? (d.env ?? process.env).TZ_CREATOR,
         params: await getTemplateParams(d.db, "day-breakdown"),
       });
       const safe = plan.edl.texts.filter((t) => !lintText({ text: t.text.replace(/\n/g, " "), kind: "caption", blocklist: d.blocklist ?? [] }).issues.some((i) => i.rule.startsWith("privacy.")));
