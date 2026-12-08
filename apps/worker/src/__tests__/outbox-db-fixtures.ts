@@ -10,28 +10,8 @@ interface Queryable {
   query(sql: string, params?: unknown[]): Promise<{ rows: any[] }>;
 }
 
-/**
- * The file's own clip, found or created by a fixed content_hash (`test-<key>`), so re-runs reuse it.
- *
- * Why not "the oldest clip with an r2_key": the outbox's F26 duplicate check (duplicateHold → recentVideoUse) holds a
- * due post when the same clip already went out on that platform within 90 days, so a post another file published of a
- * shared clip holds this file's post. And a clip that went out is filed `posted` (migration 0019), after which no new
- * post of it can be scheduled (`clip-locked`); on an unseeded DB the oldest clip can even be another test's clip.
- *
- * Archived, like the F11 and duplicate-guard fixtures, so no library job or picker takes it; its file name is unique
- * (the duplicate check also matches by name). Healed to lifecycle `new`: a post an earlier run (or an earlier test in
- * this file) published left it `posted`. So call it AFTER rejecting the file's fixture rows, and before arming rows.
- * Armed rows must be pointed at it (`media_id`): rows reused from earlier runs may still name another clip.
- */
-export async function fixtureClip(db: Queryable, key: string): Promise<string> {
-  const hash = `test-${key}`;
-  const { rows } = await db.query(
-    `insert into media (content_hash, source_path, r2_key, duration_s, width, height, pillar, status) values ($1, $2, $3, 14, 1080, 1920, 'gym', 'archived')
-     on conflict (content_hash) do update set status = 'archived', lifecycle = 'new', lifecycle_at = now(), updated_at = now() returning id`,
-    [hash, `${hash}-fixture.mp4`, `library/${hash}.mp4`],
-  );
-  return rows[0].id as string;
-}
+/** The file's own clip: see packages/db/src/testing/fixture-clip.ts (shared with the web and script db tests). */
+export { fixtureClip } from "../../../../packages/db/src/testing/fixture-clip.js";
 
 /** Test-only advisory key ("7e57" + F13): never taken by the worker, only by tests that need the tick lock to themselves. */
 export const OUTBOX_TICK_SLOT_KEY = 0x7e570f13;

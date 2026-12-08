@@ -1,5 +1,6 @@
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { fixtureClip } from "../../../../../packages/db/src/testing/fixture-clip.js";
 import { planResetChecked } from "../ig-check.js";
 import { PgBatchStore } from "../pg-store.js";
 import { RESET_CHECKLIST } from "../reset.js";
@@ -10,7 +11,7 @@ import { planTransition, type ItemChange } from "../transitions.js";
  * F11 T2 against a real dev DB (DATABASE_URL). Same rules as pg-store.db.test.ts: a throwaway batch in a
  * far-future week (2099-02-02), fixtures found-or-created and put back into their starting state at the
  * start of each run, leftovers rejected at the end. Fixture alerts are marked pushed so the push job
- * never pages anyone. Nothing is ever deleted.
+ * never pages anyone. Nothing is ever deleted. Its own clip, so no other test file's posts of a shared clip can lock it.
  */
 const url = process.env.DATABASE_URL;
 const WEEK = "2099-02-02";
@@ -38,8 +39,6 @@ describe.skipIf(!url)("F11 reset / record-published (db)", () => {
     pool2 = new pg.Pool({ connectionString: url, max: 2 });
     store = new PgBatchStore(pool);
     store2 = new PgBatchStore(pool2);
-    const media = (await pool.query("select id from media where r2_key is not null order by created_at, id limit 1")).rows[0];
-    if (!media) throw new Error("seed the dev DB first (pnpm dev:seed): need media with an r2_key");
 
     sessionId = (
       await pool.query(
@@ -54,6 +53,8 @@ describe.skipIf(!url)("F11 reset / record-published (db)", () => {
     batchId = found?.id ?? (await pool.query("insert into batches (week_start, status) values ($1, 'draft') returning id", [WEEK])).rows[0].id;
     await pool.query("update batches set status = 'approved', approved_at = $2, updated_at = now() where id = $1", [batchId, now]);
     await pool.query("update batch_items set status = 'rejected', approved_at = null, approved_session = null where batch_id = $1", [batchId]);
+    // Its own clip (packages/db/src/testing/fixture-clip.ts), healed after the rejects above; reused rows are re-pointed at it.
+    const media = { id: await fixtureClip(pool, "f11-reset") };
 
     const fixture = async (platform: string, caption: string, status: string, at: string, postId: string | null, alertKind: string): Promise<string> => {
       const hit = (await pool.query("select id from batch_items where batch_id = $1 and platform = $2 and caption = $3 order by created_at, id limit 1", [batchId, platform, caption])).rows[0];
@@ -71,8 +72,8 @@ describe.skipIf(!url)("F11 reset / record-published (db)", () => {
       await pool.query(
         `update batch_items set status = $2, scheduled_for = $3, title = $4, trial = null, attempts = 4, last_error = 'gave up: test error',
                 next_attempt_at = null, platform_post_id = $5, platform_post_url = null,
-                approved_at = $6, approved_session = $7, updated_at = $6 where id = $1`,
-        [id, status, at, platform === "youtube" ? "Test title" : null, postId, now, sessionId],
+                approved_at = $6, approved_session = $7, updated_at = $6, media_id = $8 where id = $1`,
+        [id, status, at, platform === "youtube" ? "Test title" : null, postId, now, sessionId, media.id],
       );
       await pool.query(
         `insert into alerts (kind, batch_item_id, platform, message, pushed_at) values ($1, $2, $3, 'test alert', now())
