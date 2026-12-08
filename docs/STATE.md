@@ -2,7 +2,7 @@
 
 **2026-12-08: migration 0025 (next 0026): a post added for a clip at the very moment its last post goes out (or while it is filed away / marked as a style example) is refused with AP001 instead of sitting pending on a `posted` clip. `batch_items_lifecycle_after` re-runs the guard's check right after the clip's sync, under the clip lock; the lock is deliberately NOT in the BEFORE guard (it would come before the foreign-key checks and deadlock with addItem's `FOR UPDATE` on the week row: ~300 deadlocks per 1,500 writes in a local stress run). Apply after 0024 (`docs/runbooks/migrations.md`). This branch also carries 0024 (it was never merged to main). Known gap, app side: Mark as style example reads a clip's posts before it locks the clip, so a draft committed in between survives on the archived example (the outbox holds it).**
 
-**2026-12-07: migration 0024 (next 0025): the clip lifecycle trigger locks the clip row `FOR NO KEY UPDATE`, so two writes for one clip can't deadlock; apply any time after 0020 (`docs/runbooks/migrations.md`). Also: the handoff skip-race tests and the 0019 re-run test no longer flake each other.**
+**2026-12-07: migration 0024 (next 0025): the clip lifecycle trigger locks the clip row `FOR NO KEY UPDATE`, so two writes for one clip can't deadlock; **applied on the VPS 2026-12-08** (server-only steps in `docs/runbooks/migrations.md`). Also: the handoff skip-race tests and the 0019 re-run test no longer flake each other.**
 
 **2026-12-07: PR #42 = Library findability (search works and looks in every chip incl. upload file names, "Show it" on duplicate uploads, Recently added sections, Raw takes chip, bogus recording dates ignored) + My split v2: each day may carry its weekday and the creator's exercise names; "Paste your program" (Styles → Workout → My split) fills the form in the browser (split-import.ts: day names, weekdays, exercise names only; sets, reps, notes, warm-ups and cooldowns dropped; the pasted text is never sent). The editor uses them: matchSplitDay scores the day's exercises, the session's weekday (+0.2) and a clip name's day word (+0.3), so two leg days are told apart; labels use the creator's names (≤ 28 chars); the split breakdown picks one session per split day. Vocabulary +22 exercises (jumps, core, shoulder health). No migration (next 0024). Never commit the creator's real program: tests use made-up ones.**
 
@@ -25,7 +25,7 @@ Single-creator tool: phone-first dashboard + always-on worker that posts approve
 - Packages (`packages/*`): core (scheduler, outbox, lifecycle), adapters, db (migrations 0001-0024, next 0025), media, analytics, research, engagement.
 
 ## What's deployed
-VPS runs `main` (PR #29, migrations 0001-0014 applied; 0015 pending). **Worker is LIVE since 2026-11-19** (`DRY_RUN=false`, `WORKER_LIVE=1`); YouTube/TikTok confirmed posting through the outbox. Check anytime with `./infra/diagnose-posting.sh`.
+VPS runs `main` (DB: migrations 0001-0024 applied, checked 2026-12-08). **Worker is LIVE since 2026-11-19** (`DRY_RUN=false`, `WORKER_LIVE=1`); YouTube/TikTok confirmed posting through the outbox. Check anytime with `./infra/diagnose-posting.sh`.
 
 ## Platform status
 - Instagram: direct (Graph API). First real posts done 2026-11-12; trial reels refused (code 10 / 2207081), so regular reels with a flag.
