@@ -944,7 +944,7 @@ async function derivedOutputs(q: AutoEditDb, ids: string[]): Promise<string[]> {
 
 /**
  * Inside a transaction. Every post of the clips and of their derived renders is locked (`for update`, so the outbox
- * can't claim one meanwhile); a post already going out (publishing / unknown) refuses the whole mark in plain words.
+ * can't claim one meanwhile), then the clips (so no post can slip in between the read and the archive); a post already going out (publishing / unknown) refuses the whole mark in plain words.
  * Otherwise pending posts (draft / approved / queued / failed) are rejected with an event ("style-example" for the
  * clips, "contains-style-example" for the renders), the clips are marked and archived (posted stays posted, as
  * history), the renders are archived, and queued auto edits that would use the clips are stopped.
@@ -953,6 +953,22 @@ async function markExamplesTx(q: AutoEditDb, ids: string[], exampleFor: ExampleF
   const derived = await derivedOutputs(q, ids);
   const all = [...ids, ...derived];
   const { rows: items } = await q.query(`select id, media_id, status from batch_items where media_id = any($1::uuid[]) order by id for update`, [all]);
+  // Then the clips themselves, FOR NO KEY UPDATE (the lock the lifecycle trigger takes, 0024/0025), and only after
+  // their posts: every other writer locks a post first and reaches its clip through that trigger, so this order adds
+  // no deadlock. A post added before this lock was granted has committed by now (its trigger held the clip): read it
+  // here, or the read above would miss it and it would stay pending on the archived example. One added after it
+  // waits for this transaction and is then refused by 0025's re-check.
+  await q.query(`select id from media where id = any($1::uuid[]) order by id for no key update`, [all]);
+  const seen = (items as Array<{ id: string }>).map((r) => String(r.id));
+  const late = await q.query(`select id, media_id, status from batch_items where media_id = any($1::uuid[]) and not (id = any($2::uuid[])) order by id`, [all, seen]);
+  if (late.rows.length) {
+    // Locked without waiting: a writer holding one of these posts may itself be waiting for the clip lock held here.
+    const got = await q.query(`select id, media_id, status from batch_items where id = any($1::uuid[]) order by id for update skip locked`, [
+      (late.rows as Array<{ id: string }>).map((r) => String(r.id)),
+    ]);
+    if (got.rows.length !== late.rows.length) return { ok: false, error: "A post was just added for one of these clips. Try again in a moment." };
+    items.push(...got.rows);
+  }
   const going = (items as Array<{ media_id: string; status: string }>).find((r) => r.status === "publishing" || r.status === "unknown");
   if (going)
     return {
