@@ -284,11 +284,12 @@ describe.skipIf(!url)("F33 templates through the auto-edit job (db, fake storage
   }, 60_000);
 
   it("daily top-up: 1 day breakdown + 1 gym edit (another set than the day's), a split once a week; once a day", async () => {
-    // Two sets per exercise: a long one (the day breakdown's best set) and a short 4-rep one (gym-edit material).
+    // Two sets per exercise: a long one (the day breakdown's best set) and a shorter one (gym-edit material: 10 s of
+    // reps, enough for the 8 s floor; a 6.5 s set no longer qualifies, see templates.test.ts).
     const t0 = Date.parse("2032-05-12T08:00:00Z");
     const at = (k: number) => new Date(t0 + k * 60_000).toISOString();
     const exercises = ["squat", "leg-press", "romanian-deadlift", "leg-curl", "calf-raise", "hip-thrust"];
-    const fresh = exercises.flatMap((ex, k) => [setClip(600 + 2 * k, ex, at(2 * k), 14, { periodS: 1.5 }), setClip(601 + 2 * k, ex, at(2 * k + 1), 6.5, { periodS: 1.5 })]);
+    const fresh = exercises.flatMap((ex, k) => [setClip(600 + 2 * k, ex, at(2 * k), 14, { periodS: 1.5 }), setClip(601 + 2 * k, ex, at(2 * k + 1), 10, { periodS: 1.5 })]);
     const ids = await insertAll(fresh);
     const firstSets = ids.filter((_, i) => i % 2 === 0);
     const r = await runAutoEditPlanOnce(db, { onlyIds: ids, timeZone: "UTC", now: NOW, have: 0 });

@@ -97,7 +97,7 @@ plans a normal EDL, so Review, Redo, Discard and Studio keep working. Results la
 
 | Template | What it makes |
 |---|---|
-| **Gym edit** (`gym-edit`) | One clip, one continuous stretch of 4–10 clean reps, 8–12 s (cap 20), in on a rep start, out on a lockout. No speed change, no text (an optional small caps line). The sound's **drop** lands at ~35 % of the clip (measured once per sound, cached in `sounds.beat_drop`). Moody grade on by default. |
+| **Gym edit** (`gym-edit`) | One clip, one continuous stretch of 4–10 clean reps, 8–12 s (cap 20), in on a rep start, out on a lockout. **Never under 8 s or 4 reps** (2026-12-08; 0.5 s slack for the lockout): a shorter set is refused in plain words, and learned lengths can raise the floor but not lower it. No speed change, no text (an optional small caps line). The sound's **drop** lands at ~35 % of the clip (measured once per sound, cached in `sounds.beat_drop`). Moody grade on by default. |
 | **Day breakdown** (`day-breakdown`) | One session: a 3–4 s pose (or the hardest rep) under "<Day> Day" from frame 0, then one continuous 6–8 s set per exercise (4–7 exercises) labelled 0.3 s after each cut with the name and "S × R", an optional pose outro. 35–60 s. |
 | **Split breakdown** (`split-breakdown`) | The last 10 days' training days (3–6): "My N-Day Workout Split" over a 2-shot hook, then per day "Day N" + a white muscle pill, 2–5 flashes of 1.2–2 s, and a running "N – CHEST" tally (the day's real set counts). 25–32 s for 6 days. |
 | **Talking** (`talking`, yap / trading) | The whole take: dead air at the head and tail cut to ≤ 0.3 s, the voice polished (highpass ~80 Hz, gentle compression, −14 LUFS), an optional very quiet ambient bed from Sounds (−30 dB under the voice, ducked; default none). No other cuts. Optional hook text, off by default. Up to 3 minutes. |
@@ -222,6 +222,21 @@ The migration has to come first: the new worker and web read `auto_edits` and `m
 
 The top-up only counts the queue. It never schedules or approves anything.
 
+**Same set in two edits (2026-12-08):** the top-up gives tonight's gym edit another set than the one it expects the day
+breakdown to show, but that is a guess: every set of 8 s or more scores the same for a day shot and the pick among
+ties is seeded. So the day breakdown itself keeps off any clip a live gym edit (not failed, not discarded) shows, and
+uses it only when the exercise has no other set.
+
+**Sound for "Any sound" (2026-12-08, `packages/media/src/sound-pick.ts`):** no longer a blind random pick. It keeps to
+sounds long enough for the edit (gym edit 12 s, day breakdown 35 s, split 25 s; a shorter one would loop), never reuses
+the sound the last edit used while another is available, prefers sounds no recent edit used (the last 30 edits, Studio's
+included), and for a gym edit leans to a sound with a measured drop. A sound pinned on Styles is used as is. More
+sounds = more variety: with 5 sounds each comes back every 5th edit.
+
+**Review nudge (2026-12-08, `apps/worker/src/jobs/review-nudge.ts`):** daily at 09:41 creator-local, one
+`review-waiting` alert (pushed) when edits wait in Review ("3 edits are waiting in Review…"), or when none wait and
+nothing was made for 2 days. At most one a day; it never approves or makes anything. Needs `TZ_CREATOR` like the top-up.
+
 AI (Haiku 5.5) is used only with `ANTHROPIC_API_KEY`. It is used for:
 - "Tell it what to change",
 - the one-line description of a learned style,
@@ -262,6 +277,7 @@ With `auto_edit_min_queue` = 4 the top-up runs every night. Until clips are type
 | "Not enough footage left once the walking between machines is cut out…" (F31) | The same, for "less walking". |
 | "Every clip here is one you asked the editor to leave out" (F31) | All the request's clips are in the type's left-out list. Remove that rule on Styles, or pick other clips. |
 | "None of these clips has a clean set of at least 4 reps…" (F33 gym edit) | No 4+ rep stretch without walking/setup. Pick a clip with a full set. |
+| "The sets in these clips are too short for a gym edit…" (2026-12-08) | Every set is under ~8 s once cut on rep boundaries (e.g. 4 quick hyperextensions). Film a longer set, or use the clip in a day breakdown. |
 | "A day breakdown needs at least 4 different exercises…" / "Couldn't tell which exercises these clips show…" (F33) | Too few recognised exercises. With the AI key the labels come in the background; without it, name clips after the exercise. |
 | "A split breakdown needs at least 3 training days…" (F33) | Fewer than 3 sessions with 2+ recognised exercises in the clips. |
 | "This take runs m:ss, longer than the 3 minutes…" (F33 talking / overlay) | Trim it in Studio first. |

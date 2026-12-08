@@ -157,7 +157,11 @@ describe("template parameters (F33): bounded, defaults = the spec, the planners 
     expect(edl.texts[0]!.y).toBe(0.3);
     expect(edl.texts.slice(1).every((t) => t.y === 0.75)).toBe(true);
     for (const c of edl.clips.slice(1)) expect(c.outS - c.inS).toBeLessThanOrEqual(5.5 + 1e-6);
+    // Learned lengths move the gym edit within 8–20 s, never under the spec's 8 s floor (2026-12-08: a 6 s edit was
+    // useless); a range learned below it ends up as short as allowed.
     const g = planGymEdit({ clips: [setClip(50, "squat", "2026-11-30T15:00:00Z", 14).clip], options: DEFAULT_TEMPLATE_OPTIONS["gym-edit"], seed: 1, params: { lengthS: [5, 6], minReps: 3 } });
-    expect(g.edl.clips[0]!.outS - g.edl.clips[0]!.inS).toBeLessThanOrEqual(6 + 1e-6);
+    const d = g.edl.clips[0]!.outS - g.edl.clips[0]!.inS;
+    expect(d).toBeGreaterThanOrEqual(7.5);
+    expect(d).toBeLessThanOrEqual(8.5 + 1e-6);
   });
 });

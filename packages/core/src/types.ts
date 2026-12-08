@@ -101,6 +101,7 @@ export const ALERT_KINDS = [
   "trial-reels-ready", // F20-F: Instagram reached the follower minimum for trial reels; the toggle is in Settings (pushed, once)
   "duplicate-held", // F26 A: the outbox held an approved post because the same video already went out on that platform (pushed)
   "drafts-rolled", // F30: the hourly roll-past-drafts job moved unapproved drafts past their time to the next open slots; still drafts (page-only)
+  "review-waiting", // 2026-12-08: the morning review nudge: edits wait in Review, or nothing was made in 2 days (pushed, at most one a day)
 ] as const;
 
 /** F20-F: Instagram trial reels by default. Setting keys + defaults shared by the worker and Settings. */
@@ -129,6 +130,7 @@ export const PUSH_KINDS_DEFAULT: readonly AlertKind[] = [
   "batch-ready", // F14: at most one per Sunday run; "report-ready" stays page-only
   "trial-reels-ready", // F20-F: once, when Instagram first reaches the follower minimum
   "duplicate-held", // F26 A: one per held item (the alert dedupes per kind + item)
+  "review-waiting", // 2026-12-08: at most one a day, mid-morning creator-local
 ];
 
 /** Raised by the outbox for anything a human must look at. Delivered by an AlertSink (log, DB, push). */

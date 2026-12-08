@@ -1,4 +1,8 @@
-# State (read this instead of history; updated 2026-12-07)
+# State (read this instead of history; updated 2026-12-08)
+
+**2026-12-08: reels quality + flow (no migration): gym edits are never under 8 s / 4 reps (sets of 6–9 s used to make 5–7 s edits, some with 3 reps), the gym auto-pick uses the same floor; "Any sound" rotates (long enough for the edit, never the last edit's sound, least recently used first, a drop preferred for gym edits) instead of a blind random pick; a daily 09:41 `review-waiting` push says how many edits wait in Review (the `ready-for-approval` push had lost its writer in S1.5). `docs/runbooks/auto-edit.md`.**
+
+**2026-12-07: migration 0024 (next 0025): the clip lifecycle trigger locks the clip row `FOR NO KEY UPDATE`, so two writes for one clip can't deadlock; **applied on the VPS 2026-12-08** (server-only steps in `docs/runbooks/migrations.md`). Also: the handoff skip-race tests and the 0019 re-run test no longer flake each other.**
 
 **2026-12-07: PR #42 = Library findability (search works and looks in every chip incl. upload file names, "Show it" on duplicate uploads, Recently added sections, Raw takes chip, bogus recording dates ignored) + My split v2: each day may carry its weekday and the creator's exercise names; "Paste your program" (Styles → Workout → My split) fills the form in the browser (split-import.ts: day names, weekdays, exercise names only; sets, reps, notes, warm-ups and cooldowns dropped; the pasted text is never sent). The editor uses them: matchSplitDay scores the day's exercises, the session's weekday (+0.2) and a clip name's day word (+0.3), so two leg days are told apart; labels use the creator's names (≤ 28 chars); the split breakdown picks one session per split day. Vocabulary +22 exercises (jumps, core, shoulder health). No migration (next 0024). Never commit the creator's real program: tests use made-up ones.**
 
@@ -18,10 +22,10 @@ Single-creator tool: phone-first dashboard + always-on worker that posts approve
 - Web dashboard (`apps/web`, basePath `/app`): Home, Calendar (replaced Batches), Inbox (+DMs), Library, Research, Platforms (incl. Snapchat handoff), Alerts, Notifications, Settings, passkey login.
 - Worker jobs (`apps/worker/src/jobs`): health, outbox-tick, token-health, account-ingest, research-refresh, alert-push, weekly-draft (Sun 18:00 local: tops up next week, 1 library clip/uncovered day to IG+YT+TikTok, empty captions, `batch-ready` push), studio-render, engagement poll/triage/send, dm-poll.
 - S1.5 prune batch A removed: reel maker, Touch-up, Analytics pages + hourly analytics-ingest, laptop ingest (`tools/ingest-agent`, `/post-ready`), weekly report, `schedule-batch` / `schedule-catchup` / `find-duplicates` / night report scripts, redirect stubs (`/batches`, `/more`, `/handoff`). Sounds moved to `/studio/sounds`.
-- Packages (`packages/*`): core (scheduler, outbox, lifecycle), adapters, db (migrations 0001-0019, next 0020), media, analytics, research, engagement.
+- Packages (`packages/*`): core (scheduler, outbox, lifecycle), adapters, db (migrations 0001-0024, next 0025), media, analytics, research, engagement.
 
 ## What's deployed
-VPS runs `main` (PR #29, migrations 0001-0014 applied; 0015 pending). **Worker is LIVE since 2026-11-19** (`DRY_RUN=false`, `WORKER_LIVE=1`); YouTube/TikTok confirmed posting through the outbox. Check anytime with `./infra/diagnose-posting.sh`.
+VPS runs `main` (DB: migrations 0001-0024 applied, checked 2026-12-08). **Worker is LIVE since 2026-11-19** (`DRY_RUN=false`, `WORKER_LIVE=1`); YouTube/TikTok confirmed posting through the outbox. Check anytime with `./infra/diagnose-posting.sh`.
 
 ## Platform status
 - Instagram: direct (Graph API). First real posts done 2026-11-12; trial reels refused (code 10 / 2207081), so regular reels with a flag.

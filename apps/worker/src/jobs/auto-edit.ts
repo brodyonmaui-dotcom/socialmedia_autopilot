@@ -90,7 +90,6 @@ import {
   queueAutoPick,
   runEdl,
   runQa,
-  seededRandom,
   sha256File,
   styleDiff,
   styleOrDefault,
@@ -112,6 +111,9 @@ import {
   type VisionFrame,
   type VisionFrameImage,
   type VisionLabels,
+  pickSound,
+  soundNeedFor,
+  type SoundPickInput,
 } from "@autopilot/media";
 import { describeLearnedStyle, labelVisionFrames, lintText, readFrameTexts, type StyleAiDeps } from "@autopilot/research";
 import { QUEUES } from "../queue.js";
@@ -495,8 +497,26 @@ async function recentHooks(db: Queryable): Promise<string[]> {
   return (rows as Array<{ t: string | null }>).map((r) => r.t ?? "").filter(Boolean);
 }
 
-/** The bed for this edit: the style's (or template's) sound, or (library + no sound chosen) one of Sounds picked by the seed. */
-async function resolveSound(db: Queryable, music: StyleMusic, seed: number): Promise<{ id: string; r2_key: string; duration_s: unknown; beats: unknown; beat_drop: unknown } | null> {
+/** How many recent edits (auto and Studio) the "Any sound" rotation looks back over. */
+export const SOUND_ROTATION_LOOKBACK = 30;
+
+/**
+ * The bed for this edit: the style's (or template's) pinned sound, or (library + "Any sound") one of Sounds chosen by
+ * pickSound: long enough for the edit, rotating away from the sounds recent edits used, leaning to the template's need
+ * (2026-12-08; it used to be a blind seeded pick, so one song could repeat and a short one loop).
+ */
+/** A sound's cached drop as pickSound reads it: true/false once measured (t null = no clear drop), null = not yet. */
+function dropOf(v: unknown): boolean | null {
+  const d = asSoundDrop(v);
+  return d ? d.t != null : null;
+}
+
+export async function resolveSound(
+  db: Queryable,
+  music: StyleMusic,
+  seed: number,
+  need: Pick<SoundPickInput, "needS" | "want"> = {},
+): Promise<{ id: string; r2_key: string; duration_s: unknown; beats: unknown; beat_drop: unknown } | null> {
   if (music.mode !== "library") return null;
   if (music.soundId) {
     const { rows } = await db.query(`select id, r2_key, duration_s, beats, beat_drop from sounds where id = $1 and archived_at is null`, [music.soundId]);
@@ -504,7 +524,18 @@ async function resolveSound(db: Queryable, music: StyleMusic, seed: number): Pro
   }
   const { rows } = await db.query(`select id, r2_key, duration_s, beats, beat_drop from sounds where archived_at is null order by created_at, id`);
   if (!rows.length) return null;
-  return rows[Math.floor(seededRandom(seed ^ 0x5eed)() * rows.length)]!;
+  const used = await db.query(`select sound_id from media_edits where sound_id is not null order by requested_at desc limit $1`, [SOUND_ROTATION_LOOKBACK]);
+  const all = rows as Array<{ id: string; r2_key: string; duration_s: unknown; beats: unknown; beat_drop: unknown }>;
+  const id = pickSound({
+    sounds: all.map((r) => {
+      const d = Number(r.duration_s);
+      return { id: String(r.id), durationS: r.duration_s != null && Number.isFinite(d) && d > 0 ? d : null, hasDrop: dropOf(r.beat_drop), beats: asBeatGrid(r.beats)?.beats.length ?? null };
+    }),
+    recent: (used.rows as Array<{ sound_id: unknown }>).map((r) => String(r.sound_id)),
+    ...need,
+    seed,
+  });
+  return all.find((r) => String(r.id) === id) ?? null;
 }
 
 type TxDb = Queryable & { connect?: () => Promise<Queryable & { release(): void }>; release?: () => void };
@@ -671,7 +702,7 @@ async function makeEdit(d: AutoEditDeps, job: Job, failed: (reason: string) => P
         : options
           ? options.music
           : style.music;
-    const sound = await resolveSound(d.db, music, job.seed);
+    const sound = await resolveSound(d.db, music, job.seed, soundNeedFor(template, { beatSync: !gym && style.beatSync }));
     let soundPath: string | undefined;
     let beats: number[] | null = null;
     if (sound) {
@@ -736,8 +767,20 @@ async function makeEdit(d: AutoEditDeps, job: Job, failed: (reason: string) => P
         const free = clips.filter((c) => !heldIds.has(c.mediaId));
         if (free.length && free.length < clips.length) pick = free;
       }
+      // A day breakdown keeps off the sets a live gym edit shows (the top-up gives tonight's gym edit another set than
+      // the one it expects the day to use, but the plan's pick among equally good sets is seeded, so only it can tell).
+      let avoidClips: string[] = [];
+      if (gym === "day-breakdown") {
+        const { rows: shown } = await d.db.query(
+          `select distinct unnest(a.source_ids)::text as id from auto_edits a left join media r on r.id = a.result_media_id
+            where a.id <> $1 and a.template = 'gym-edit' and a.source_ids && $2::uuid[] and a.status <> 'failed' and (r.id is null or r.lifecycle <> 'archived')`,
+          [job.id, clips.map((c) => c.mediaId)],
+        );
+        avoidClips = (shown as Array<{ id: string }>).map((x) => x.id);
+      }
       const planInput = {
         options,
+        avoidClips,
         params: await getTemplateParams(d.db, gym),
         soundId: sound ? String(sound.id) : null,
         rules,

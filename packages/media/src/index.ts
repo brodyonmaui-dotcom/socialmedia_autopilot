@@ -31,5 +31,6 @@ export * from "./drop.js";
 export * from "./template-settings.js";
 export * from "./templates.js";
 export * from "./templates-pick.js";
+export * from "./sound-pick.js";
 export * from "./template-learn.js";
 export * from "./silence.js";

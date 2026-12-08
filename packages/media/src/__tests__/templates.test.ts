@@ -88,6 +88,67 @@ describe("gym edit (F33)", () => {
     expect(() => planGymEdit({ clips: clips([walking, short]), options: opts("gym-edit"), seed: 1 })).toThrow(/clean set of at least 4 reps/);
   });
 
+  // 2026-12-08: the creator got a 6 s gym edit (a few quick hyperextensions + a song). Sets of about 6–9 s used to give
+  // 5–7 s edits, some with 3 reps: whole reps were counted down to fit the set and nothing checked the result.
+  const quick = (n: number, repsS: number, periodS: number) =>
+    fixtureClip(n, [["walk", 3], ["reps", repsS], ["walk", 3]], { exercise: "back-extension", at: "2026-11-30T15:00:00Z", periodS, seed: n });
+
+  it("never under 8 s (7.5 with slack) nor under 4 reps, at any tempo: a short set fails in plain words instead", () => {
+    let made = 0;
+    let refused = 0;
+    for (const P of [1.2, 1.5, 1.8, 2, 2.4]) {
+      for (const repsS of [6, 7, 8, 9, 10]) {
+        const c = quick(90, repsS, P);
+        for (let seed = 1; seed <= 6; seed++) {
+          let r: ReturnType<typeof planGymEdit>;
+          try {
+            r = planGymEdit({ clips: [c.clip], options: opts("gym-edit"), soundId: SOUND, seed });
+          } catch (err) {
+            expect((err as Error).message, `P=${P} ${repsS}s`).toMatch(/about 8 seconds/);
+            refused++;
+            continue;
+          }
+          made++;
+          expect(outputDuration(r.edl), `P=${P} ${repsS}s seed ${seed}`).toBeGreaterThanOrEqual(7.5);
+          expect(r.info.reps!, `P=${P} ${repsS}s seed ${seed}`).toBeGreaterThanOrEqual(4);
+          expectNoWalking(r.edl, [c]);
+        }
+      }
+    }
+    // Both happen across these shapes: long-enough sets still make edits, short ones are refused.
+    expect(made).toBeGreaterThan(0);
+    expect(refused).toBeGreaterThan(0);
+  });
+
+  it("a short set never wins over a full one, whatever the seed (the old pick could land on either)", () => {
+    const short = quick(91, 7, 1.5);
+    const full = quick(92, 12, 2);
+    for (let seed = 1; seed <= 25; seed++) {
+      const { edl } = planGymEdit({ clips: [short.clip, full.clip], options: opts("gym-edit"), soundId: SOUND, seed });
+      expect(edl.clips[0]!.mediaId, `seed ${seed}`).toBe(full.clip.mediaId);
+      expect(outputDuration(edl), `seed ${seed}`).toBeGreaterThanOrEqual(7.5);
+    }
+  });
+
+  it("learned settings can't take it under 8 s: lengthS [5, 9] learned from short examples still gives ≥ 7.5 s or a plain refusal", () => {
+    let made = 0;
+    for (const [repsS, P] of [[7, 1.5], [8, 1.5], [8, 1.2], [9.5, 1.5], [10, 2]] as const) {
+      const c = quick(95, repsS, P);
+      for (let seed = 1; seed <= 6; seed++) {
+        let r: ReturnType<typeof planGymEdit>;
+        try {
+          r = planGymEdit({ clips: [c.clip], options: opts("gym-edit"), params: { lengthS: [5, 9] }, soundId: SOUND, seed });
+        } catch (err) {
+          expect((err as Error).message).toMatch(/about 8 seconds/);
+          continue;
+        }
+        expect(outputDuration(r.edl), `${repsS}s P=${P} seed ${seed}`).toBeGreaterThanOrEqual(7.5);
+        made++;
+      }
+    }
+    expect(made).toBeGreaterThan(0);
+  });
+
   it("the editor's left-out clips are respected; a redo seed varies within the best sets", () => {
     const longer = setClip(52, "leg-press", "2026-11-30T15:02:00Z", 11);
     const a = planGymEdit({ clips: clips([squat, press, longer]), options: opts("gym-edit"), seed: 1, rules: { avoidSourceIds: [uuid(50)] } });
@@ -244,6 +305,30 @@ describe("the creator's split with weekdays and exercise names (2026-12-07)", ()
     expect(b.edl.texts.some((t) => t.text.startsWith("Triceps Pushdown"))).toBe(true); // Heavy Push's own name for it
     // No split: the vocabulary's names, as before.
     expect(planDayBreakdown({ clips: clips(monday), options: opts("day-breakdown"), seed: 1 }).edl.texts.some((t) => t.text.startsWith("Rope"))).toBe(false);
+  });
+
+  it("keeps off the sets a live gym edit shows (avoidClips), whatever the seed; an exercise with no other set keeps it", () => {
+    // Each exercise has a 14 s and a 10 s set. Both tie for the day's shot (length counts up to 8 s), so the top-up's
+    // guess of the day's set can miss and tonight's gym edit could show the same set; avoidClips gives the plan the last word.
+    const t0 = Date.parse("2026-12-02T15:00:00Z");
+    const at = (k: number) => new Date(t0 + k * 60_000).toISOString();
+    const exs = ["squat", "leg-press", "romanian-deadlift", "leg-curl", "calf-raise"];
+    const day = exs.flatMap((ex, k) => [setClip(700 + 2 * k, ex, at(2 * k), 14, { periodS: 1.5 }), setClip(701 + 2 * k, ex, at(2 * k + 1), 10, { periodS: 1.5 })]);
+    const second = day.filter((_, i) => i % 2 === 1).map((x) => x.clip.mediaId);
+    let tookSecond = 0;
+    for (let seed = 1; seed <= 12; seed++) {
+      const plain = planDayBreakdown({ clips: clips(day), options: opts("day-breakdown"), seed });
+      if (plain.edl.clips.some((c) => second.includes(c.mediaId))) tookSecond++;
+      const kept = planDayBreakdown({ clips: clips(day), options: opts("day-breakdown"), seed, avoidClips: second });
+      expect(kept.edl.clips.filter((c) => second.includes(c.mediaId)).map((c) => n(c.mediaId)), `seed ${seed}`).toEqual([]);
+      expect(kept.info.exercises).toHaveLength(exs.length);
+    }
+    expect(tookSecond).toBeGreaterThan(0); // without it the plan does show the 10 s sets
+    // Both squat sets are shown elsewhere: the day still shows squats (one of them) rather than drop the exercise.
+    const squats = day.slice(0, 2).map((x) => x.clip.mediaId);
+    const both = planDayBreakdown({ clips: clips(day), options: opts("day-breakdown"), seed: 1, avoidClips: squats });
+    expect(both.edl.clips.some((c) => squats.includes(c.mediaId))).toBe(true);
+    expect((both.info.exercises ?? []).map((x) => x.name)).toContain("Squat");
   });
 
   it("dayNameFor / sessionHints / labelNamer: a clip name's day word and the creator's names, pure", () => {
