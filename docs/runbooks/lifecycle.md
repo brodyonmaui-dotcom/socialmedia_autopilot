@@ -22,9 +22,9 @@ Every clip in the library now knows two things the app used to guess:
 - **A failed or unknown post keeps the clip scheduled** until you retry or reject it.
 - **"Already posted on <Platform>: drop it"** counts as gone out: with nothing else pending, the clip becomes `posted`.
 - **Rejecting every post of a clip sends it back to `new`** (Sort your library), never straight back to ready.
-- The outbox also holds (with an alert) any due post whose clip is locked. That can only happen after a hand edit of the database.
+- The outbox also holds (with an alert) any due post whose clip is locked. That happens after a hand edit of the database, or, rarely, when a post is added for a clip at the very moment its last post goes out (the guard checks before the clip turns `posted`).
 
-The rules live in `packages/core/src/lifecycle.ts` (pure, tested) and `packages/db/migrations/0019_lifecycle.sql` (triggers); `packages/db/src/__tests__/lifecycle.db.test.ts` checks that both agree.
+The rules live in `packages/core/src/lifecycle.ts` (pure, tested) and `packages/db/migrations/0019_lifecycle.sql` (triggers); `packages/db/src/__tests__/lifecycle.db.test.ts` checks that both agree. `media_lifecycle_sync` was replaced twice since: 0020 (auto-edit sources become used) and 0024 (it locks the clip row `FOR NO KEY UPDATE`, so two writes for one clip can't deadlock).
 
 ## Applying 0019
 Additive: new columns with defaults, the `media_analysis` table (S2), functions and triggers. Re-running it is safe.
