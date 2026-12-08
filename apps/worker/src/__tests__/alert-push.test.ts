@@ -343,9 +343,10 @@ describe("job registration", () => {
 
   it("by default exactly the approved kinds are pushable; every other declared kind is page-only", () => {
     const pushable = ALERT_KINDS.filter((k) => isPushable({ kind: k, created_at: NOW, pushed_at: null, acknowledged_at: null }, cfg(), NOW));
-    expect(new Set(pushable)).toEqual(new Set(["engagement-kill", "unknown-outcome", "final-failure", "token-health", "auth", "ready-for-approval", "reply-ready", "auto-scheduled", "batch-ready", "trial-reels-ready", "duplicate-held"]));
+    expect(new Set(pushable)).toEqual(new Set(["engagement-kill", "unknown-outcome", "final-failure", "token-health", "auth", "ready-for-approval", "reply-ready", "auto-scheduled", "batch-ready", "trial-reels-ready", "duplicate-held", "review-waiting"]));
     expect(ALERT_KINDS).toContain("missed-slot"); // F18: declared, page-only
     expect(ALERT_KINDS).toContain("drafts-rolled"); // F30: declared, page-only (an hourly job must not buzz the phone)
+    // 2026-12-08: the review nudge pushes, but only once a day and mid-morning (review-nudge.ts), never from the 03:30 top-up.
   });
 });
 

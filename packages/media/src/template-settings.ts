@@ -380,7 +380,8 @@ export const DEFAULT_TEMPLATE_PARAMS: { [T in LearnableTemplate]: TemplateParams
 
 /** [min, max] per parameter (ranges: both ends inside, low ≤ high). */
 export const TEMPLATE_PARAM_BOUNDS: { [T in LearnableTemplate]: Record<keyof TemplateParamsMap[T], [number, number]> } = {
-  "gym-edit": { lengthS: [5, 20], capS: [8, 30], minReps: [2, 8], maxReps: [4, 16], dropAt: [0.2, 0.5] },
+  // lengthS from 8: the planner's floor (GYM_EDIT.minS in templates.ts), so Styles never shows a length it won't make.
+  "gym-edit": { lengthS: [8, 20], capS: [8, 30], minReps: [2, 8], maxReps: [4, 16], dropAt: [0.2, 0.5] },
   "day-breakdown": { shotS: [3, 10], minShotS: [3, 6], hookS: [2, 5], outroS: [2, 6], lengthS: [20, 90], labelDelayS: [0, 1], titleY: [0.15, 0.6], labelY: [0.6, 0.85], overlayTitleMaxS: [2, 8] },
   "split-breakdown": { flashS: [0.6, 3], hookShotS: [0.8, 2.5], perDayS: [2.5, 8], lastS: [1, 3], capS: [15, 60], titleY: [0.12, 0.4], headerY: [0.12, 0.35], tallyY0: [0.6, 0.8] },
   talking: { keepSilenceS: [0, 0.3] },
