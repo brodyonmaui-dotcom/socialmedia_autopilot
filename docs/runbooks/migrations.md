@@ -5,7 +5,11 @@
 - Each file runs in **one transaction** with its `schema_migrations` insert. A failure rolls that file back and stops; files before it stay applied.
 - Nothing runs migrations automatically: not the worker, not `web`, not deploy.
 
-## Now pending: 0005 (if not yet applied), 0006
+**VPS status (checked 2026-12-08):** 0001-0024 applied, nothing pending.
+
+## Per-file notes
+A **pending** label below is from when that note was written; see the status line above.
+
 - `0005_outbox.sql` (F1, PR #9): `batch_items.next_attempt_at`, the `alerts` table, `settings.cadence`. Check with `select id from schema_migrations order by id;`; the runner skips it if it's already there.
 - `0006_auth_approval.sql` (F2): passkey/session/enrol-code/challenge/failure tables; `approved_at` on `batches` and `batch_items`; `batch_item_events` audit table; `scheduled_for` becomes nullable; a CHECK on `batch_items.status` (adds `rejected`).
   - **Order:** merge the F2 PR → back up → migrate → *then* `docker compose up -d --build`. The new worker only fires items with `approved_at` set in an `approved` batch.
@@ -21,10 +25,33 @@
 
 - `0021_ig_catchup.sql` (F28, Instagram catch-up) **pending**: two nullable columns on `media` (`source`, `ig_media_id` + a unique index) and a guard trigger that refuses any pending Instagram post for a clip that came from an Instagram reel (SQLSTATE AP001, like 0019). Additive only, re-running is safe. **Order:** back up → migrate → *then* deploy (the catch-up job writes the new columns). Nothing runs until you set the probe flag: [catchup.md](catchup.md).
 
-- `0024_lifecycle_lock.sql` (lifecycle trigger lock) **pending**: replaces one function, `media_lifecycle_sync`, changing only how it locks the clip row (`FOR NO KEY UPDATE` instead of `FOR UPDATE`). Two transactions writing posts for the same clip at once could deadlock, and Postgres then aborted one of the writes. No table or data changes, no table locks; re-running it is safe. **Order:** any time after 0020 (back up → migrate); no code depends on it, so before or after a deploy both work. Expect `applied: 0024_lifecycle_lock.sql` (after any earlier pending files). A hand re-run of 0019 or 0020 puts the old lock back: re-run 0024 after them.
+- `0024_lifecycle_lock.sql` (lifecycle trigger lock) **applied on the VPS 2026-12-08** with the server-only steps below: replaces one function, `media_lifecycle_sync`, changing only how it locks the clip row (`FOR NO KEY UPDATE` instead of `FOR UPDATE`). Two transactions writing posts for the same clip at once could deadlock, and Postgres then aborted one of the writes. No table or data changes, no table locks; re-running it is safe. **Order:** any time after 0020 (back up → migrate); no code depends on it, so before or after a deploy both work. A hand re-run of 0019 or 0020 puts the old lock back: re-run 0024 after them.
+
+## Steps (server only: one file, no laptop setup)
+Proven 2026-12-08 with 0024. The laptop needs only `ssh autopilot`: no Node, pnpm, `.env` or tunnel. The server reads the file from git at a pinned commit, and the `db` container's `psql` runs it plus its `schema_migrations` row in **one transaction**, which is exactly what the runner does for that file (the row's id is the filename, so the CLI skips the file later). Unlike the CLI it applies only the file you name, so another pending file with its own deploy steps isn't swept up.
+
+The commands are written for Windows PowerShell. The outer `'…'` is PowerShell's; each `''` inside becomes one `'` on the server; SQL text uses `$m$…$m$` dollar quotes, so no `"` is needed (Windows PowerShell 5.1 mangles `"` inside arguments to programs like `ssh`). From a bash shell, write each `''` as `'\''`.
+
+1. **Back up first**: step 1 of the laptop route below (that command works in both shells).
+2. **Check** (changes nothing): the file's prerequisites are listed and the file itself isn't.
+   ```powershell
+   ssh autopilot 'cd /opt/autopilot/infra && docker compose exec -T db psql -U autopilot -d autopilot -At -c ''select id from schema_migrations order by id'''
+   ```
+3. **Apply** **[changes state]**. Replace `<branch>` with the branch that has the file, `<rev>` with that commit's id (12+ characters) and `<file>` (twice) with the filename. If the file is already on the VPS's `main`, drop `git fetch -q origin <branch> && ` and use `HEAD` for `<rev>`.
+   ```powershell
+   ssh autopilot 'cd /opt/autopilot/infra && git fetch -q origin <branch> && git cat-file -e <rev>:packages/db/migrations/<file> && git show <rev>:packages/db/migrations/<file> | docker compose exec -T db psql -U autopilot -d autopilot -v ON_ERROR_STOP=1 -1 -f - -c ''insert into schema_migrations (id) values ($m$<file>$m$)'''
+   ```
+   Expect the file's command tags (0024: `CREATE FUNCTION`), then `INSERT 0 1`.
+   - `git fetch` only downloads: the checked-out `main` that the containers run is untouched.
+   - `git cat-file -e` stops the line before `psql` if the commit or file isn't there; otherwise `psql` would get an empty file and record the row for nothing.
+   - `-1` with `ON_ERROR_STOP=1` rolls back the file **and** the row on any error. So `ERROR: duplicate key … schema_migrations_pkey` means it was already applied and nothing changed.
+4. **Check that it took** (changes nothing). For 0024 this printed `t`:
+   ```powershell
+   ssh autopilot 'cd /opt/autopilot/infra && docker compose exec -T db psql -U autopilot -d autopilot -At -c ''select prosrc ~* $q$for no key update$q$ from pg_proc where proname = $q$media_lifecycle_sync$q$'''
+   ```
 
 ## Steps (from the laptop, through the SSH tunnel)
-This is the route proven on 2026-11-11: the laptop's `.env` `DATABASE_URL` points at local port 5433, forwarded to the VPS loopback Postgres.
+This is the route proven on 2026-11-11 (it needs Node, the repo's `node_modules` and a `.env` on the laptop): the laptop's `.env` `DATABASE_URL` points at local port 5433, forwarded to the VPS loopback Postgres.
 
 1. **Back up first** **[changes state: writes one object to the R2 backups bucket]**
    ```sh

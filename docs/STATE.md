@@ -1,6 +1,6 @@
-# State (read this instead of history; updated 2026-12-07)
+# State (read this instead of history; updated 2026-12-08)
 
-**2026-12-07: migration 0024 (next 0025): the clip lifecycle trigger locks the clip row `FOR NO KEY UPDATE`, so two writes for one clip can't deadlock; apply any time after 0020 (`docs/runbooks/migrations.md`). Also: the handoff skip-race tests and the 0019 re-run test no longer flake each other.**
+**2026-12-07: migration 0024 (next 0025): the clip lifecycle trigger locks the clip row `FOR NO KEY UPDATE`, so two writes for one clip can't deadlock; **applied on the VPS 2026-12-08** (server-only steps in `docs/runbooks/migrations.md`). Also: the handoff skip-race tests and the 0019 re-run test no longer flake each other.**
 
 **2026-12-04: next PR = F33 (`docs/design/F33.md`): templates learned from example videos — split breakdown, day breakdown (+ overlay mode for finished full logs), gym edit, talking (yap/trading); exercise vocabulary + vision v2 (posing), rep count, drop detection, grade; template params learned from style examples; style examples (other creators' videos) locked from posting, Studio and every picker; recency first. Also the 👍 reply allowlist for compliment/emoji-only comments. Migration 0023 (next 0024), with a one-time data step. Deploy: `docs/runbooks/auto-edit.md` → Deploy (F33).**
 
@@ -21,7 +21,7 @@ Single-creator tool: phone-first dashboard + always-on worker that posts approve
 - Packages (`packages/*`): core (scheduler, outbox, lifecycle), adapters, db (migrations 0001-0024, next 0025), media, analytics, research, engagement.
 
 ## What's deployed
-VPS runs `main` (PR #29, migrations 0001-0014 applied; 0015 pending). **Worker is LIVE since 2026-11-19** (`DRY_RUN=false`, `WORKER_LIVE=1`); YouTube/TikTok confirmed posting through the outbox. Check anytime with `./infra/diagnose-posting.sh`.
+VPS runs `main` (DB: migrations 0001-0024 applied, checked 2026-12-08). **Worker is LIVE since 2026-11-19** (`DRY_RUN=false`, `WORKER_LIVE=1`); YouTube/TikTok confirmed posting through the outbox. Check anytime with `./infra/diagnose-posting.sh`.
 
 ## Platform status
 - Instagram: direct (Graph API). First real posts done 2026-11-12; trial reels refused (code 10 / 2207081), so regular reels with a flag.
