@@ -5,6 +5,7 @@ import type { OutboxPost, PlatformAdapter, PublishResult } from "@autopilot/core
 import { runOutboxWith, type OutboxConfig, type OutboxPool } from "../jobs/outbox.js";
 import { registerOutboxJob } from "../jobs/register-outbox.js";
 import { WORKER_STATUS_KEY, startupStatus, writeWorkerStatus, type HeartbeatInfo } from "../jobs/heartbeat.js";
+import { fixtureClip } from "./outbox-db-fixtures.js";
 
 /**
  * F18 I1: settings.worker_status is upserted at startup and after every outbox tick, and the
@@ -14,6 +15,8 @@ import { WORKER_STATUS_KEY, startupStatus, writeWorkerStatus, type HeartbeatInfo
  * drops every outbox row except this test's fixtures, the fake adapter fails the test if handed another
  * row. Fixtures live in a far-future week (2099-07-06, no other test uses it) and are rejected at the end;
  * their alerts are acknowledged (never deleted). A pre-existing worker_status value is put back afterwards.
+ * The fixtures use this file's own clip (fixtureClip), so no other file's post of a shared clip makes the duplicate
+ * check hold them. The ticks run on a pool without connect(), so they never take the real tick lock.
  */
 const url = process.env.DATABASE_URL;
 const WEEK = "2099-07-06";
@@ -45,10 +48,11 @@ describe.skipIf(!url)("worker heartbeat + missed-slot guard (db)", () => {
     const id: string =
       hit?.id ??
       (await pool.query("insert into batch_items (batch_id, media_id, platform, caption, scheduled_for) values ($1, $2, 'instagram', $3, $4) returning id", [batchId, mediaId, caption, at])).rows[0].id;
+    // media_id too: a row reused from an earlier run may still name the clip it had then.
     await pool.query(
-      `update batch_items set status = 'approved', scheduled_for = $2, trial = null, attempts = 0, last_error = null, next_attempt_at = null,
+      `update batch_items set status = 'approved', scheduled_for = $2, media_id = $3, trial = null, attempts = 0, last_error = null, next_attempt_at = null,
               platform_post_id = null, platform_post_url = null, approved_at = now(), approved_session = null, updated_at = now() where id = $1`,
-      [id, at],
+      [id, at, mediaId],
     );
     await pool.query("update alerts set acknowledged_at = now() where acknowledged_at is null and batch_item_id = $1", [id]);
     return id;
@@ -58,13 +62,11 @@ describe.skipIf(!url)("worker heartbeat + missed-slot guard (db)", () => {
     pool = new pg.Pool({ connectionString: url, max: 3 });
     const prev = (await pool.query("select value from settings where key = $1", [WORKER_STATUS_KEY])).rows[0];
     previous = prev && !String(prev.value?.lastTickAt ?? "").startsWith("2099-") ? prev : undefined; // never "restore" a leftover fixture
-    const media = (await pool.query("select id from media where r2_key is not null order by created_at, id limit 1")).rows[0];
-    if (!media) throw new Error("seed the dev DB first (pnpm dev:seed): need media with an r2_key");
-    mediaId = media.id;
     const found = (await pool.query("select id from batches where week_start = $1 order by created_at, id limit 1", [WEEK])).rows[0];
     batchId = found?.id ?? (await pool.query("insert into batches (week_start, status) values ($1, 'draft') returning id", [WEEK])).rows[0].id;
     await pool.query("update batch_items set status = 'rejected', approved_at = null, approved_session = null where batch_id = $1", [batchId]);
     await pool.query("update batches set status = 'approved', approved_at = now(), updated_at = now() where id = $1", [batchId]);
+    mediaId = await fixtureClip(pool, "heartbeat"); // after the reject, so the clip is healed with nothing of it pending
   });
 
   afterAll(async () => {

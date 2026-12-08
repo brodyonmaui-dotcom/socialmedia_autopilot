@@ -2,6 +2,7 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { OutboxPost } from "@autopilot/core";
 import { PgOutboxStore } from "../jobs/outbox.js";
+import { fixtureClip } from "./outbox-db-fixtures.js";
 
 /**
  * Audit fixes on PgOutboxStore against the dev DB:
@@ -9,6 +10,8 @@ import { PgOutboxStore } from "../jobs/outbox.js";
  *  #1b knownPlatformPostIds: other rows' platform ids near the post, never the post's own.
  *  #4 claim persists the Settings default trial onto the row.
  * Fixtures live in a far-future week (2099-05-04) and are rejected afterwards; alerts are acknowledged, never deleted.
+ * They use this file's own clip (fixtureClip): the row claimed below is 'publishing' (went out) until afterAll, and on
+ * a clip shared with other files that would make the duplicate check hold their posts within 90 days.
  */
 const url = process.env.DATABASE_URL;
 const WEEK = "2099-05-04";
@@ -22,13 +25,12 @@ describe.skipIf(!url)("PgOutboxStore audit fixes (db)", () => {
 
   beforeAll(async () => {
     pool = new pg.Pool({ connectionString: url, max: 2 });
-    const media = (await pool.query("select id from media where r2_key is not null order by created_at, id limit 1")).rows[0];
-    if (!media) throw new Error("seed the dev DB first (pnpm dev:seed): need media with an r2_key");
     const found = (await pool.query("select id from batches where week_start = $1 order by created_at, id limit 1", [WEEK])).rows[0];
     batchId = found?.id ?? (await pool.query("insert into batches (week_start, status) values ($1, 'draft') returning id", [WEEK])).rows[0].id;
     await pool.query("update batch_items set status = 'rejected', approved_at = null, platform_post_id = null where batch_id = $1", [batchId]);
+    const mediaId = await fixtureClip(pool, "outbox-audit"); // after the reject, so the clip is healed with nothing of it pending
     const mk = async () =>
-      (await pool.query("insert into batch_items (batch_id, media_id, platform, caption, scheduled_for, status) values ($1, $2, 'instagram', 'audit fixture', $3, 'approved') returning id", [batchId, media.id, at])).rows[0].id as string;
+      (await pool.query("insert into batch_items (batch_id, media_id, platform, caption, scheduled_for, status) values ($1, $2, 'instagram', 'audit fixture', $3, 'approved') returning id", [batchId, mediaId, at])).rows[0].id as string;
     a = await mk();
     b = await mk();
   });

@@ -1,7 +1,8 @@
 import pg from "pg";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OutboxPost, PlatformAdapter, PublishResult } from "@autopilot/core";
 import { OUTBOX_LOCK_KEY, runOutboxWith, type OutboxConfig, type OutboxPool } from "../jobs/outbox.js";
+import { fixtureClip, outboxLockHolders, takeOutboxTickSlot } from "./outbox-db-fixtures.js";
 
 /**
  * F13 T2: the outbox tick takes a session advisory lock (OUTBOX_LOCK_KEY) on one client, so two
@@ -12,6 +13,11 @@ import { OUTBOX_LOCK_KEY, runOutboxWith, type OutboxConfig, type OutboxPool } fr
  * wrapper drops every outbox row except this test's fixtures, and the fake adapter fails the test if
  * handed another row. Fixtures live in a far-future week (2099-06-07, no other test uses it) and are
  * rejected at the end (never deleted); cap-breach alerts this test raises are acknowledged.
+ *
+ * Isolation from the other db test files vitest runs in parallel: the fixtures use this file's own clip
+ * (fixtureClip), so no other file's post of a shared clip makes the duplicate check hold them, and each
+ * test holds the outbox tick slot (takeOutboxTickSlot), so no other test's tick has OUTBOX_LOCK_KEY while
+ * these ticks need it, or while they assert who holds it.
  */
 const url = process.env.DATABASE_URL;
 const WEEK = "2099-06-07";
@@ -56,12 +62,12 @@ describe.skipIf(!url)("outbox tick lock (db)", () => {
   let mediaId: string;
 
   const item = async (id: string) => (await pool.query("select * from batch_items where id = $1", [id])).rows[0];
-  const lockHeld = async () =>
-    (await pool.query("select count(*)::int as n from pg_locks where locktype = 'advisory' and classid = 0 and objid = $1 and objsubid = 1", [OUTBOX_LOCK_KEY])).rows[0].n as number;
+  const lockHeld = () => outboxLockHolders(pool);
 
-  /** Rejects every item in the fixture batch, then (re)arms `n` approved IG rows due on `day`. */
+  /** Rejects every item in the fixture batch, heals the file's clip (an earlier test's post left it posted), then (re)arms `n` approved IG rows due on `day`. */
   async function seed(tag: string, day: string, n: number): Promise<string[]> {
     await pool.query("update batch_items set status = 'rejected', approved_at = null, approved_session = null where batch_id = $1", [batchId]);
+    mediaId = await fixtureClip(pool, "outbox-lock");
     const ids: string[] = [];
     tickAt = new Date(`${day}T10:30:00.000Z`);
     for (let i = 0; i < n; i++) {
@@ -71,10 +77,11 @@ describe.skipIf(!url)("outbox tick lock (db)", () => {
       const id: string =
         hit?.id ??
         (await pool.query("insert into batch_items (batch_id, media_id, platform, caption, scheduled_for) values ($1, $2, 'instagram', $3, $4) returning id", [batchId, mediaId, caption, at])).rows[0].id;
+      // media_id too: a row reused from an earlier run may still name the clip it had then.
       await pool.query(
-        `update batch_items set status = 'approved', scheduled_for = $2, trial = null, attempts = 0, last_error = null, next_attempt_at = null,
+        `update batch_items set status = 'approved', scheduled_for = $2, media_id = $3, trial = null, attempts = 0, last_error = null, next_attempt_at = null,
                 platform_post_id = null, platform_post_url = null, approved_at = now(), approved_session = null, updated_at = now() where id = $1`,
-        [id, at],
+        [id, at, mediaId],
       );
       ids.push(id);
     }
@@ -106,9 +113,6 @@ describe.skipIf(!url)("outbox tick lock (db)", () => {
 
   beforeAll(async () => {
     pool = new pg.Pool({ connectionString: url, max: 6 });
-    const media = (await pool.query("select id from media where r2_key is not null order by created_at, id limit 1")).rows[0];
-    if (!media) throw new Error("seed the dev DB first (pnpm dev:seed): need media with an r2_key");
-    mediaId = media.id;
     const found = (await pool.query("select id from batches where week_start = $1 order by created_at, id limit 1", [WEEK])).rows[0];
     batchId = found?.id ?? (await pool.query("insert into batches (week_start, status) values ($1, 'draft') returning id", [WEEK])).rows[0].id;
     await pool.query("update batches set status = 'approved', approved_at = now(), updated_at = now() where id = $1", [batchId]);
@@ -127,6 +131,16 @@ describe.skipIf(!url)("outbox tick lock (db)", () => {
     await pool?.end();
   });
 
+  // Every test here needs the real tick lock to itself (its ticks must get it; it asserts who holds it).
+  let slot: { release(): Promise<void> } | undefined;
+  beforeEach(async () => {
+    slot = await takeOutboxTickSlot(url!);
+  });
+  afterEach(async () => {
+    await slot?.release();
+    slot = undefined;
+  });
+
   it("two overlapping ticks: exactly one runs, the other returns the zero result and logs 'tick already running'", async () => {
     const ids = await seed("overlap", "2099-06-08", 1);
     const scope: Scope = { allowed: new Set(ids) };
@@ -136,7 +150,9 @@ describe.skipIf(!url)("outbox tick lock (db)", () => {
     const linesB: string[] = [];
 
     const a = runOutboxWith(scoped(pool, scope), { instagram: fake.adapter }, cfg(linesA));
-    await fake.entered; // tick A holds the lock and is mid-publish
+    // Tick A holds the lock and is mid-publish. If it returned first instead, it never got the lock: fail now, not at the timeout.
+    const first = await Promise.race([fake.entered.then(() => "entered" as const), a.then(() => "returned" as const)]);
+    expect(first, `tick A returned before publishing: ${linesA.join(" | ")}`).toBe("entered");
     expect(await lockHeld()).toBe(1);
     const b = await runOutboxWith(scoped(pool, scope), { instagram: fake.adapter }, cfg(linesB));
     gate.resolve();

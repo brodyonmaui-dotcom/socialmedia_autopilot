@@ -2,6 +2,7 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { OutboxPost, PlatformAdapter, PublishResult } from "@autopilot/core";
 import { MEDIA_BASE_INVALID_MESSAGE, runOutboxWith, type OutboxConfig, type OutboxPool } from "../jobs/outbox.js";
+import { fixtureClip } from "./outbox-db-fixtures.js";
 
 /**
  * Review pack handoff-media #7: with PUBLIC_MEDIA_BASE unset/invalid, runOutboxWith skips the tick
@@ -11,7 +12,8 @@ import { MEDIA_BASE_INVALID_MESSAGE, runOutboxWith, type OutboxConfig, type Outb
  * Dev-DB safety (same pattern as outbox-reset.db.test.ts): the tick's clock is in 2099, so the pool
  * wrapper drops every outbox row except this test's fixture, and the fake adapter fails the test if it
  * is handed another row. The fixture lives in a far-future week (2099-03-09) and is rejected at the end;
- * this test's config alerts are acknowledged (never deleted) before and after.
+ * this test's config alerts are acknowledged (never deleted) before and after. Its clip is its own (fixtureClip): with
+ * a clip shared with other files, their published posts would make the duplicate check hold this one.
  */
 const url = process.env.DATABASE_URL;
 const WEEK = "2099-03-09";
@@ -39,22 +41,22 @@ describe.skipIf(!url)("outbox tick with PUBLIC_MEDIA_BASE missing (db)", () => {
 
   beforeAll(async () => {
     pool = new pg.Pool({ connectionString: url, max: 3 });
-    const media = (await pool.query("select id from media where r2_key is not null order by created_at, id limit 1")).rows[0];
-    if (!media) throw new Error("seed the dev DB first (pnpm dev:seed): need media with an r2_key");
     const found = (await pool.query("select id from batches where week_start = $1 order by created_at, id limit 1", [WEEK])).rows[0];
     batchId = found?.id ?? (await pool.query("insert into batches (week_start, status) values ($1, 'draft') returning id", [WEEK])).rows[0].id;
     await pool.query("update batch_items set status = 'rejected', approved_at = null, approved_session = null where batch_id = $1", [batchId]);
     await pool.query("update batches set status = 'approved', approved_at = now(), updated_at = now() where id = $1", [batchId]);
+    const mediaId = await fixtureClip(pool, "outbox-config"); // after the reject: a post an earlier run published left it posted
     const caption = "outbox-config fixture: due approved item";
     const at = "2099-03-12T11:30:00Z"; // within the F18 missed-slot grace of TICK_AT
     const hit = (await pool.query("select id from batch_items where batch_id = $1 and caption = $2 order by created_at, id limit 1", [batchId, caption])).rows[0];
     row =
       hit?.id ??
-      (await pool.query("insert into batch_items (batch_id, media_id, platform, caption, scheduled_for) values ($1, $2, 'instagram', $3, $4) returning id", [batchId, media.id, caption, at])).rows[0].id;
+      (await pool.query("insert into batch_items (batch_id, media_id, platform, caption, scheduled_for) values ($1, $2, 'instagram', $3, $4) returning id", [batchId, mediaId, caption, at])).rows[0].id;
+    // media_id too: a row reused from an earlier run may still name the clip it had then.
     await pool.query(
-      `update batch_items set status = 'approved', scheduled_for = $2, trial = null, attempts = 0, last_error = null, next_attempt_at = null,
+      `update batch_items set status = 'approved', scheduled_for = $2, media_id = $3, trial = null, attempts = 0, last_error = null, next_attempt_at = null,
               platform_post_id = null, platform_post_url = null, approved_at = now(), approved_session = null, updated_at = now() where id = $1`,
-      [row, at],
+      [row, at, mediaId],
     );
     await ackConfigAlerts();
   });
