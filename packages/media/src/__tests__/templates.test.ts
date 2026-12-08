@@ -307,6 +307,30 @@ describe("the creator's split with weekdays and exercise names (2026-12-07)", ()
     expect(planDayBreakdown({ clips: clips(monday), options: opts("day-breakdown"), seed: 1 }).edl.texts.some((t) => t.text.startsWith("Rope"))).toBe(false);
   });
 
+  it("keeps off the sets a live gym edit shows (avoidClips), whatever the seed; an exercise with no other set keeps it", () => {
+    // Each exercise has a 14 s and a 10 s set. Both tie for the day's shot (length counts up to 8 s), so the top-up's
+    // guess of the day's set can miss and tonight's gym edit could show the same set; avoidClips gives the plan the last word.
+    const t0 = Date.parse("2026-12-02T15:00:00Z");
+    const at = (k: number) => new Date(t0 + k * 60_000).toISOString();
+    const exs = ["squat", "leg-press", "romanian-deadlift", "leg-curl", "calf-raise"];
+    const day = exs.flatMap((ex, k) => [setClip(700 + 2 * k, ex, at(2 * k), 14, { periodS: 1.5 }), setClip(701 + 2 * k, ex, at(2 * k + 1), 10, { periodS: 1.5 })]);
+    const second = day.filter((_, i) => i % 2 === 1).map((x) => x.clip.mediaId);
+    let tookSecond = 0;
+    for (let seed = 1; seed <= 12; seed++) {
+      const plain = planDayBreakdown({ clips: clips(day), options: opts("day-breakdown"), seed });
+      if (plain.edl.clips.some((c) => second.includes(c.mediaId))) tookSecond++;
+      const kept = planDayBreakdown({ clips: clips(day), options: opts("day-breakdown"), seed, avoidClips: second });
+      expect(kept.edl.clips.filter((c) => second.includes(c.mediaId)).map((c) => n(c.mediaId)), `seed ${seed}`).toEqual([]);
+      expect(kept.info.exercises).toHaveLength(exs.length);
+    }
+    expect(tookSecond).toBeGreaterThan(0); // without it the plan does show the 10 s sets
+    // Both squat sets are shown elsewhere: the day still shows squats (one of them) rather than drop the exercise.
+    const squats = day.slice(0, 2).map((x) => x.clip.mediaId);
+    const both = planDayBreakdown({ clips: clips(day), options: opts("day-breakdown"), seed: 1, avoidClips: squats });
+    expect(both.edl.clips.some((c) => squats.includes(c.mediaId))).toBe(true);
+    expect((both.info.exercises ?? []).map((x) => x.name)).toContain("Squat");
+  });
+
   it("dayNameFor / sessionHints / labelNamer: a clip name's day word and the creator's names, pure", () => {
     const hints = sessionHints([{ recordedAt: "2026-12-03T15:00:00Z", name: "pull day 3.mov", folder: null }], "UTC");
     expect(hints).toEqual({ weekday: "thu", dayWord: "Pull" });

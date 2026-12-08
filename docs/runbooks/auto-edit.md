@@ -222,6 +222,11 @@ The migration has to come first: the new worker and web read `auto_edits` and `m
 
 The top-up only counts the queue. It never schedules or approves anything.
 
+**Same set in two edits (2026-12-08):** the top-up gives tonight's gym edit another set than the one it expects the day
+breakdown to show, but that is a guess: every set of 8 s or more scores the same for a day shot and the pick among
+ties is seeded. So the day breakdown itself keeps off any clip a live gym edit (not failed, not discarded) shows, and
+uses it only when the exercise has no other set.
+
 **Sound for "Any sound" (2026-12-08, `packages/media/src/sound-pick.ts`):** no longer a blind random pick. It keeps to
 sounds long enough for the edit (gym edit 12 s, day breakdown 35 s, split 25 s; a shorter one would loop), never reuses
 the sound the last edit used while another is available, prefers sounds no recent edit used (the last 30 edits, Studio's

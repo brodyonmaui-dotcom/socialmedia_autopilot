@@ -462,8 +462,11 @@ const median = (xs: number[]): number | null => {
   return s.length % 2 ? s[m]! : Math.round((s[m - 1]! + s[m]!) / 2);
 };
 
-/** Distinct exercises of a session in recording order, each with S, R and its best set at least `minLen` long. */
-function sessionExercises(facts: readonly ClipFacts[], minLen: number, setCounts?: Record<string, number> | null, rng?: () => number): SessionExercise[] {
+/**
+ * Distinct exercises of a session in recording order, each with S, R and its best set at least `minLen` long. `avoid`:
+ * clips whose sets lose to any other of the exercise's sets (a live gym edit shows them), used only when nothing else fits.
+ */
+function sessionExercises(facts: readonly ClipFacts[], minLen: number, setCounts?: Record<string, number> | null, rng?: () => number, avoid?: ReadonlySet<string>): SessionExercise[] {
   const by = new Map<string, SessionExercise>();
   for (const f of facts) {
     if (!f.exercise) continue;
@@ -475,7 +478,9 @@ function sessionExercises(facts: readonly ClipFacts[], minLen: number, setCounts
     .map((x) => {
       const reps = x.facts.map((f) => f.reps).filter((r): r is number => r != null && r >= 1 && r <= 30);
       const sets = Math.max(x.facts.length, Math.round(Number(setCounts?.[x.ex.id] ?? 0)) || 0);
-      const cands = x.facts.flatMap((f) => f.sets.filter((s) => s.b - s.a >= minLen - 1e-6).map((s) => ({ f, s })));
+      const all = x.facts.flatMap((f) => f.sets.filter((s) => s.b - s.a >= minLen - 1e-6).map((s) => ({ f, s })));
+      const free = avoid?.size ? all.filter((c) => !avoid.has(c.f.mediaId)) : all;
+      const cands = free.length ? free : all;
       const score = (c: { s: RepSet }) => Math.min(c.s.b - c.s.a, 8) + c.s.effort / 5;
       const best = rng ? pickSeeded(cands, score, rng) : ([...cands].sort((a, b) => score(b) - score(a))[0] ?? null);
       return { ...x, sets, reps: median(reps), best };
@@ -573,6 +578,12 @@ function repWindow(facts: readonly ClipFacts[], len: number, used: Used, exclude
 export interface DayBreakdownInput extends PlanCommon {
   /** The session's real set count per exercise id (the job counts the day's clips); absent = the clips given. */
   setCounts?: Record<string, number> | null;
+  /**
+   * Clips a live gym edit shows (the job looks them up): an exercise's shot and the hook come from its other sets when
+   * it has one, so the night's gym edit and day breakdown never show the same set. The top-up can only guess which set
+   * the planner takes (sets of 8 s and more tie, and the pick among ties is seeded), so the plan has the last word.
+   */
+  avoidClips?: readonly string[] | null;
 }
 
 /**
@@ -587,7 +598,8 @@ export function planDayBreakdown(input: DayBreakdownInput): TemplatePlan {
   const minOutroS = Math.min(DAY_BREAKDOWN.minOutroS, D.outroS);
   const o = input.options;
   const facts = clipFacts(input.clips, input.rules);
-  const all = sessionExercises(facts, D.minShotS, input.setCounts, rng);
+  const avoid = new Set(input.avoidClips ?? []);
+  const all = sessionExercises(facts, D.minShotS, input.setCounts, rng, avoid);
   if (!facts.some((f) => f.exercise))
     throw new AutoEditPlanError(
       "Couldn't tell which exercises these clips show, so there's no day breakdown to make. Exercise names come from the AI labels (ANTHROPIC_API_KEY) or from clip names like “Bench press”.",
@@ -626,7 +638,7 @@ export function planDayBreakdown(input: DayBreakdownInput): TemplatePlan {
   }
   if (shots.length < D.minExercises) throw new AutoEditPlanError(`A day breakdown needs at least ${D.minExercises} different exercises with a clean set each; only ${shots.length} fit.`);
   // Hook: the pose, else the hardest rep shot left over (never the frames an exercise shot uses).
-  const hook = hookPose ?? repWindow(facts, D.hookS, used);
+  const hook = hookPose ?? (avoid.size ? repWindow(facts, D.hookS, used, avoid) : null) ?? repWindow(facts, D.hookS, used);
   if (hook && !hookPose) markUsed(used, hook.f.mediaId, hook.w[0], hook.w[1]);
   const seq = [...(hook ? [{ mediaId: hook.f.mediaId, inS: hook.w[0], outS: hook.w[1] }] : []), ...shots, ...(outroPose ? [{ mediaId: outroPose.f.mediaId, inS: outroPose.w[0], outS: outroPose.w[1] }] : [])];
   const tl = timeline(seq);

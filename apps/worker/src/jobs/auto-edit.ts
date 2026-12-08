@@ -767,8 +767,20 @@ async function makeEdit(d: AutoEditDeps, job: Job, failed: (reason: string) => P
         const free = clips.filter((c) => !heldIds.has(c.mediaId));
         if (free.length && free.length < clips.length) pick = free;
       }
+      // A day breakdown keeps off the sets a live gym edit shows (the top-up gives tonight's gym edit another set than
+      // the one it expects the day to use, but the plan's pick among equally good sets is seeded, so only it can tell).
+      let avoidClips: string[] = [];
+      if (gym === "day-breakdown") {
+        const { rows: shown } = await d.db.query(
+          `select distinct unnest(a.source_ids)::text as id from auto_edits a left join media r on r.id = a.result_media_id
+            where a.id <> $1 and a.template = 'gym-edit' and a.source_ids && $2::uuid[] and a.status <> 'failed' and (r.id is null or r.lifecycle <> 'archived')`,
+          [job.id, clips.map((c) => c.mediaId)],
+        );
+        avoidClips = (shown as Array<{ id: string }>).map((x) => x.id);
+      }
       const planInput = {
         options,
+        avoidClips,
         params: await getTemplateParams(d.db, gym),
         soundId: sound ? String(sound.id) : null,
         rules,
