@@ -1,12 +1,13 @@
 import { localToUtc } from "@autopilot/core";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { fixtureClip } from "../../../../../packages/db/src/testing/fixture-clip.js";
 import { loadCaptionsDue } from "../dashboard.js";
 
 /**
  * F14 Home strip against the scratch DB (DATABASE_URL). A throwaway batch in a far-future week
  * (2097-04-08); fixtures are upserted by ingest_key into their starting state each run and rejected at
- * the end. Nothing is ever deleted. America/New_York is an arbitrary fixture zone.
+ * the end. Nothing is ever deleted. Its own clip, so no other test file's posts of a shared clip can lock it. America/New_York is an arbitrary fixture zone.
  */
 const url = process.env.DATABASE_URL;
 const TZ = "America/New_York";
@@ -17,16 +18,17 @@ describe.skipIf(!url)("loadCaptionsDue (db)", () => {
 
   beforeAll(async () => {
     pool = new pg.Pool({ connectionString: url, max: 2 });
-    const media = (await pool.query("select id from media where r2_key is not null order by created_at, id limit 1")).rows[0];
-    if (!media) throw new Error("seed the dev DB first (pnpm dev:seed): need media with an r2_key");
     const found = (await pool.query("select id from batches where week_start = $1 and status <> 'archived' order by created_at, id limit 1", [WEEK])).rows[0];
     const batchId = found?.id ?? (await pool.query("insert into batches (week_start, status) values ($1, 'draft') returning id", [WEEK])).rows[0].id;
+    // Its own clip (packages/db/src/testing/fixture-clip.ts), after rejecting its rows; reused rows are re-pointed at it.
+    await pool.query("update batch_items set status = 'rejected', approved_at = null where ingest_key like 'test-f14-t2-home:%'");
+    const media = { id: await fixtureClip(pool, "f14-t2-home") };
     const fixture = (key: string, platform: string, caption: string, title: string | null, status: string, at: Date | null, origin: string | null) =>
       pool.query(
         `insert into batch_items (batch_id, media_id, platform, caption, title, scheduled_for, status, origin, ingest_key)
          values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
          on conflict (ingest_key) where ingest_key is not null do update
-           set batch_id = excluded.batch_id, caption = excluded.caption, title = excluded.title, scheduled_for = excluded.scheduled_for,
+           set batch_id = excluded.batch_id, media_id = excluded.media_id, caption = excluded.caption, title = excluded.title, scheduled_for = excluded.scheduled_for,
                status = excluded.status, origin = excluded.origin, approved_at = null`,
         [batchId, media.id, platform, caption, title, at, status, origin, `test-f14-t2-home:${key}`],
       );
