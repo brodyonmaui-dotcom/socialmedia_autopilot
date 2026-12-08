@@ -1,4 +1,6 @@
-# State (read this instead of history; updated 2026-12-07)
+# State (read this instead of history; updated 2026-12-08)
+
+**2026-12-08: migration 0025 (next 0026): a post added for a clip at the very moment its last post goes out (or while it is filed away / marked as a style example) is refused with AP001 instead of sitting pending on a `posted` clip. `batch_items_lifecycle_after` re-runs the guard's check right after the clip's sync, under the clip lock; the lock is deliberately NOT in the BEFORE guard (it would come before the foreign-key checks and deadlock with addItem's `FOR UPDATE` on the week row: ~300 deadlocks per 1,500 writes in a local stress run). Apply after 0024 (`docs/runbooks/migrations.md`). This branch also carries 0024 (it was never merged to main). Known gap, app side: Mark as style example reads a clip's posts before it locks the clip, so a draft committed in between survives on the archived example (the outbox holds it).**
 
 **2026-12-07: migration 0024 (next 0025): the clip lifecycle trigger locks the clip row `FOR NO KEY UPDATE`, so two writes for one clip can't deadlock; apply any time after 0020 (`docs/runbooks/migrations.md`). Also: the handoff skip-race tests and the 0019 re-run test no longer flake each other.**
 

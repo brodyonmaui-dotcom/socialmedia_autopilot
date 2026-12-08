@@ -243,6 +243,96 @@ describe.skipIf(!url)("clip lifecycle (db, migration 0019)", () => {
     expect((await life(m)).lifecycle).toBe("scheduled");
   });
 
+  // 0025: the race the guard alone can't see. One transaction holds the clip row lock while it turns the clip posted
+  // (or archived); another adds a post for the clip meanwhile. Each test opens both transactions, waits until the
+  // second is really queued behind the first's lock (pg_stat_activity), then commits the first: no timing guesses.
+  const pending = async (id: string) =>
+    (await pool.query(`select count(*)::int as n from batch_items where media_id = $1 and status in ('draft','approved','queued','publishing','unknown','failed')`, [id])).rows[0].n as number;
+  const outcome = (p: Promise<unknown>) =>
+    p.then(
+      () => "ok",
+      (err: { code?: string; message: string }) => err.code ?? err.message,
+    );
+  const waitingOnLock = async (pid: number) => {
+    for (let i = 0; i < 500; i++) {
+      const w = (await pool.query(`select wait_event_type from pg_stat_activity where pid = $1`, [pid])).rows[0]?.wait_event_type;
+      if (w === "Lock") return;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    throw new Error(`backend ${pid} never waited on a lock`);
+  };
+  /**
+   * `first` runs in an open transaction A; `second` (transaction B) must queue behind it; then `between` runs in A
+   * while B waits, and A commits (or rolls back if `between` failed). Returns how `between` and `second` ended.
+   */
+  const race = async (first: (c: pg.PoolClient) => Promise<unknown>, second: (c: pg.PoolClient) => Promise<unknown>, between?: (c: pg.PoolClient) => Promise<unknown>) => {
+    const a = await pool.connect();
+    const b = await pool.connect();
+    try {
+      await a.query("begin");
+      await b.query("begin");
+      await first(a);
+      const pid: number = (await b.query("select pg_backend_pid() as pid")).rows[0].pid;
+      const second$ = outcome(second(b));
+      await waitingOnLock(pid);
+      const mid = between ? await outcome(between(a)) : "ok";
+      await a.query(mid === "ok" ? "commit" : "rollback");
+      const result = await second$;
+      await b.query(result === "ok" ? "commit" : "rollback");
+      return { between: mid, second: result };
+    } finally {
+      for (const c of [a, b]) {
+        await c.query("rollback").catch(() => {});
+        c.release();
+      }
+    }
+  };
+  const draftFor = (c: pg.PoolClient, mediaId: string, platform: string, h: number, batch = batchId) =>
+    c.query(`insert into batch_items (batch_id, media_id, platform, scheduled_for, status) values ($1, $2, $3, $4, 'draft')`, [batch, mediaId, platform, at(h)]);
+
+  it("a post added while the clip's last pending post goes out is refused (AP001), not left pending on a posted clip (0025)", async () => {
+    const m = await clip();
+    const ig = await item(m, "instagram", "queued", 9);
+    await setStatus(await item(m, "youtube", "draft", 10), "published");
+    expect((await life(m)).lifecycle).toBe("scheduled"); // Instagram is the last one still to go
+    // U publishes it: its sync turns the clip posted and holds the clip lock. T's draft passes the guard (it reads the
+    // committed 'scheduled') and queues in its own sync behind U's lock; once U commits, T sees posted.
+    const t = await race(
+      (u) => u.query(`update batch_items set status = 'published', updated_at = now() where id = $1`, [ig]),
+      (t) => draftFor(t, m, "tiktok", 11),
+    );
+    expect(t.second, "the draft was let through: is migration 0025 applied on this database? (run the migrate CLI)").toBe("AP001");
+    expect((await life(m)).lifecycle).toBe("posted");
+    expect(await pending(m)).toBe(0);
+  });
+
+  it("a post added while the creator files the clip away (archive) is refused too (0025)", async () => {
+    const m = await clip({ lifecycle: "ready" });
+    const t = await race(
+      async (v) => expect((await applyCreatorLifecycle(v, [m], { kind: "file", to: "archived" }))[0]).toMatchObject({ ok: true, to: "archived" }),
+      (t) => draftFor(t, m, "instagram", 12),
+    );
+    expect(t.second, "the draft was let through: is migration 0025 applied on this database?").toBe("AP001");
+    expect((await life(m)).lifecycle).toBe("archived");
+    expect(await pending(m)).toBe(0);
+  });
+
+  it("adding a post while another add holds the week's row lock doesn't deadlock (why 0025 locks after the foreign keys)", async () => {
+    // apps/web/lib/batches/pg-store.ts addItem: lock the week's batches row FOR UPDATE, then insert. Another insert
+    // for the same clip and week queues on its foreign-key check (FOR KEY SHARE on that row). Had the clip lock moved
+    // into the BEFORE guard, that insert would hold the clip while waiting, addItem would wait for the clip: 40P01.
+    const week = (await pool.query(`insert into batches (week_start, status) values ('2031-01-13', 'draft') returning id`)).rows[0].id as string;
+    const m = await clip();
+    const r = await race(
+      (x) => x.query(`select status from batches where id = $1 for update`, [week]),
+      (t) => draftFor(t, m, "youtube", 13, week),
+      (x) => draftFor(x, m, "instagram", 14, week), // addItem's insert, while the other one waits for the week
+    );
+    expect(r).toEqual({ between: "ok", second: "ok" }); // a deadlock shows up here as 40P01 on one side
+    expect(await pending(m)).toBe(2);
+    expect((await life(m)).lifecycle).toBe("scheduled");
+  });
+
   // The other db test files run in parallel on the same database. As written, 0019 locks media first and batch_items
   // later, while app writes lock batch_items first and reach media through the lifecycle trigger: run bare, the
   // re-run could deadlock with them, and Postgres would kill the OTHER file's statement (that made the handoff
