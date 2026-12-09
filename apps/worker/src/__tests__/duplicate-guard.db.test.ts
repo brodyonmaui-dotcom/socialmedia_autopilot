@@ -15,15 +15,24 @@ import { runOutboxWith, type OutboxConfig, type OutboxPool } from "../jobs/outbo
  * copy, an already-posted reject and a reel with new edits, through recentVideoUse / blockedVideoIds; the outbox's
  * pre-publish hold; and the fingerprint backfill with real ffmpeg. Own rows only: archived media (no library job
  * picks them) with a random tag, one batch in a random far-future week, items rejected at the end. Nothing deleted.
+ *
+ * Re-runs on one DB: the guard looks across the WHOLE media table, so every earlier run's rows are still candidates.
+ * Each run's file names carry its tag (a fixed "different.mp4" made every earlier run's copy, and its already-posted
+ * item, part of this run's family: same week → same distance → the hit fell to an id tie-break). What still crosses
+ * runs is the fingerprint (every run encodes the same test clip), which only bites if an earlier run stopped before
+ * afterAll (its items not rejected) and drew a week within 90 days of this one: hence a random week in 2400–2999.
  */
 const url = process.env.DATABASE_URL;
 const TAG = `dupguard-${randomBytes(6).toString("hex")}`;
-const YEAR = 2400 + Math.floor(Math.random() * 99);
 const monday = (() => {
-  const d = new Date(Date.UTC(YEAR, 5, 10));
+  const d = new Date(Date.UTC(2400, 0, 1) + Math.floor(Math.random() * 600 * 52) * 7 * 86_400_000);
   d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
   return d.toISOString().slice(0, 10);
 })();
+/** This run's camera-style clip name ("IMG_<12 hex>"): the renamed copy below is the same name in lower case. */
+const CLIP = `IMG_${TAG.slice("dupguard-".length).toUpperCase()}`;
+/** Any other file name, made this run's own. */
+const own = (stem: string) => `${stem}-${TAG}.mp4`;
 const at = (n: number, hh = "12") => new Date(Date.parse(`${monday}T${hh}:00:00Z`) + n * 86_400_000).toISOString();
 const NOW = new Date(at(0));
 const HAS_FFMPEG = (() => {
@@ -85,17 +94,17 @@ describe.skipIf(!url)("duplicate guard v2 (db)", () => {
       fpOrig = await fingerprintFile(clips.a);
     }
     batchId = (await pool.query(`insert into batches (week_start, status) values ($1, 'approved') returning id`, [monday])).rows[0].id;
-    await mk("orig", { sourcePath: "C:\\Users\\x\\Videos\\IMG_4242.MOV", fingerprint: fpOrig });
-    await mk("fix", { derivedFrom: m.orig, sourcePath: "C:\\Users\\x\\Videos\\IMG_4242-fixed.mp4" });
-    await mk("reupload", { sourcePath: "upload-from-phone.mp4" }); // fingerprint filled by the backfill test below
-    await mk("renamed", { sourcePath: "D:/phone/img_4242.mov", duration: 4.3 });
-    await mk("reel", { derivedFrom: m.orig, sourcePath: "IMG_4242-reel.mp4" });
+    await mk("orig", { sourcePath: `C:\\Users\\x\\Videos\\${CLIP}.MOV`, fingerprint: fpOrig });
+    await mk("fix", { derivedFrom: m.orig, sourcePath: `C:\\Users\\x\\Videos\\${CLIP}-fixed.mp4` });
+    await mk("reupload", { sourcePath: own("upload-from-phone") }); // fingerprint filled by the backfill test below
+    await mk("renamed", { sourcePath: `D:/phone/${CLIP.toLowerCase()}.mov`, duration: 4.3 });
+    await mk("reel", { derivedFrom: m.orig, sourcePath: `${CLIP}-reel.mp4` });
     await pool.query(
       `insert into media_edits (kind, source_media_id, params, status, result_media_id, finished_at) values ('reel', $1, $2::jsonb, 'done', $3, now())`,
       [m.orig, JSON.stringify({ audio: "replace", trimStartS: null, trimEndS: null }), m.reel],
     );
-    await mk("posted-by-hand", { sourcePath: "different.mp4", duration: 9 });
-    await mk("fresh", { sourcePath: "brand-new.mp4", duration: 7 });
+    await mk("posted-by-hand", { sourcePath: own("different"), duration: 9 });
+    await mk("fresh", { sourcePath: own("brand-new"), duration: 7 });
     // The original went out on Instagram 10 days ago; another clip was dropped as "already posted" on TikTok.
     await item("published", m.orig!, "instagram", at(-10), "published");
     await item("ap", m["posted-by-hand"]!, "tiktok", at(-20), "draft");
@@ -160,7 +169,7 @@ describe.skipIf(!url)("duplicate guard v2 (db)", () => {
   });
 
   it("backfill: an unreadable file is stamped (not retried), no fingerprint stored", async () => {
-    const id = await mk("garbage", { sourcePath: "garbage.mp4" });
+    const id = await mk("garbage", { sourcePath: own("garbage") });
     const storage = { download: vi.fn(async (_key: string, to: string): Promise<void> => void execFileSync("sh", ["-c", `printf 'not a video' > "${to}"`])), upload: vi.fn(async () => {}) };
     expect(await runMediaFingerprintOnce({ db: pool, storage, onlyMediaIds: [id] })).toMatchObject({ done: 0, empty: 1 });
     expect((await pool.query(`select fingerprint, fingerprint_at from media where id = $1`, [id])).rows[0]).toMatchObject({ fingerprint: null, fingerprint_at: expect.any(Date) });
