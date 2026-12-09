@@ -116,7 +116,7 @@ await registerStudioRenderJob(boss, { db: pool, storage: mediaStorage });
 await registerMediaIngestJob(boss, { db: pool, storage: mediaStorage, connectionString: databaseUrl });
 
 // F27 auto-edit: queued auto edits → finished videos in REVIEW (never scheduled or approved), one at a time under the
-// ffmpeg gate; 03:30 creator-local top-up while Review + Ready is short (settings.auto_edit_min_queue, 0 = off).
+// ffmpeg gate; 03:30 creator-local top-up while few edits wait (settings.auto_edit_min_queue, 0 = off; autoEditQueueCount).
 // Own tables + R2 only, so it runs in dry-run too. No zone → the top-up is not scheduled (the tick still runs).
 await registerAutoEditJobs(boss, { db: pool, storage: mediaStorage, blocklist: blocklistFromEnv(process.env), anthropicKey: process.env.ANTHROPIC_API_KEY?.trim() || undefined }, timeZone);
 

@@ -17,7 +17,8 @@
 #
 # What it reads (apps/worker/src/jobs/auto-edit.ts): the `auto-edit` minute tick drains auto_edits; the 03:30
 # creator-local `auto-edit-plan` top-up (registered only with TZ_CREATOR) queues per settings auto_edit_daily when
-# Review + Ready + queued/running edits < auto_edit_min_queue (default 4). Edits land as media role 'final',
+# Review + editor-made Ready + queued/running edits < auto_edit_min_queue (default 4; uploaded or imported Ready videos
+# don't count since 2026-12-09, autoEditQueueCount). Edits land as media role 'final',
 # lifecycle 'review', and post only after Approve & schedule.
 
 export LC_ALL=C TZ=UTC
@@ -248,7 +249,7 @@ SQL_JOBS
   if [ "$PLAN_SCHED" = yes ] && [ -z "$LAST_PLAN" ]; then verdict 2 "top-up scheduled but has never run (it runs at 03:30 creator-local)"; fi
   case "$LAST_PLAN" in
     *" failed "*) verdict 2 "last top-up run failed (docker compose logs --tail 80 worker, look for auto-edit-plan)" ;;
-    *"skipped=enough"*) verdict 2 "last top-up skipped: $(field "$LAST_PLAN" have) videos already waiting (min $(field "$LAST_PLAN" min)). Approve & schedule or discard Review videos" ;;
+    *"skipped=enough"*) verdict 2 "last top-up skipped: $(field "$LAST_PLAN" have) videos counted as waiting (min $(field "$LAST_PLAN" min)); before 2026-12-09 every Ready video counted, see section 3 for today's count" ;;
     *"skipped=no-clips"*) verdict 3 "last top-up queued nothing: no usable footage for any template (section 6)" ;;
     *"skipped=off"*) verdict 1 "last top-up was off (auto_edit_min_queue 0)" ;;
   esac
@@ -344,7 +345,8 @@ section_queue() {
   out=$(psql_ro <<'SQL_QUEUE'
 with f as (
   select m.lifecycle, coalesce(m.lifecycle_at, m.created_at) as since,
-         exists (select 1 from media_edits e where e.result_media_id = m.id and e.kind = 'auto') as auto
+         exists (select 1 from media_edits e where e.result_media_id = m.id and e.kind = 'auto') as auto,
+         exists (select 1 from media_edits e where e.result_media_id = m.id) as edited
     from media m
    where m.role = 'final' and m.lifecycle in ('review', 'ready') and m.status <> 'archived'
 )
@@ -354,7 +356,7 @@ select line from (
            count(*) filter (where since < now() - interval '24 hours')) as line
     from f where lifecycle = 'review'
   union all
-  select 2, format('READY n=%s auto=%s oldest_h=%s', count(*), count(*) filter (where auto),
+  select 2, format('READY n=%s auto=%s edited=%s oldest_h=%s', count(*), count(*) filter (where auto), count(*) filter (where edited),
            coalesce(round(extract(epoch from now() - min(since)) / 3600)::text, '-'))
     from f where lifecycle = 'ready'
   union all
@@ -364,7 +366,7 @@ select line from (
     from auto_edits
   union all
   select 4, format('HAVE %s',
-           (select count(*) from media m where m.role = 'final' and m.lifecycle in ('review','ready') and m.status <> 'archived')
+           (select count(*) from f where lifecycle = 'review' or edited)
            + (select count(*) from auto_edits where status in ('queued','running')))
 ) x order by part;
 SQL_QUEUE
@@ -374,7 +376,7 @@ SQL_QUEUE
   r=$(kv "$out" REVIEW); rd=$(kv "$out" READY); e=$(kv "$out" EDITS); HAVE=$(kv "$out" HAVE)
   REVIEW=$(field "$r" n); REVIEW_OLD=$(field "$r" over24h)
   echo "  Review: $(field "$r" n) (auto edits $(field "$r" auto); oldest waiting $(field "$r" oldest_h) h; over 24 h: $REVIEW_OLD)"
-  echo "  Ready:  $(field "$rd" n) (auto edits $(field "$rd" auto); oldest $(field "$rd" oldest_h) h)"
+  echo "  Ready:  $(field "$rd" n) (auto edits $(field "$rd" auto); made by an editor $(field "$rd" edited), the only ones the top-up counts; oldest $(field "$rd" oldest_h) h)"
   echo "  edits: queued $(field "$e" queued), running $(field "$e" running) (oldest queued $(field "$e" oldest_queued_min) min)"
   echo "  have $HAVE vs min $MINQ"
   run=n/a; why=""
@@ -384,7 +386,7 @@ SQL_QUEUE
   elif isnum "$HAVE"; then run=yes; why="have < min (it still needs unused footage, section 6)"; fi
   echo "  would tonight's top-up run? $run${why:+ ($why)}"
   if isnum "$HAVE" && [ "$MINQ" != 0 ] && [ "$HAVE" -ge "$MINQ" ]; then
-    verdict 2 "top-up skipped: $HAVE videos already waiting in Review/Ready/queued (min $MINQ). Approve & schedule or discard them so new edits are made"
+    verdict 2 "top-up skipped: $HAVE edits already waiting in Review, Ready (editor-made) or the queue (min $MINQ). Approve & schedule or discard them so new edits are made"
   fi
   isnum "$REVIEW_OLD" && [ "$REVIEW_OLD" -gt 0 ] && verdict 2 "$REVIEW_OLD edit(s) waiting in Review for > 24 h: nothing posts until you tap Approve & schedule"
   q=$(field "$e" oldest_queued_min); isnum "$q" && [ "$q" -gt 30 ] && verdict 2 "an edit has been queued for $q min: the minute tick isn't draining (worker down, or ffmpeg/storage paused; section 8)"
@@ -610,7 +612,7 @@ section_logs() {
   lp=$(printf '%s\n' "$logs" | grep -F '[auto-edit-plan] min ' | tail -n 1)
   if [ -z "$LAST_PLAN" ] && [ -n "$lp" ]; then
     case "$lp" in
-      *"· enough") verdict 2 "last top-up (log) skipped: enough videos already waiting in Review/Ready/queued. Approve & schedule or discard them" ;;
+      *"· enough") verdict 2 "last top-up (log) skipped: enough edits already waiting (section 3). Approve & schedule or discard them" ;;
       *"· no-clips") verdict 3 "last top-up (log) queued nothing: no usable footage for any template (section 6)" ;;
     esac
   fi

@@ -6,8 +6,8 @@
 //    → a media row (role 'final', lifecycle 'review', video_type, derived_from = the first source) + a media_edits
 //    row (kind 'auto', params = the EDL) so Studio can open it and lifecycle sync marks the sources used once posted.
 //    Then one "Learn from examples" request, if any. Every ffmpeg step runs under the shared ffmpeg gate.
-//  - `auto-edit-plan` cron (03:30 creator-local): when Review + Ready hold fewer than auto_edit_min_queue videos
-//    (settings, default 4, 0 = off), queues auto-pick requests up to that number. They land in Review.
+//  - `auto-edit-plan` cron (03:30 creator-local): when fewer than auto_edit_min_queue edits wait (settings, default 4,
+//    0 = off; see autoEditQueueCount), queues auto-pick requests up to that number. They land in Review.
 //  - F31: every request carries the editor rules it was queued with (auto_edits.rules). With requireReps /
 //    avoidTransitions and ANTHROPIC_API_KEY, each source gets vision labels first (6 frames at 360 px from the
 //    already-stripped library file, under the ffmpeg gate; Haiku; cached in media_analysis.summary.vision per file,
@@ -1013,7 +1013,7 @@ export async function drainAutoEdits(d: AutoEditDeps): Promise<{ done: number; f
 
 export interface AutoEditPlanResult {
   min: number;
-  /** Review + Ready videos plus edits still being made, when the run looked. */
+  /** Edits waiting when the run looked (autoEditQueueCount: Review, editor-made Ready, being made). */
   have: number;
   queued: number;
   skipped: null | "off" | "enough" | "no-clips";
@@ -1041,7 +1041,25 @@ async function madeWithin(db: Queryable, template: EditTemplate, hours: number, 
 }
 
 /**
- * The daily top-up (03:30). While Review + Ready (+ edits being made) hold fewer videos than auto_edit_min_queue
+ * What the top-up counts as waiting: every video in Review, the Ready videos an editor made (media_edits), and edits
+ * queued or being made. Finished videos that came in Ready by another road (uploads, the Instagram catch-up import)
+ * don't count: they are a separate supply, and with auto drafts off they never reach the calendar on their own, so
+ * counting them stopped the top-up for good (seen 2026-12-09: 150 Ready videos the editor never made, so no new edit for days).
+ * `scope` (tests): only these media ids, and only edits with a source among them.
+ */
+export async function autoEditQueueCount(db: Queryable, scope?: readonly string[] | null): Promise<number> {
+  const { rows } = await db.query(
+    `select (select count(*) from media m
+              where m.role = 'final' and m.status <> 'archived' and ($1::uuid[] is null or m.id = any($1::uuid[]))
+                and (m.lifecycle = 'review' or (m.lifecycle = 'ready' and exists (select 1 from media_edits e where e.result_media_id = m.id))))::int
+          + (select count(*) from auto_edits a where a.status in ('queued','running') and ($1::uuid[] is null or a.source_ids && $1::uuid[]))::int as have`,
+    [scope ? [...scope] : null],
+  );
+  return Number(rows[0]?.have ?? 0);
+}
+
+/**
+ * The daily top-up (03:30). While fewer edits wait than auto_edit_min_queue (autoEditQueueCount)
  * (0 = off), it queues what settings auto_edit_daily asks for (F33 defaults): 1 day breakdown and 1 gym edit a day when
  * there is footage (the gym edit avoids the day breakdown's best set per exercise), a split breakdown once a week, 1
  * talking edit a day when a yap/trading take waits; then, only with `montage` on, F27 montages up to the target.
@@ -1049,20 +1067,11 @@ async function madeWithin(db: Queryable, template: EditTemplate, hours: number, 
  */
 export async function runAutoEditPlanOnce(
   db: Queryable,
-  opts: { timeZone?: string; log?: (l: string) => void; onlyIds?: string[]; now?: Date; /** Tests only: assume this Review + Ready count. */ have?: number } = {},
+  opts: { timeZone?: string; log?: (l: string) => void; onlyIds?: string[]; now?: Date; /** Tests only: assume this waiting count. */ have?: number } = {},
 ): Promise<AutoEditPlanResult> {
   const min = await getAutoEditMinQueue(db);
   if (min === 0) return { min, have: 0, queued: 0, skipped: "off" };
-  const have =
-    opts.have ??
-    Number(
-      (
-        await db.query(
-          `select (select count(*) from media m where m.role = 'final' and m.lifecycle in ('review','ready') and m.status <> 'archived')::int
-                + (select count(*) from auto_edits where status in ('queued','running'))::int as have`,
-        )
-      ).rows[0]?.have ?? 0,
-    );
+  const have = opts.have ?? (await autoEditQueueCount(db));
   if (have >= min) return { min, have, queued: 0, skipped: "enough" };
   const daily = await getAutoEditDaily(db);
   const byTemplate: Partial<Record<EditTemplate, number>> = {};

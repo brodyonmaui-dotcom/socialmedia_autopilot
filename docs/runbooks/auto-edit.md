@@ -130,7 +130,7 @@ Studio's own editor still stops at 90 s.
 
 **Recency:** every auto-pick prefers the newest footage, and Review lists the newest footage first (`footageAt`).
 
-**Daily top-up (03:30):** while Review + Ready hold fewer than `auto_edit_min_queue` (0 = off), it makes what
+**Daily top-up (03:30):** while Review + Ready (only Ready videos an editor made) hold fewer than `auto_edit_min_queue` (0 = off), it makes what
 `auto_edit_daily` says: 1 day breakdown and 1 gym edit a day when there is footage (the gym edit shows another set
 than the day breakdown's), a split breakdown once a week, 1 talking edit a day when a yap/trading take waits; the old
 montage only if `montage` is on.
@@ -209,7 +209,7 @@ The migration has to come first: the new worker and web read `auto_edits` and `m
 | Key | Meaning | Default |
 |---|---|---|
 | `style.workout`, `style.physique` | The `EditStyle` JSON (Styles page) | absent = the defaults in `style.ts` |
-| `auto_edit_min_queue` | Daily top-up at **03:30 creator-local**: while Review + Ready (+ edits being made) hold fewer videos than this, auto-pick queues edits up to it. Range 0..20. | 4 |
+| `auto_edit_min_queue` | Daily top-up at **03:30 creator-local**: while Review + editor-made Ready (+ edits being made) hold fewer videos than this, auto-pick queues edits up to it. Uploaded or imported Ready videos don't count (2026-12-09: 150 of them had stopped the top-up for days). Range 0..20. | 4 |
 | `style_learn.workout`, `style_learn.physique` | State of the last "Learn from examples" request | absent |
 | `ai_caption_spend_<YYYY-MM>` | The shared monthly AI cap with captions ($5) | |
 | `editor_rules.workout`, `editor_rules.physique` | F31: what the editor learned from Redo feedback (Styles → What the editor has learned) | absent = no rules |

@@ -52,7 +52,7 @@ Sections: 1 env (`TZ_CREATOR`, `ANTHROPIC_API_KEY`, `R2_*`; `.env` vs worker), t
 | Verdict starts with | Fix |
 |---|---|
 | `top-up not registered` | Set `TZ_CREATOR` in `.env`, then `cd infra && docker compose up -d worker` **[changes state]** |
-| `top-up skipped` / `edit(s) waiting in Review` | Open Review: Approve & schedule or discard. The top-up only makes new edits while Review + Ready + queued < `auto_edit_min_queue` |
+| `top-up skipped` / `edit(s) waiting in Review` | Open Review: Approve & schedule or discard. The top-up only makes new edits while Review + editor-made Ready + queued < `auto_edit_min_queue` (uploaded or imported Ready videos don't count since 2026-12-09) |
 | `no vision labels` / `ANTHROPIC_API_KEY missing` / `AI budget used up` | Day and split breakdowns need recognised exercises. Gym edits still work. Adding the key or raising the budget is budget-affecting: ask first |
 | `raw clip(s) have no type` / `no unused typed gym footage` / `no new footage` | Upload footage and set its type (Workout or Physique) in the Library |
 | `only N sounds` / `no active sounds` | Add sounds on the Sounds page |

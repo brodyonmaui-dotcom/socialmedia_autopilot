@@ -127,10 +127,13 @@ describe("diagnose-reels.sh (static)", () => {
     const cap = src("packages/research/src/auto/caption-ai.ts");
     expect(cap).toContain("AI_CAPTION_BUDGET_CENTS = 500");
     expect(cap).toContain("ai_caption_spend_${now.toISOString().slice(0, 7)}");
-    // The top-up's "have" (runAutoEditPlanOnce) is what section 3 counts.
-    expect(autoEdit).toContain("m.role = 'final' and m.lifecycle in ('review','ready') and m.status <> 'archived'");
-    expect(autoEdit).toContain("auto_edits where status in ('queued','running')");
-    expect(blocks.get("SQL_QUEUE")).toContain("m.role = 'final' and m.lifecycle in ('review','ready') and m.status <> 'archived'");
+    // The top-up's "have" (autoEditQueueCount, 2026-12-09) is what section 3 counts: Review, editor-made Ready, the queue.
+    expect(autoEdit).toContain("m.role = 'final' and m.status <> 'archived'");
+    expect(autoEdit).toContain("(m.lifecycle = 'review' or (m.lifecycle = 'ready' and exists (select 1 from media_edits e where e.result_media_id = m.id)))");
+    expect(autoEdit).toContain("auto_edits a where a.status in ('queued','running')");
+    expect(blocks.get("SQL_QUEUE")).toContain("m.role = 'final' and m.lifecycle in ('review', 'ready') and m.status <> 'archived'");
+    expect(blocks.get("SQL_QUEUE")).toContain("exists (select 1 from media_edits e where e.result_media_id = m.id) as edited");
+    expect(blocks.get("SQL_QUEUE")).toContain("(select count(*) from f where lifecycle = 'review' or edited)");
     for (const n of ["R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET_MEDIA"]) expect(src("packages/media/src/storage.ts"), n).toContain(n);
     expect(src("apps/worker/src/index.ts")).toContain("process.env.ANTHROPIC_API_KEY");
   });

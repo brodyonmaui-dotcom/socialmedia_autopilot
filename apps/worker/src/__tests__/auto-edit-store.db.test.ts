@@ -23,7 +23,7 @@ import {
   setStyle,
   type MediaStorage,
 } from "@autopilot/media";
-import { runAutoEditPlanOnce, runStyleLearnOnce, type AutoEditRunner } from "../jobs/auto-edit.js";
+import { autoEditQueueCount, runAutoEditPlanOnce, runStyleLearnOnce, type AutoEditRunner } from "../jobs/auto-edit.js";
 
 /**
  * The auto-edit db helpers the web's /review and /styles call (packages/media auto-edit-store.ts) and the daily
@@ -132,19 +132,13 @@ describe.skipIf(!url)("auto-edit store (db)", () => {
     expect((await previewAutoPick(db, { onlyIds: all() })).poolSize).toBe(5);
   });
 
-  it("daily top-up: queues auto-pick edits up to auto_edit_min_queue; nothing when Review + Ready is full", async () => {
+  it("daily top-up: queues auto-pick edits up to auto_edit_min_queue; nothing when enough edits wait", async () => {
     // The F27 montage top-up only. F33's defaults (montage off; day breakdown, gym edit, split, talking on) would
     // make a gym edit of session B and a talking edit of the trading take, and each template skips itself when the
     // whole DB holds one made in the last 20 h, so the result would depend on the dev DB. Templates:
     // auto-edit-templates.db.test.ts. (Inside this test's transaction: rolled back.)
     expect(await setAutoEditDaily(db, { dayBreakdown: false, gymEdit: false, splitWeekly: false, talking: false, montage: true })).toMatchObject({ ok: true });
-    const have = Number(
-      (
-        await db.query(
-          `select (select count(*) from media m where m.role = 'final' and m.lifecycle in ('review','ready') and m.status <> 'archived')::int + (select count(*) from auto_edits where status in ('queued','running'))::int as n`,
-        )
-      ).rows[0].n,
-    );
+    const have = await autoEditQueueCount(db);
     await setAutoEditMinQueue(db, Math.min(20, have + 5));
     const r = await runAutoEditPlanOnce(db, { onlyIds: all(), timeZone: "UTC" });
     if (have + 5 > 20) return; // a dev DB with a big queue: the bound wins, nothing to assert
