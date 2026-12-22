@@ -1,4 +1,5 @@
 /** The "New edit ready" alert (kind 'edit-ready', pushed to the phone): raised as an edit lands in Review, closed once it's dealt with. */
+import { SENT_BACK_SQL } from "@autopilot/core";
 import type { AutoEditDb } from "./sessions.js";
 
 /**
@@ -17,7 +18,6 @@ export async function closeEditAlerts(db: AutoEditDb): Promise<void> {
     `update alerts a set acknowledged_at = now()
       where a.kind = 'edit-ready' and a.acknowledged_at is null and not exists (
         select 1 from auto_edits e join media m on m.id = e.result_media_id
-         where e.finished_at = a.created_at and m.lifecycle = 'review'
-           and not exists (select 1 from auto_edits n where n.replaces = e.id and n.status in ('queued','running')))`,
+         where e.finished_at = a.created_at and m.lifecycle = 'review' and not ${SENT_BACK_SQL("m")})`,
   );
 }

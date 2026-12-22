@@ -12,8 +12,35 @@ export const CLOUD_VIDEO_TYPES = ["workout", "physique", "yap", "trading"] as co
 export type CloudVideoType = (typeof CLOUD_VIDEO_TYPES)[number];
 export const isCloudVideoType = (v: unknown): v is CloudVideoType => (CLOUD_VIDEO_TYPES as readonly unknown[]).includes(v);
 
-/** The signature look: one font, white text (black only on a white pill), real sound always in the mix. */
-export const CLOUD_LOOK = { font: "classic", colors: ["#FFFFFF", "#000000"], minOriginalVolume: 0.25, maxSoundVolume: 0.7, maxVoiceBed: 0.15 } as const;
+/** The signature look: one font per kind of video, white text (black only on a white pill), real sound always in the mix. */
+export const CLOUD_LOOK = {
+  /** Gym: Instagram's own plain text (he sent the first font back, 2026-12-22). Talking: the font of the captions he liked. */
+  font: { gym: "clean", talking: "classic" },
+  colors: ["#FFFFFF", "#000000"],
+  /** Gym videos: every word ends above this share of the height, clear of his waist (2026-12-22). */
+  gymTextBottom: 0.5,
+  minOriginalVolume: 0.05,
+  maxVoiceBed: 0.15,
+} as const;
+
+/** Gym videos with a song: how much of what you hear is the gym (his words: 30 to 40%, the song 60 to 70%). */
+export const GYM_SOUND = { share: 0.35, min: 0.3, max: 0.4 } as const;
+/**
+ * The two volumes that give that share, from how loud each really is (LUFS). A volume is only a factor: a quiet song at
+ * 0.7 still lost to a loud gym at 0.3, which is what he heard in the first two. The louder one stays at 1.
+ */
+export function mixVolumes(gymLufs: number, songLufs: number, share: number = GYM_SOUND.share): { gym: number; song: number } {
+  if (!Number.isFinite(songLufs)) return { gym: 1, song: 1 };
+  if (!Number.isFinite(gymLufs)) return { gym: CLOUD_LOOK.minOriginalVolume, song: 1 }; // a silent clip
+  const songOverGym = 10 ** ((20 * Math.log10((1 - share) / share) - (songLufs - gymLufs)) / 20);
+  const r = (n: number) => Math.max(CLOUD_LOOK.minOriginalVolume, Math.round(n * 1000) / 1000);
+  return songOverGym >= 1 ? { gym: r(1 / songOverGym), song: 1 } : { gym: 1, song: r(songOverGym) };
+}
+
+/** The load on the bar, as a number or in words ("225", "100 kg", "two plates"). He talks about reps, never the weight (2026-12-22). */
+export const mentionsWeight = (t: string): boolean =>
+  /(?:\b\d+(?:[.,]\d+)?|\b(?:one|two|three|four|five|six))\s*-?\s*(?:lbs?|pounds?|kgs?|kilos?|plates?)\b/i.test(t) ||
+  /(?<![\d:./]|\bday |\bweek )\b[1-9]\d{2}\b(?!\s*(?:reps?|days?|steps?|cal|calories|sec|seconds|min|minutes)\b|[\d:/%])/i.test(t);
 
 interface FormatRule {
   label: string;
@@ -111,8 +138,10 @@ export function checkCloudEdit(p: CloudEditPlan, durations: ReadonlyMap<string, 
   // Words on screen: one look, readable, inside the safe area, never on top of each other.
   if (edl.texts.length > f.maxTexts) errors.push(`${f.label} takes at most ${f.maxTexts} text${f.maxTexts === 1 ? "" : "s"}; this one has ${edl.texts.length}.`);
   if (f.titleFirst && !edl.texts.some((t) => t.startS <= 0.1)) errors.push(`${f.label} opens with its title on the first frame.`);
+  const font = CLOUD_LOOK.font[talking ? "talking" : "gym"];
   edl.texts.forEach((t, i) => {
-    if ((t.font ?? "classic") !== CLOUD_LOOK.font) errors.push(`Text ${short(t.text)}: the font is always ${CLOUD_LOOK.font}.`);
+    if ((t.font ?? "classic") !== font) errors.push(`Text ${short(t.text)}: the font here is always ${font}.`);
+    if (!talking && mentionsWeight(t.text)) errors.push(`Text ${short(t.text)}: never the weight. Say the reps, or "to failure".`);
     if (!(CLOUD_LOOK.colors as readonly string[]).includes(t.color ?? "#FFFFFF")) errors.push(`Text ${short(t.text)}: text is white (black only on a white pill).`);
     if (t.bg === "outline") errors.push(`Text ${short(t.text)}: no outlined text.`);
     if (/!/.test(t.text)) errors.push(`Text ${short(t.text)}: no exclamation marks on screen.`);
@@ -123,6 +152,7 @@ export function checkCloudEdit(p: CloudEditPlan, durations: ReadonlyMap<string, 
     if (p.template !== "split-breakdown" && t.endS - t.startS < need - 0.05) errors.push(`Text ${short(t.text)} is up ${s1(t.endS - t.startS)}; it needs ${s1(need)} to read.`);
     const b = box(t);
     if (b.top < EDL_LIMITS.topMargin - 0.005 || b.bottom > 1 - EDL_LIMITS.bottomMargin + 0.05) errors.push(`Text ${short(t.text)} sits under the app's buttons. Keep all of it between ${EDL_LIMITS.topMargin} and 0.83 of the height.`);
+    else if (!talking && b.bottom > CLOUD_LOOK.gymTextBottom) errors.push(`Text ${short(t.text)} hangs at waist height. In gym videos all words stay in the upper half (it ends at ${Math.round(b.bottom * 100) / 100}).`);
     for (let j = 0; j < i; j++) {
       const o = edl.texts[j]!;
       const ob = box(o);
@@ -142,10 +172,10 @@ export function checkCloudEdit(p: CloudEditPlan, durations: ReadonlyMap<string, 
     }
   }
 
-  // Sound: his real sound is always there; music sits under it.
+  // Sound: his real sound is always there. The song leads in a gym video and stays under his voice in a talking one.
   if (edl.originalVolume < CLOUD_LOOK.minOriginalVolume) errors.push(`Keep the real sound in: originalVolume at least ${CLOUD_LOOK.minOriginalVolume}.`);
-  const maxVol = talking ? CLOUD_LOOK.maxVoiceBed : CLOUD_LOOK.maxSoundVolume;
-  if (edl.sound && edl.sound.volume > maxVol) errors.push(`The music is too loud here: at most ${maxVol}.`);
+  if (talking && edl.sound && edl.sound.volume > CLOUD_LOOK.maxVoiceBed) errors.push(`The music is too loud here: at most ${CLOUD_LOOK.maxVoiceBed}.`);
+  if (!talking && edl.sound && edl.audio !== "gym") errors.push('Set audio to "gym" when there\'s a song, so grunts and plates don\'t jump over it.');
   if (edl.coverS == null) errors.push("Pick a cover frame (coverS).");
   if (edl.fit === "fit") warnings.push("Blurred side bars: only for a clip filmed sideways.");
   return { errors: [...new Set(errors)], warnings: [...new Set(warnings)] };

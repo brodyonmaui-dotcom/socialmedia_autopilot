@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cardState, fmtLength, hasBusy, jobChip, jobsSummary, judgeChip, parseApproveInput, pollShouldRefresh, toggleIn, typeName } from "../view.js";
+import { fmtLength, hasBusy, jobChip, jobsSummary, judgeChip, parseApproveInput, pollShouldRefresh, toggleIn, typeName } from "../view.js";
 import { dayLabelOf, editsButtonLabel } from "../make.js";
 
 const fd = (o: Record<string, string[]>) => ({ get: (k: string) => o[k]?.[0] ?? null, getAll: (k: string) => o[k] ?? [] });
@@ -40,10 +40,6 @@ describe("edit jobs", () => {
     expect(pollShouldRefresh(prev, [{ id: "a", status: "running" }])).toBe(false);
     expect(pollShouldRefresh(prev, [{ id: "a", status: "done" }])).toBe(true);
     expect(pollShouldRefresh(prev, [{ id: "z", status: "done" }])).toBe(false);
-  });
-  it("card state shows a pending redo", () => {
-    expect(cardState(true)?.label).toMatch(/new version/);
-    expect(cardState(false)).toBeNull();
   });
 });
 

@@ -1,5 +1,5 @@
 /** Server-only loaders for /styles. */
-import { getCloudNotes, type CloudNote } from "@autopilot/media/src/cloud-edits.js";
+import { getCloudNotes, getCloudRules, type CloudNote, type CloudRule } from "@autopilot/media/src/cloud-memory.js";
 import {
   AUTO_EDIT_MIN_QUEUE_MAX,
   getAllTemplateOptions,
@@ -111,8 +111,10 @@ export async function loadTalking(pool: Pool, type: TalkingType): Promise<Talkin
 }
 
 export interface DailyData {
-  /** What the creator told Claude to remember, and whether Claude edits in the cloud (then the app's own top-up is off). */
+  /** The short rules Claude follows, and the creator's words it hasn't sorted into rules yet. */
+  claudeRules: CloudRule[];
   claudeNotes: CloudNote[];
+  /** Claude edits in the cloud (then the app's own top-up is off). */
   claudeOn: boolean;
   daily: AutoEditDaily;
   topUp: number;
@@ -122,6 +124,6 @@ export interface DailyData {
 
 /** Every tab: what the daily top-up makes, the min queue number and the sounds list. */
 export async function loadDaily(pool: Pool): Promise<DailyData> {
-  const [daily, topUp, sounds, claudeNotes] = await Promise.all([getAutoEditDaily(pool), getAutoEditMinQueue(pool), listSounds(pool), getCloudNotes(pool)]);
-  return { claudeNotes, claudeOn: !!process.env.EDITOR_API_TOKEN?.trim(), daily, topUp, topUpMax: AUTO_EDIT_MIN_QUEUE_MAX, sounds: sounds.map((s) => ({ id: s.id, name: s.name })) };
+  const [daily, topUp, sounds, claudeNotes, claude] = await Promise.all([getAutoEditDaily(pool), getAutoEditMinQueue(pool), listSounds(pool), getCloudNotes(pool), getCloudRules(pool)]);
+  return { claudeNotes, claudeRules: claude.rules, claudeOn: !!process.env.EDITOR_API_TOKEN?.trim(), daily, topUp, topUpMax: AUTO_EDIT_MIN_QUEUE_MAX, sounds: sounds.map((s) => ({ id: s.id, name: s.name })) };
 }

@@ -9,6 +9,7 @@ export const FONT_CSS: Record<FontId, { family: string; bold: boolean }> = {
   typewriter: { family: '"AP Typewriter", "Courier New", monospace', bold: true },
   neon: { family: '"AP Neon", cursive', bold: false },
   serif: { family: '"AP Serif", Georgia, serif', bold: false },
+  clean: { family: '"AP Clean", system-ui, sans-serif', bold: false },
 };
 
 type Css = Record<string, string | number>;

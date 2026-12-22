@@ -137,7 +137,7 @@ describe.skipIf(!url)("auto-edit Redo with feedback (db, fake storage and runner
 
     // A double tap returns the waiting redo and remembers nothing twice.
     expect(await redoWithFeedback(db, { mediaId: resultId, feedback, chips: [], interpretation: interp, remember: true })).toMatchObject({ ok: true, id: r.id, existing: true });
-    expect((await listReviewItems(db, { mediaIds: [resultId] }))[0]!.redoPending).toBe(true);
+    expect((await listReviewItems(db, { mediaIds: [resultId] }))[0]!.redo).toMatchObject({ byClaude: false, failed: false });
 
     // Later edits get the rules.
     const extra = await clip("later");

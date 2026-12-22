@@ -9,7 +9,7 @@ import { RangeField, SecField, Swatches } from "./parts.js";
 
 const LOOKS: Array<[TextLook, string]> = [["none", "None"], ["shadow", "Shadow"], ["outline", "Outline"], ["box", "Box"]];
 const ALIGNS: Array<[TextAlign, string]> = [["left", "Left"], ["center", "Centre"], ["right", "Right"]];
-const FONT_LABELS: Record<FontId, string> = { classic: "Classic", modern: "Modern", strong: "Strong", typewriter: "Typewriter", neon: "Neon", serif: "Serif" };
+const FONT_LABELS: Record<FontId, string> = { classic: "Classic", modern: "Modern", strong: "Strong", typewriter: "Typewriter", neon: "Neon", serif: "Serif", clean: "Clean" };
 const WEIGHTS: Array<["bold" | "plain", string]> = [["bold", "Bold"], ["plain", "Plain"]];
 
 /** Text overlays. Drag them on the preview; this panel does the rest. The selected one is open, the others are one-line chips. */

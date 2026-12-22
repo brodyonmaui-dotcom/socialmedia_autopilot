@@ -29,6 +29,20 @@ const CHIP_IDS = new Set<string>(FEEDBACK_CHIPS.map((c) => c.id));
 export const isFeedbackChip = (v: unknown): v is FeedbackChipId => typeof v === "string" && CHIP_IDS.has(v);
 export const chipLabel = (id: FeedbackChipId): string => FEEDBACK_CHIPS.find((c) => c.id === id)!.label;
 
+/** One-tap reasons on Discard. */
+export const DISCARD_CHIPS = [
+  { id: "lighting", label: "Bad lighting" },
+  { id: "sound", label: "Wrong sound" },
+  { id: "text", label: "Text is off" },
+  { id: "cuts", label: "Bad cuts" },
+  { id: "clips", label: "Wrong clips" },
+  { id: "boring", label: "Boring" },
+  { id: "style", label: "Not my style" },
+] as const;
+export type DiscardChipId = (typeof DISCARD_CHIPS)[number]["id"];
+/** The reasons' plain words, unknown ones left out. */
+export const discardLabels = (ids: unknown): string[] => (Array.isArray(ids) ? DISCARD_CHIPS.filter((c) => ids.includes(c.id)).map((c) => c.label) : []);
+
 // ---------- Editor rules ----------
 
 export const EDITOR_RULE_BOUNDS = {

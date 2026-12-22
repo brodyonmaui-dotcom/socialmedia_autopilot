@@ -1,11 +1,12 @@
 /** Server-only loader for /review: the cards (caption suggestion, next open slots, judge chip) and the edits being made. */
 import { captionGroupForClip, composeTemplateCaption, hashtagSetsOf, type Platform } from "@autopilot/core";
-import { listAutoEditJobs, listReviewItems, type AutoEditJob, type ReviewItem } from "@autopilot/media/src/auto-edit-store.js";
+import { chipLabel, listAutoEditJobs, listReviewItems, type AutoEditJob, type ReviewItem } from "@autopilot/media/src/auto-edit-store.js";
 import { lintText } from "@autopilot/research";
 import type { Pool } from "pg";
 import { createSlotPicker } from "../calendar/next-slot.js";
+import { relativeTime } from "../engagement/queries.js";
 import { whenText } from "../library/add-to-calendar.js";
-import { judgeChip, REVIEW_PLATFORMS, type ReviewPlatform } from "./view.js";
+import { fmtLength, judgeChip, REVIEW_PLATFORMS, typeName, type ReviewPlatform } from "./view.js";
 
 const CAPTION_REPEAT_DAYS = 14;
 
@@ -22,7 +23,44 @@ export interface ReviewCard {
   version: string | null;
 }
 
+/** A video the creator sent back with Redo: one line until the new version is here. */
+export interface WaitingEdit {
+  mediaId: string;
+  /** Its title, or "Workout edit 0:24". */
+  name: string;
+  clipUrl: string;
+  posterUrl: string | null;
+  redoId: string;
+  byClaude: boolean;
+  failed: boolean;
+  words: string | null;
+  chips: string[];
+  /** "20 min ago". */
+  sent: string;
+}
+
+export function waitingEdit(item: ReviewItem, now: Date): WaitingEdit | null {
+  const r = item.redo;
+  if (!r) return null;
+  const first = item.cloud?.caption.split("\n")[0]?.trim();
+  return {
+    mediaId: item.mediaId,
+    name: item.cloud?.title.trim() || first || `${typeName(item.videoType)} edit ${fmtLength(item.durationS)}`.trim(),
+    clipUrl: item.clipUrl,
+    posterUrl: item.posterUrl,
+    redoId: r.id,
+    byClaude: r.byClaude,
+    failed: r.failed,
+    words: r.words,
+    chips: r.chips.map(chipLabel),
+    sent: relativeTime(r.at, now),
+  };
+}
+
 export interface ReviewData {
+  /** Sent back, waiting for the new version (newest first). */
+  waiting: WaitingEdit[];
+  /** Waiting for the creator. */
   cards: ReviewCard[];
   /** Edits being made plus the last day's failures. */
   jobs: AutoEditJob[];
@@ -47,8 +85,10 @@ export async function loadReview(pool: Pool, now: Date, timeZone: string): Promi
     pool.query(`select distinct caption from batch_items where platform = 'instagram' and caption <> '' and created_at >= $1::timestamptz`, [new Date(now.getTime() - CAPTION_REPEAT_DAYS * 86_400_000).toISOString()]),
   ]);
   const used = new Set<string>((recent.rows as Array<{ caption: string }>).map((r) => r.caption));
-  const picker = items.length ? await createSlotPicker(pool, now, timeZone) : null;
-  const cards: ReviewCard[] = items.map((item) => {
+  const todo = items.filter((i) => !i.redo);
+  const waiting = items.filter((i) => i.redo).sort((a, b) => b.redo!.at.localeCompare(a.redo!.at)).map((i) => waitingEdit(i, now)!);
+  const picker = todo.length ? await createSlotPicker(pool, now, timeZone) : null;
+  const cards: ReviewCard[] = todo.map((item) => {
     const g = captionGroupForClip(item.videoType); // trading / unknown → no suggestion
     const suggestion = item.cloud
       ? item.cloud.caption // Claude wrote one for this very video
@@ -63,5 +103,5 @@ export async function loadReview(pool: Pool, now: Date, timeZone: string): Promi
     }
     return { item, suggestion, title: item.cloud ? item.cloud.title : (item.hook ?? "").slice(0, 100), slots, judge: judgeCaption(suggestion), version: versionLabel(item, items) };
   });
-  return { cards, jobs };
+  return { waiting, cards, jobs };
 }

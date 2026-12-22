@@ -27,6 +27,7 @@ A college student documenting lifting, running, eating and day trading in real t
 - **Emojis:** **0–1 per caption**, usually at the end and often ironic: 🥀 😔 🤷🏼‍♂️ 🙂‍↕️ 😊. Meal-prep titles and list items may carry food emojis (🍌 🌯 🥣). Never 🔥💯🚀💪 strings.
 - **Hashtags:** Instagram ≤5, TikTok 3–5, YouTube 3 in the description. Niche-relevant, from his real set: `#daytrading #nasdaq #ict #gym #gymbro #physique #discipline #mealprep #highproteinmeals #fulldayofeating #collegefitness #physicaltherapy #hypertrophy`. Inside jokes like `#profitablegambling` are his voice and OK occasionally. No brand hashtags (e.g. `#gymshark`) unless he asks.
 - **Swearing:** natural in captions, as he'd talk to friends. **Auto-replies and DM drafts never swear** (confirmed by the creator).
+- **Reps, never the weight** (creator, 2026-12-22): "bench to failure", "last two reps", never pounds, kilos or plates. Checked by code for Claude's gym edits.
 - **Calls to action:** rare and soft. At most one low-key question on tip/education posts ("What's your go-to back exercise? 👇"). Never "follow for more", "comment X for Y", "wait for it", or "link in bio" (until monetization is on).
 - **Don't copy his typos** ("twords" → "towards"), but keep his casual phrasing ("Welp", "oh well", "onto the next one", "is all").
 

@@ -2,11 +2,12 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
-import { approveReviewAction, discardReviewAction, judgeCaptionAction } from "../../app/review/actions.js";
+import { approveReviewAction, judgeCaptionAction } from "../../app/review/actions.js";
 import type { ReviewCard } from "../../lib/review/load.js";
 import { cardTemplateLines } from "../../lib/review/make.js";
-import { cardState, fmtLength, REVIEW_PLATFORMS, toggleIn, typeName, WRITE_CAPTION_NOTE, type ReviewPlatform } from "../../lib/review/view.js";
+import { fmtLength, REVIEW_PLATFORMS, toggleIn, typeName, WRITE_CAPTION_NOTE, type ReviewPlatform } from "../../lib/review/view.js";
 import { Badge, ButtonLink, Chip, ChipButton, ConfirmSheet, Icon, InlineNotice, Input, PlatformLogo, Textarea } from "../ui/index.js";
+import { DiscardSheet } from "./DiscardSheet.js";
 import { RedoSheet } from "./RedoSheet.js";
 
 /** One card per edit waiting in Review: player, caption, platforms with their next open times, judge chip, the four buttons. */
@@ -17,10 +18,9 @@ export function ReviewCardView({ card }: { card: ReviewCard }) {
   const [caption, setCaption] = useState(card.suggestion);
   const [title, setTitle] = useState(card.title);
   const [judge, setJudge] = useState(card.judge);
-  const [msg, setMsg] = useState<{ tone: "info" | "danger"; text: string } | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [busy, start] = useTransition();
   const seq = useRef(0);
-  const state = cardState(item.redoPending, item.cloud !== null);
   const len = fmtLength(item.durationS);
   const lines = cardTemplateLines(item.templateInfo);
   const noCaptionAdvice = !card.suggestion && !caption.trim();
@@ -38,7 +38,7 @@ export function ReviewCardView({ card }: { card: ReviewCard }) {
 
   const approve = () =>
     start(async () => {
-      setMsg(null);
+      setError(null);
       const fd = new FormData();
       fd.set("mediaId", item.mediaId);
       fd.set("caption", caption);
@@ -47,7 +47,7 @@ export function ReviewCardView({ card }: { card: ReviewCard }) {
       const r = await approveReviewAction(fd).catch(() => ({ ok: false as const, error: "Something went wrong. Check the calendar before trying again." }));
       // The card leaves Review with the video, so what happened (also a post left as a draft) goes to the top of the page.
       if (r.ok) router.push(`/review?note=${encodeURIComponent(r.note)}`);
-      else setMsg({ tone: "danger", text: r.error });
+      else setError(r.error);
     });
 
   const slotLines = REVIEW_PLATFORMS.filter((p) => platforms.includes(p.id));
@@ -74,7 +74,6 @@ export function ReviewCardView({ card }: { card: ReviewCard }) {
           <span className="text-[14px] text-ds-muted">· {item.sourceIds.length === 1 ? "1 clip" : `${item.sourceIds.length} clips`}</span>
           {card.version ? <Badge tone="neutral">{card.version}</Badge> : null}
           {item.cloud ? <Badge tone="accent">Made by Claude</Badge> : null}
-          {state ? <Badge tone={state.tone}>{state.label}</Badge> : null}
         </header>
         {item.cloud?.note ? <p className="text-[14px] text-ds-muted">{item.cloud.note}</p> : null}
         {card.version ? <p className="text-[14px] text-ds-muted">Same video, different words on screen. Put each version on a different platform, or discard the one you like less.</p> : null}
@@ -132,9 +131,9 @@ export function ReviewCardView({ card }: { card: ReviewCard }) {
           </Chip>
         </div>
 
-        {msg ? (
-          <InlineNotice tone={msg.tone === "info" ? "info" : "danger"} live>
-            {msg.text}
+        {error ? (
+          <InlineNotice tone="danger" live>
+            {error}
           </InlineNotice>
         ) : null}
 
@@ -143,7 +142,7 @@ export function ReviewCardView({ card }: { card: ReviewCard }) {
             triggerLabel="Approve & schedule"
             triggerVariant="solid"
             triggerClassName="flex-1 sm:flex-none"
-            disabled={busy || platforms.length === 0 || item.redoPending}
+            disabled={busy || platforms.length === 0}
             title="Schedule this video?"
             confirmLabel="Approve & schedule"
             onConfirm={approve}
@@ -169,20 +168,8 @@ export function ReviewCardView({ card }: { card: ReviewCard }) {
           <ButtonLink href={`/studio?from=${encodeURIComponent(item.mediaId)}`} variant="outline" className="flex-1 sm:flex-none">
             Edit in Studio
           </ButtonLink>
-          <RedoSheet mediaId={item.mediaId} disabled={busy || item.redoPending} onDone={(note) => setMsg({ tone: "info", text: note })} className="flex-1 sm:flex-none" />
-          <ConfirmSheet
-            triggerLabel="Discard"
-            triggerVariant="ghost"
-            triggerTone="danger"
-            title="Discard this edit?"
-            confirmLabel="Discard"
-            body="The video is archived (not deleted) and its clips go back into the pool for new edits."
-            onConfirm={async () => {
-              const r = await discardReviewAction(item.mediaId);
-              if (r.ok) router.refresh();
-              else setMsg({ tone: "danger", text: r.error });
-            }}
-          />
+          <RedoSheet mediaId={item.mediaId} disabled={busy} className="flex-1 sm:flex-none" />
+          <DiscardSheet mediaId={item.mediaId} disabled={busy} />
         </div>
       </div>
     </article>

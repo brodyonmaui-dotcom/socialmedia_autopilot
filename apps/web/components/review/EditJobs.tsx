@@ -7,8 +7,11 @@ import { pollEditsAction } from "../../app/review/actions.js";
 import { hasBusy, jobChip, jobsSummary, POLL_MS, pollShouldRefresh, typeName } from "../../lib/review/view.js";
 import { Chip, DataList, DataRow, Icon } from "../ui/index.js";
 
-/** Edits being made (and the last day's failures). Polls while anything is queued or running, then refreshes the page. */
-export function EditJobs({ initial }: { initial: AutoEditJob[] }) {
+/**
+ * Edits being made (and the last day's failures). Polls while anything is queued or running, then refreshes the page.
+ * `elsewhere`: redos the waiting group already shows (still polled, not listed twice).
+ */
+export function EditJobs({ initial, elsewhere = [] }: { initial: AutoEditJob[]; elsewhere?: string[] }) {
   const router = useRouter();
   const [jobs, setJobs] = useState(initial);
   const prev = useRef(new Set(initial.filter((j) => j.status === "queued" || j.status === "running").map((j) => j.id)));
@@ -30,9 +33,9 @@ export function EditJobs({ initial }: { initial: AutoEditJob[] }) {
     };
   }, [jobs, router]);
 
-  const shown = jobs.filter((j) => j.status !== "done");
+  const shown = jobs.filter((j) => j.status !== "done" && !elsewhere.includes(j.id));
   if (shown.length === 0) return null;
-  const summary = jobsSummary(jobs);
+  const summary = jobsSummary(shown);
   return (
     <section aria-label="Edits being made" className="mb-3 rounded-ds-lg border border-ds-line bg-ds-card p-4 lg:mb-4 lg:p-5">
       {summary ? (

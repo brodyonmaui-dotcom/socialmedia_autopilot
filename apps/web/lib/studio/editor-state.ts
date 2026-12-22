@@ -29,7 +29,7 @@ export interface EditorState {
   /** F33 EDL fields Studio does not edit but must hand back untouched (missing = as before F33). */
   grade?: Edl["grade"];
   long?: true;
-  audio?: "voice";
+  audio?: Edl["audio"];
   /** An opened EDL with more than 10 texts keeps room for all of them (up to 60). */
   maxTexts?: number;
 }
@@ -244,7 +244,7 @@ export function restore(raw: unknown, clipIds: Set<string>, soundIds: Set<string
     seq: typeof o.seq === "number" ? o.seq : 1000,
     ...(o.grade === "moody" ? { grade: "moody" as const } : {}),
     ...(o.long === true ? { long: true as const } : {}),
-    ...(o.audio === "voice" ? { audio: "voice" as const } : {}),
+    ...(o.audio === "voice" || o.audio === "gym" ? { audio: o.audio } : {}),
     ...(typeof o.maxTexts === "number" && o.maxTexts > LIMITS.maxTexts ? { maxTexts: Math.min(o.maxTexts, LONG_LIMITS.maxTexts) } : {}),
   };
 }

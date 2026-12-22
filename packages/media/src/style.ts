@@ -53,7 +53,7 @@ export const STYLE_BOUNDS = {
 } as const;
 
 /** Plain names for the hook fonts (Styles page, "what changed"). */
-export const HOOK_FONT_LABEL: Record<FontId, string> = { classic: "Classic", modern: "Modern", strong: "Strong", typewriter: "Typewriter", neon: "Neon", serif: "Serif" };
+export const HOOK_FONT_LABEL: Record<FontId, string> = { classic: "Classic", modern: "Modern", strong: "Strong", typewriter: "Typewriter", neon: "Neon", serif: "Serif", clean: "Clean" };
 export const DEFAULT_HOOK_FONT: FontId = "classic";
 
 export const DEFAULT_STYLES: Record<StyleType, EditStyle> = {

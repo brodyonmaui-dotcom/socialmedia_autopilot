@@ -169,12 +169,13 @@ describe.skipIf(!url)("a cloud edit from Approve to posted (db, fake adapters)",
   });
 
   const sound = async () => String((await db.query(`insert into sounds (name, r2_key, duration_s) values ('test sound', $1, 60) returning id`, [`sounds/c2p-${run}-${++n}.m4a`])).rows[0].id);
-  const title = { text: "one honest day", startS: 0, endS: 2.5, position: "top", style: "bold", bg: "shadow" };
+  const title = { text: "one honest day", startS: 0, endS: 2.5, position: "top", style: "bold", font: "clean", bg: "shadow" };
   const plans: Array<[string, boolean, (soundId: string | null) => Promise<{ caption: string; title: string }>]> = [];
   for (const withSound of [false, true]) {
     const mix = (id: string | null, volume: number) => ({ sound: id ? { soundId: id, offsetS: 0, volume } : null });
-    plans.push(["gym-edit", withSound, async (s) => gym(await clip(), 2, mix(s, 0.5))]);
-    plans.push(["day-breakdown", withSound, async (s) => ({ template: "day-breakdown", videoType: "workout", ...words(), edl: edl([cut(await clip(), 1, 7), cut(await clip(), 1, 7), cut(await clip(), 1, 7), cut(await clip(), 1, 7)], { texts: [title], ...mix(s, 0.5) }) })]);
+    const gymMix = (id: string | null) => ({ ...mix(id, 0.5), ...(id ? { audio: "gym" } : {}) });
+    plans.push(["gym-edit", withSound, async (s) => gym(await clip(), 2, gymMix(s))]);
+    plans.push(["day-breakdown", withSound, async (s) => ({ template: "day-breakdown", videoType: "workout", ...words(), edl: edl([cut(await clip(), 1, 7), cut(await clip(), 1, 7), cut(await clip(), 1, 7), cut(await clip(), 1, 7)], { texts: [title], ...gymMix(s) }) })]);
     plans.push(["talking", withSound, async (s) => ({ template: "talking", videoType: "yap", ...words(), edl: edl([cut(await clip(), 1, 21)], { audio: "voice", ...mix(s, 0.1) }) })]);
   }
 

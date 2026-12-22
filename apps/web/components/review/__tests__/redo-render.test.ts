@@ -11,7 +11,7 @@ const { LearnedPanel } = await import("../../styles/LearnedPanel.js");
 
 describe("F31 render smoke (server markup)", () => {
   it("Redo opens a sheet: the question, a 2,000-character box, the eight chips, Remember on by default", () => {
-    const html = renderToStaticMarkup(h(RedoSheet, { mediaId: "c0000000-0000-4000-8000-000000000001", onDone: () => {} }));
+    const html = renderToStaticMarkup(h(RedoSheet, { mediaId: "c0000000-0000-4000-8000-000000000001" }));
     expect(html).toContain(">Redo</button>");
     expect(html).toContain("What should be different?");
     expect(html).toContain('maxLength="2000"');

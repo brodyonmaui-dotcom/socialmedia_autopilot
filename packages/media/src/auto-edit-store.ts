@@ -12,6 +12,7 @@ import {
   applyStyleChanges,
   editorRulesKey,
   interpretationSummary,
+  isFeedbackChip,
   mergeRules,
   parseEditorRules,
   parseFeedbackInput,
@@ -20,6 +21,7 @@ import {
   rulesSentences,
   styleToRemember,
   type EditorRules,
+  type FeedbackChipId,
   type FeedbackContext,
   type FeedbackInterpretation,
 } from "./feedback.js";
@@ -62,7 +64,7 @@ import { dropCloudRedos } from "./cloud-edits.js";
 import { captionTemplateFor, SPLIT_BREAKDOWN, type TemplateInfo } from "./templates.js";
 import { loadPoolFacts, templatePickRequests, type TemplatePickDay, type TemplatePickExercise } from "./templates-pick.js";
 import type { TemplateMeasurement } from "./template-learn.js";
-import type { CaptionTemplateContext } from "@autopilot/core";
+import { REDO_PENDING_SQL, SENT_BACK_SQL, type CaptionTemplateContext } from "@autopilot/core";
 
 export type { AutoEditDb } from "./sessions.js";
 // F31: the chips, rules and sentences, for the web (which may only deep-import this file and style.ts).
@@ -440,6 +442,18 @@ export async function queueAutoPick(
 
 // ---------- Review ----------
 
+export interface PendingRedo {
+  id: string;
+  /** Claude does it in its next session; false = the app is cutting it now. */
+  byClaude: boolean;
+  /** Claude tried and couldn't hand it in: it tries again next session. */
+  failed: boolean;
+  /** What the creator said, whole. */
+  words: string | null;
+  chips: FeedbackChipId[];
+  at: string;
+}
+
 export interface ReviewItem {
   mediaId: string;
   /** null = a review video that isn't an auto edit. */
@@ -459,8 +473,8 @@ export interface ReviewItem {
   /** The EDL (Edit in Studio opens it). */
   edl: Edl | null;
   createdAt: string;
-  /** A Redo of this edit is queued or rendering. */
-  redoPending: boolean;
+  /** Sent back with Redo, new version not here yet (null = it's the creator's turn). */
+  redo: PendingRedo | null;
   /** F31: the creator's words this edit was redone with (null = none). */
   feedback: string | null;
   /** F33: the template it was made with ("montage" for F27 edits and non-auto videos). */
@@ -482,11 +496,26 @@ export interface ReviewItem {
 const REVIEW_SQL = `select m.id, m.video_type, m.duration_s, m.poster_key, coalesce(m.lifecycle_at, m.created_at) as at,
        a.id as auto_edit_id, a.source_ids, a.style, a.feedback, a.template, a.template_options, a.template_info, a.origin, a.caption, a.title, a.note, e.params as edl,
        (select max(coalesce(s.captured_at, s.created_at)) from media s where s.id = any(a.source_ids)) as footage_at,
-       exists (select 1 from auto_edits x where a.id is not null and x.replaces = a.id and x.status in ('queued','running')) as redo_pending
+       rd.redo
   from media m
   left join lateral (select a.* from auto_edits a where a.result_media_id = m.id order by a.finished_at desc nulls last, a.requested_at desc limit 1) a on true
+  left join lateral (select jsonb_build_object('id', x.id, 'origin', x.origin, 'status', x.status, 'words', coalesce(x.feedback_parsed->>'words', x.feedback), 'chips', x.feedback_parsed->'chips', 'at', x.requested_at) as redo
+                       from auto_edits x where x.replaces = a.id and ${REDO_PENDING_SQL("x")} order by x.requested_at desc limit 1) rd on true
   left join lateral (select e.params from media_edits e where e.result_media_id = m.id order by e.requested_at desc limit 1) e on true
  where m.lifecycle = 'review' and m.role = 'final' and m.status <> 'archived'`;
+
+function pendingRedo(v: unknown): PendingRedo | null {
+  const r = v as { id?: unknown; origin?: unknown; status?: unknown; words?: unknown; chips?: unknown; at?: unknown } | null;
+  if (!r || typeof r !== "object" || !r.id) return null;
+  return {
+    id: String(r.id),
+    byClaude: r.origin === "cloud-redo",
+    failed: r.status === "failed",
+    words: typeof r.words === "string" && r.words ? r.words : null,
+    chips: Array.isArray(r.chips) ? r.chips.filter(isFeedbackChip) : [],
+    at: iso(r.at)!,
+  };
+}
 
 /**
  * Every video waiting in Review. F33 recency: newest FOOTAGE first (the edit's newest source recording,
@@ -526,7 +555,7 @@ export async function listReviewItems(db: AutoEditDb, opts: { limit?: number; me
       sourceIds: Array.isArray(r.source_ids) ? (r.source_ids as unknown[]).map(String) : [],
       edl,
       createdAt: iso(r.at)!,
-      redoPending: r.redo_pending === true,
+      redo: pendingRedo(r.redo),
       feedback: typeof r.feedback === "string" && r.feedback ? r.feedback : null,
       template,
       templateLabel: TEMPLATE_LABELS[template],
@@ -539,9 +568,9 @@ export async function listReviewItems(db: AutoEditDb, opts: { limit?: number; me
   });
 }
 
-/** The Review nav badge. */
+/** The Review nav badge: videos waiting for the creator, not the ones they sent back. */
 export async function countReviewItems(db: AutoEditDb): Promise<number> {
-  const { rows } = await db.query(`select count(*)::int as n from media m where m.lifecycle = 'review' and m.role = 'final' and m.status <> 'archived'`);
+  const { rows } = await db.query(`select count(*)::int as n from media m where m.lifecycle = 'review' and m.role = 'final' and m.status <> 'archived' and not ${SENT_BACK_SQL("m")}`);
   return Number(rows[0]?.n ?? 0);
 }
 
@@ -577,7 +606,8 @@ const jobFromRow = (r: Record<string, unknown>): AutoEditJob => ({
 /** Edits being made (queued/running) and the ones that failed in the last day ("Making 2 edits…", errors). */
 export async function listAutoEditJobs(db: AutoEditDb, opts: { failedSinceHours?: number } = {}): Promise<AutoEditJob[]> {
   const { rows } = await db.query(
-    `select * from auto_edits where status in ('queued','running') or (status = 'failed' and finished_at > now() - make_interval(hours => $1::int))
+    `select * from auto_edits where status in ('queued','running')
+        or (status = 'failed' and finished_at > now() - make_interval(hours => $1::int) and feedback_parsed->>'cancelled' is null)
       order by requested_at desc limit 50`,
     [opts.failedSinceHours ?? 24],
   );
@@ -1040,6 +1070,32 @@ export async function markAsExample(db: AutoEditDb, mediaIds: string[], exampleF
       );
     return r;
   });
+}
+
+/** Files examples under the format they really show (an editing session looked at them). Only videos that are examples already. */
+export async function refileExamples(db: AutoEditDb, raw: unknown): Promise<{ ok: true; filed: number } | { ok: false; errors: string[] }> {
+  const list = (Array.isArray(raw) ? raw : []) as Array<{ id?: unknown; format?: unknown } | null>;
+  if (!list.length || list.length > EXAMPLE_MARK_MAX) return { ok: false, errors: [`Give 1 to ${EXAMPLE_MARK_MAX} examples.`] };
+  const errors: string[] = [];
+  const by = new Map<ExampleFor, string[]>();
+  for (const e of list) {
+    const id = String(e?.id ?? "").toLowerCase();
+    const tag = id.slice(0, 8) || "?";
+    const format = e?.format;
+    if (!isUuid(id)) errors.push(`${tag}: that isn't an example.`);
+    else if (!isExampleFor(format)) errors.push(`${tag}: that format doesn't exist.`);
+    else by.set(format, [...(by.get(format) ?? []), id]);
+  }
+  const ids = [...by.values()].flat();
+  const { rows } = await db.query(`select id from media where id = any($1::uuid[]) and example_for is not null`, [ids]);
+  const have = new Set((rows as Array<{ id: string }>).map((r) => String(r.id)));
+  for (const id of ids) if (!have.has(id)) errors.push(`${id.slice(0, 8)}: that isn't an example.`);
+  if (errors.length) return { ok: false, errors };
+  for (const [format, group] of by) {
+    const r = await markAsExample(db, group, format);
+    if (!r.ok) return { ok: false, errors: [r.error] };
+  }
+  return { ok: true, filed: ids.length };
 }
 
 /**

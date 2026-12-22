@@ -61,12 +61,6 @@ export function pollShouldRefresh(prevIds: ReadonlySet<string>, now: ReadonlyArr
   return now.some((j) => prevIds.has(j.id) && (j.status === "done" || j.status === "failed"));
 }
 
-/** "Redo is on its way" etc. for the card's own state. */
-export function cardState(redoPending: boolean, byClaude = false): { label: string; tone: JobTone } | null {
-  if (redoPending && byClaude) return { label: "Waiting for Claude's redo", tone: "neutral" };
-  return redoPending ? { label: "A new version is being made", tone: "accent" } : null;
-}
-
 /** Plain-words "Approve & schedule" result, e.g. "Scheduled 3 posts". Kept thin: the heavy text is scheduleNote. */
 export function approvedLine(scheduled: number): string {
   return scheduled === 1 ? "Scheduled 1 post" : `Scheduled ${scheduled} posts`;

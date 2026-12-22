@@ -58,6 +58,13 @@ export function isAutoPickable(role: MediaRole, lifecycle: Lifecycle, exampleFor
 export const NOT_EXAMPLE_SQL = (alias = "m"): string => `${alias}.example_for is null`;
 export const isStyleExample = (exampleFor: unknown): boolean => typeof exampleFor === "string" && exampleFor !== "";
 
+/** A Redo of `x` that hasn't come back. Claude's stay open after a failed try, unless the creator took it back. */
+export const REDO_PENDING_SQL = (x = "x"): string =>
+  `(${x}.status in ('queued','running') or (${x}.origin = 'cloud-redo' and ${x}.status = 'failed' and ${x}.feedback_parsed->>'cancelled' is null))`;
+/** `m` (a video in Review) was sent back and its new version isn't there yet: not the creator's turn, so no badge, no nudge. */
+export const SENT_BACK_SQL = (m = "m"): string =>
+  `exists (select 1 from auto_edits sb_o join auto_edits sb_x on sb_x.replaces = sb_o.id where sb_o.result_media_id = ${m}.id and ${REDO_PENDING_SQL("sb_x")})`;
+
 /** One calendar item of a clip, as the lifecycle sees it. */
 export interface ClipItemFact {
   status: string;

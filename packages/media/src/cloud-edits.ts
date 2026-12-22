@@ -4,9 +4,11 @@
  * used, hand in a finished edit (it lands in Review) and read what the creator said. Nothing here approves,
  * schedules, publishes or deletes.
  */
-import { LONG_TAKE_S, NOT_EXAMPLE_SQL } from "@autopilot/core";
+import { LONG_TAKE_S, NOT_EXAMPLE_SQL, REDO_PENDING_SQL, SENT_BACK_SQL } from "@autopilot/core";
 import { outputDuration, parseEdl, type Edl } from "./edl.js";
-import { checkCloudEdit, isCloudTemplate, isCloudVideoType, type CloudTemplate, type CloudVideoType } from "./cloud-rules.js";
+import { checkCloudEdit, isCloudTemplate, isCloudVideoType, mentionsWeight, type CloudTemplate, type CloudVideoType } from "./cloud-rules.js";
+import { getClipNotes, styleSources, type ClipNote, type StyleSource } from "./cloud-clips.js";
+import { addCloudNote, getCloudNotes, getCloudRules, type CloudNote, type CloudRules } from "./cloud-memory.js";
 import { raiseEditReady } from "./edit-alerts.js";
 import type { AutoEditDb } from "./sessions.js";
 
@@ -16,8 +18,6 @@ export const CLOUD_EDIT_FOLDER = "Claude edits";
 export const CLOUD_ORIGIN = "cloud";
 /** The creator tapped Redo on a cloud edit: waits as 'queued' for the next session (never the worker's auto-editor). */
 export const CLOUD_REDO_ORIGIN = "cloud-redo";
-export const CLOUD_NOTES_KEY = "cloud_editor_notes";
-export const CLOUD_NOTES_MAX = 60;
 /** Most cloud edits waiting in Review at once, so a runaway session can't bury the creator. */
 export const CLOUD_REVIEW_MAX = 25;
 
@@ -66,6 +66,8 @@ export interface CloudClip {
   recordedAt: string;
   /** Parts of it that live edits already show ([in, out] seconds): cut something else. */
   shown: Array<[number, number]>;
+  /** What an earlier session saw in it (null = nobody has looked yet). Finished and skipped ones aren't footage. */
+  note: ClipNote | null;
 }
 
 /** What live edits already show of these clips (`skip` = the edit being redone and the other versions of the same video; split breakdowns are recaps, so they don't count). */
@@ -142,6 +144,7 @@ export async function listCloudClips(db: AutoEditDb, opts: { sinceDays?: number;
       order by at desc, m.id limit $4`,
     [opts.includeUsed ? ["new", "ready", "used"] : ["new", "ready"], Math.max(1, Math.min(3650, opts.sinceDays ?? 60)), opts.videoType ?? null, Math.max(1, Math.min(300, opts.limit ?? 150)), opts.onlyIds ?? null],
   );
+  const notes = await getClipNotes(db);
   const idsOf = (reusable: boolean) => (rows as Array<{ id: string; reusable: boolean }>).filter((r) => r.reusable === reusable).map((r) => String(r.id));
   const shown = new Map([...(await shownRanges(db, idsOf(false))), ...(await earlierRanges(db, idsOf(true)))]);
   return (rows as Array<Record<string, unknown>>).map((r) => ({
@@ -157,18 +160,8 @@ export async function listCloudClips(db: AutoEditDb, opts: { sinceDays?: number;
     height: num(r.turned ? r.width : r.height),
     recordedAt: iso(r.at)!,
     shown: shown.get(String(r.id)) ?? [],
+    note: notes[String(r.id)] ?? null,
   }));
-}
-
-export interface CloudExample {
-  id: string;
-  exampleFor: string;
-  durationS: number | null;
-}
-/** Other creators' videos the creator marked as examples: to study the structure, never footage. */
-export async function listCloudExamples(db: AutoEditDb): Promise<CloudExample[]> {
-  const { rows } = await db.query(`select id, example_for, duration_s from media where example_for is not null and coalesce(r2_key, '') <> '' order by updated_at desc limit 60`);
-  return (rows as Array<Record<string, unknown>>).map((r) => ({ id: String(r.id), exampleFor: String(r.example_for), durationS: num(r.duration_s) }));
 }
 
 export interface CloudSound {
@@ -190,13 +183,15 @@ export async function listCloudSounds(db: AutoEditDb): Promise<CloudSound[]> {
   return (rows as Array<Record<string, any>>).map((r) => ({ id: String(r.id), name: String(r.name), durationS: num(r.duration_s), bpm: num(r.bpm), dropS: num(r.beat_drop?.t), recentUses: Number(r.uses) }));
 }
 
-/** The storage key behind a clip, example or sound the session may download; null for anything else. */
+/** The storage key behind a clip, example, finished video or sound the session may download; null for anything else. */
 export async function cloudFileKey(db: AutoEditDb, kind: "clip" | "sound", id: string): Promise<string | null> {
   if (!isUuid(id)) return null;
   const { rows } =
     kind === "sound"
       ? await db.query(`select r2_key from sounds where id = $1 and archived_at is null`, [id])
-      : await db.query(`select m.r2_key from media m where m.id = $1 and ((${SOURCE_SQL} and m.lifecycle in ('new','ready','used')) or (m.example_for is not null and coalesce(m.r2_key, '') <> ''))`, [id]);
+      : await db.query(`select m.r2_key from media m where m.id = $1 and coalesce(m.r2_key, '') <> ''
+             and ((${SOURCE_SQL} and m.lifecycle in ('new','ready','used')) or m.example_for is not null
+               or (m.role = 'final' and m.status <> 'archived' and m.lifecycle in ('review','ready','scheduled','posted')))`, [id]);
   return rows[0]?.r2_key ? String(rows[0].r2_key) : null;
 }
 
@@ -232,7 +227,7 @@ export interface CheckedCloudEdit {
 }
 export type CheckResult = { ok: true; edit: CheckedCloudEdit; warnings: string[] } | { ok: false; errors: string[] };
 
-const REDO_OPEN_SQL = `a.origin = '${CLOUD_REDO_ORIGIN}' and a.status in ('queued','failed')
+const REDO_OPEN_SQL = `a.origin = '${CLOUD_REDO_ORIGIN}' and a.status in ('queued','failed') and ${REDO_PENDING_SQL("a")}
   and exists (select 1 from auto_edits o join media r on r.id = o.result_media_id where o.id = a.replaces and r.lifecycle = 'review')
   and not exists (select 1 from auto_edits n where n.replaces = a.replaces and n.id <> a.id and n.status in ('queued','running','done') and n.requested_at > a.requested_at)`;
 
@@ -324,9 +319,14 @@ export async function checkCloudHandIn(db: AutoEditDb, input: CloudEditInput, li
   const more = template === "talking" ? (rows as Array<Record<string, unknown>>).filter((r) => r.reusable === true).map((r) => String(r.id)) : [];
   const earlier = await earlierRanges(db, more, skip);
   const durations = new Map<string, number>();
+  const notes = await getClipNotes(db);
   for (const id of sourceIds) {
     const r = byId.get(id);
     const tag = id.slice(0, 8);
+    // A redo may keep its own clips, whatever a session noted about them since.
+    const kind = family?.sources.includes(id) ? null : notes[id]?.kind;
+    if (kind === "finished") errors.push(`Clip ${tag} is a finished video of his: learn from it, cut from his footage.`);
+    if (kind === "skip") errors.push(`Clip ${tag} was set aside: ${notes[id]!.text}`);
     if (!r || r.usable !== true) errors.push(`Clip ${tag} can't be used (gone, a style example, or a finished edit).`);
     else if (more.includes(id)) {
       if (edl.clips.some((c) => (earlier.get(id) ?? []).some(([a, b]) => Math.min(b, c.outS) - Math.max(a, c.inS) > TOUCH_S))) errors.push(`Clip ${tag}: an earlier video already shows part of that. Cut footage nothing has used yet.`);
@@ -345,6 +345,7 @@ export async function checkCloudHandIn(db: AutoEditDb, input: CloudEditInput, li
   // The words: voice.md and the location boundary, on the caption, the title and everything on screen.
   if (caption) for (const m of lint(caption, "caption")) errors.push(`Caption: ${m}.`);
   if (title) for (const m of lint(title, "title")) errors.push(`Title: ${m}.`);
+  if (template !== "talking") for (const [what, t] of [["Caption", caption], ["Title", title]] as const) if (t && mentionsWeight(t)) errors.push(`${what}: never the weight. Talk about the reps, or going to failure.`);
   for (const t of edl.texts) for (const m of lint(t.text.replace(/\n/g, " "), "hook")) errors.push(`Text "${t.text.replace(/\n/g, " ").slice(0, 30)}": ${m}.`);
   if (edl.captions) for (const m of lint(edl.captions.words.map((w) => w[0]).join(" "), "speech")) errors.push(`Captions: ${m}.`);
   const note = line(input.note, 300);
@@ -472,33 +473,6 @@ export async function failCloudEdit(db: AutoEditDb, uploadId: string, reason: st
 
 // ---------- What the creator said ----------
 
-export interface CloudNote {
-  id: string;
-  text: string;
-  at: string;
-  videoType: string | null;
-}
-const asNotes = (v: unknown): CloudNote[] => {
-  const list = (v as { notes?: unknown } | null)?.notes;
-  if (!Array.isArray(list)) return [];
-  return list.flatMap((n) => (n && typeof n.id === "string" && typeof n.text === "string" ? [{ id: n.id, text: n.text, at: String(n.at ?? ""), videoType: typeof n.videoType === "string" ? n.videoType : null }] : []));
-};
-/** Everything the creator asked Claude to remember (Redo with Remember on), oldest first. */
-export async function getCloudNotes(db: AutoEditDb): Promise<CloudNote[]> {
-  return asNotes((await db.query(`select value from settings where key = $1`, [CLOUD_NOTES_KEY])).rows[0]?.value);
-}
-const putNotes = (db: AutoEditDb, notes: CloudNote[]) =>
-  db.query(`insert into settings (key, value, updated_at) values ($1, $2::jsonb, now()) on conflict (key) do update set value = excluded.value, updated_at = now()`, [CLOUD_NOTES_KEY, JSON.stringify({ notes })]);
-
-/** "Remove" next to a note on Edit styles. */
-export async function removeCloudNote(db: AutoEditDb, id: string): Promise<boolean> {
-  const notes = await getCloudNotes(db);
-  const left = notes.filter((n) => n.id !== id);
-  if (left.length === notes.length) return false;
-  await putNotes(db, left);
-  return true;
-}
-
 /** auto_edits.feedback holds this much; a longer (dictated) note is kept whole in feedback_parsed.words. */
 const FEEDBACK_COLUMN_MAX = 500;
 
@@ -511,11 +485,11 @@ export type CloudRedoResult = { ok: true; id: string; existing: boolean; remembe
 export async function requestCloudRedo(db: AutoEditDb, mediaId: string, fb: { feedback: string; chips: readonly string[]; chipLabels: readonly string[]; remember: boolean }): Promise<CloudRedoResult | null> {
   if (!isUuid(mediaId)) return null;
   const { rows } = await db.query(
-    `select a.id, a.video_type, a.source_ids, a.template, a.template_options, a.origin, m.lifecycle from auto_edits a join media m on m.id = a.result_media_id
+    `select a.id, a.video_type, a.source_ids, a.template, a.template_options, a.origin, a.title, m.lifecycle from auto_edits a join media m on m.id = a.result_media_id
       where a.result_media_id = $1 and a.status = 'done' order by a.finished_at desc nulls last limit 1`,
     [mediaId],
   );
-  const a = rows[0] as { id: string; video_type: string; source_ids: string[]; template: string; template_options: unknown; origin: string; lifecycle: string } | undefined;
+  const a = rows[0] as { id: string; video_type: string; source_ids: string[]; template: string; template_options: unknown; origin: string; title: string | null; lifecycle: string } | undefined;
   if (!a || (a.origin !== CLOUD_ORIGIN && a.origin !== CLOUD_REDO_ORIGIN)) return null;
   if (a.lifecycle !== "review") return { ok: false, error: `This video is ${a.lifecycle} now, so it can't be redone.` };
   const open = await db.query(`select id from auto_edits where replaces = $1 and status in ('queued','running') limit 1`, [a.id]);
@@ -528,23 +502,46 @@ export async function requestCloudRedo(db: AutoEditDb, mediaId: string, fb: { fe
   );
   const id = String(ins.rows[0].id);
   const words = [...fb.chipLabels, ...(text ? [text] : [])].join(". ");
-  let remembered = false;
-  if (fb.remember && words) {
-    const notes = await getCloudNotes(db);
-    if (!notes.some((n) => n.text.toLowerCase() === words.toLowerCase())) await putNotes(db, [...notes, { id, text: words, at: new Date().toISOString(), videoType: a.video_type }].slice(-CLOUD_NOTES_MAX));
-    remembered = true;
-  }
+  const remembered = fb.remember && words !== "";
+  if (remembered) await addCloudNote(db, { id, text: words, videoType: a.video_type, kind: "redo", about: a.title });
   return { ok: true, id, existing: false, remembered };
+}
+
+/** Ends a waiting Redo for good (`cancelled`: it isn't a failure, so nothing lists it as one). */
+const endRedos = (db: AutoEditDb, mediaId: string, why: string) =>
+  db.query(
+    `update auto_edits x set status = 'failed', finished_at = now(), error = $2, feedback_parsed = coalesce(x.feedback_parsed, '{}'::jsonb) || '{"cancelled": true}'::jsonb
+      where x.origin = '${CLOUD_REDO_ORIGIN}' and x.status in ('queued','failed') and ${REDO_PENDING_SQL("x")} and x.replaces in (select id from auto_edits where result_media_id = $1) returning x.id`,
+    [mediaId, why],
+  );
+/** "Keep this version": the creator takes a waiting Redo back. False = Claude is handing the new one in right now, or it's done. */
+export async function cancelCloudRedo(db: AutoEditDb, mediaId: string): Promise<boolean> {
+  return isUuid(mediaId) && (await endRedos(db, mediaId, "You kept this version.")).rows.length > 0;
 }
 
 /** The creator discarded a video whose Redo was still waiting: nothing left to redo. */
 export async function dropCloudRedos(db: AutoEditDb, mediaId: string): Promise<void> {
-  if (!isUuid(mediaId)) return;
-  await db.query(
-    `update auto_edits set status = 'failed', finished_at = now(), error = 'You discarded this video, so it won''t be redone.'
-      where origin = '${CLOUD_REDO_ORIGIN}' and status = 'queued' and replaces in (select id from auto_edits where result_media_id = $1)`,
-    [mediaId],
+  if (isUuid(mediaId)) await endRedos(db, mediaId, "You discarded this video, so it won't be redone.");
+}
+
+/** Why the creator threw a video away. */
+export interface DiscardReason {
+  words: string | null;
+  chips: string[];
+  at: string;
+}
+/** Keeps the reason with the edit, and for the next session to learn from. Also for videos the app cut itself. */
+export async function saveDiscardReason(db: AutoEditDb, mediaId: string, r: { words: string; chips: readonly string[] }): Promise<void> {
+  const words = r.words.trim();
+  if (!isUuid(mediaId) || (!words && !r.chips.length)) return;
+  const reason: DiscardReason = { words: words || null, chips: [...r.chips], at: new Date().toISOString() };
+  const { rows } = await db.query(
+    `update auto_edits set feedback_parsed = coalesce(feedback_parsed, '{}'::jsonb) || jsonb_build_object('discard', $2::jsonb)
+      where id = (select id from auto_edits where result_media_id = $1 and status = 'done' order by finished_at desc nulls last limit 1) returning id, video_type, title`,
+    [mediaId, JSON.stringify(reason)],
   );
+  const a = (rows[0] ?? { id: mediaId, video_type: null, title: null }) as { id: string; video_type: string | null; title: string | null };
+  await addCloudNote(db, { id: a.id, text: [...r.chips, ...(words ? [words] : [])].join(". "), videoType: a.video_type, kind: "discard", about: a.title });
 }
 
 export interface CloudRedo {
@@ -560,6 +557,8 @@ export interface CloudRedo {
 }
 export interface CloudEditView {
   id: string;
+  /** The finished video, once it's filed. */
+  mediaId: string | null;
   template: string;
   videoType: string;
   title: string | null;
@@ -574,22 +573,51 @@ export interface CloudEditView {
   /** What became of it: waiting (Review) | approved | posted | discarded | replaced | null (not filed yet). */
   outcome: string | null;
   feedback: string | null;
+  /** Why the creator discarded it, in their words. */
+  discardedBecause: string | null;
   at: string;
 }
 export interface CloudState {
   /** Finished videos waiting: in Review, in Ready, and posts still to go out. */
   queue: { review: number; ready: number; scheduledVideos: number; lastScheduledFor: string | null };
+  /** The short rules every edit follows, and what the creator took off that list. */
+  rules: CloudRules["rules"];
+  rulesRemoved: string[];
+  /** The creator's newer words, still to be sorted into rules. */
   notes: CloudNote[];
   redos: CloudRedo[];
   recent: CloudEditView[];
+  /** What to study before editing, per format: his own finished videos first. */
+  style: StyleSource[];
+  /** What came of the videos each editor made. */
+  editors: EditorTally[];
+}
+export interface EditorTally {
+  by: "claude" | "app" | "studio";
+  made: number;
+  posted: number;
+  discarded: number;
+  last: string | null;
 }
 
-const VIEW_SQL = `select a.id, a.template, a.video_type, a.title, a.caption, a.edl, a.template_options->>'version' as version, a.status, a.error, a.feedback, a.requested_at, m.lifecycle,
+/** Finished videos per editor: Claude's, the app's own auto-editor's, Studio's. A version replaced by its Redo counts as discarded. */
+async function editorTally(db: AutoEditDb): Promise<EditorTally[]> {
+  const { rows } = await db.query(
+    `select case when e.kind = 'studio' then 'studio' when a.origin in ('${CLOUD_ORIGIN}','${CLOUD_REDO_ORIGIN}') then 'claude' else 'app' end as by,
+            count(*)::int as made, count(*) filter (where m.lifecycle = 'posted')::int as posted, count(*) filter (where m.lifecycle = 'archived')::int as discarded, max(e.finished_at) as last
+       from media_edits e join media m on m.id = e.result_media_id left join auto_edits a on a.result_media_id = m.id
+      where e.status = 'done' and e.kind in ('studio','auto') group by 1 order by 1`,
+  );
+  return (rows as Array<Record<string, any>>).map((r) => ({ by: r.by, made: Number(r.made), posted: Number(r.posted), discarded: Number(r.discarded), last: iso(r.last) }));
+}
+
+const VIEW_SQL = `select a.id, a.result_media_id, a.template, a.video_type, a.title, a.caption, a.edl, a.template_options->>'version' as version, a.status, a.error, coalesce(a.feedback_parsed->>'words', a.feedback) as feedback, a.feedback_parsed->'discard' as discard, a.requested_at, m.lifecycle,
     exists (select 1 from auto_edits n where n.replaces = a.id and n.status = 'done') as replaced
   from auto_edits a left join media m on m.id = a.result_media_id`;
 const OUTCOME: Record<string, string> = { review: "waiting", ready: "approved", scheduled: "approved", posted: "posted", archived: "discarded" };
 const view = (r: Record<string, any>): CloudEditView => ({
   id: String(r.id),
+  mediaId: r.result_media_id ? String(r.result_media_id) : null,
   template: String(r.template),
   videoType: String(r.video_type),
   title: r.title ?? null,
@@ -601,6 +629,7 @@ const view = (r: Record<string, any>): CloudEditView => ({
   error: r.error ?? null,
   outcome: r.lifecycle ? (r.replaced && r.lifecycle === "archived" ? "replaced" : (OUTCOME[r.lifecycle] ?? r.lifecycle)) : null,
   feedback: r.feedback ?? null,
+  discardedBecause: r.discard ? [...(Array.isArray(r.discard.chips) ? r.discard.chips.map(String) : []), ...(r.discard.words ? [String(r.discard.words)] : [])].join(". ") || null : null,
   at: iso(r.requested_at)!,
 });
 
@@ -608,7 +637,7 @@ const view = (r: Record<string, any>): CloudEditView => ({
 export async function cloudState(db: AutoEditDb): Promise<CloudState> {
   const q = (
     await db.query(
-      `select (select count(*)::int from media where role = 'final' and lifecycle = 'review' and status <> 'archived') as review,
+      `select (select count(*)::int from media m where m.role = 'final' and m.lifecycle = 'review' and m.status <> 'archived' and not ${SENT_BACK_SQL("m")}) as review,
               (select count(*)::int from media where role = 'final' and lifecycle = 'ready' and status <> 'archived') as ready,
               (select count(distinct media_id)::int from batch_items where status in ('approved','queued') and scheduled_for > now()) as scheduled,
               (select max(scheduled_for) from batch_items where status in ('approved','queued')) as last`,
@@ -618,9 +647,12 @@ export async function cloudState(db: AutoEditDb): Promise<CloudState> {
     `select a.id, a.template, a.video_type, a.feedback, a.feedback_parsed, a.requested_at, a.error, o.edl, o.caption, o.title, o.note
        from auto_edits a join auto_edits o on o.id = a.replaces where ${REDO_OPEN_SQL} order by a.requested_at limit 20`,
   );
-  const recent = await db.query(`${VIEW_SQL} where a.origin in ('${CLOUD_ORIGIN}','${CLOUD_REDO_ORIGIN}') and not (a.status = 'queued') order by a.requested_at desc limit 40`);
+  const recent = await db.query(`${VIEW_SQL} where a.origin in ('${CLOUD_ORIGIN}','${CLOUD_REDO_ORIGIN}') and a.status <> 'queued' and a.feedback_parsed->>'cancelled' is null order by a.requested_at desc limit 40`);
+  const memory = await getCloudRules(db);
   return {
     queue: { review: Number(q.review), ready: Number(q.ready), scheduledVideos: Number(q.scheduled), lastScheduledFor: iso(q.last) },
+    rules: memory.rules,
+    rulesRemoved: memory.removed.map((r) => r.text),
     notes: await getCloudNotes(db),
     redos: (redos.rows as Array<Record<string, any>>).map((r) => {
       const p = r.edl ? parseEdl(r.edl) : null;
@@ -636,6 +668,8 @@ export async function cloudState(db: AutoEditDb): Promise<CloudState> {
       };
     }),
     recent: (recent.rows as Array<Record<string, any>>).map(view),
+    style: await styleSources(db),
+    editors: await editorTally(db),
   };
 }
 

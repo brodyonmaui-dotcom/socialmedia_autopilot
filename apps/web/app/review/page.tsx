@@ -1,13 +1,16 @@
 import { AppFrame } from "../../components/AppFrame.js";
 import { loadFrameCounts } from "../../components/frame-counts.js";
+import { PushNudge } from "../../components/notifications/PushNudge.js";
 import { EditJobs } from "../../components/review/EditJobs.js";
 import { MakeEditsSheet } from "../../components/review/MakeEditsSheet.js";
 import { ReviewCardView } from "../../components/review/ReviewCards.js";
+import { WaitingList } from "../../components/review/WaitingList.js";
 import { ButtonLink, EmptyState, InlineNotice, PageHeader } from "../../components/ui/index.js";
 import { requireSession } from "../../lib/auth/require.js";
 import { creatorZone } from "../../lib/calendar/load.js";
 import { getPool } from "../../lib/db.js";
 import { AUTO_EDIT_TYPE_HINT } from "../../lib/library/type-bulk.js";
+import { serverPushKey } from "../../lib/push/status.js";
 import { loadReview } from "../../lib/review/load.js";
 
 export const dynamic = "force-dynamic";
@@ -58,12 +61,18 @@ export default async function ReviewPage({ searchParams }: { searchParams: Searc
           {error}
         </InlineNotice>
       ) : null}
+      <PushNudge vapidPublicKey={serverPushKey()} />
       {data === null ? (
         <InlineNotice tone="danger">Review couldn&apos;t load. If you just deployed, apply migrations 0019, 0020 and 0022 (docs/runbooks/migrations.md).</InlineNotice>
       ) : (
         <>
-          <EditJobs initial={data.jobs} />
-          {data.cards.length === 0 ? (
+          <WaitingList items={data.waiting} />
+          <EditJobs initial={data.jobs} elsewhere={data.waiting.map((w) => w.redoId)} />
+          {data.cards.length === 0 && data.waiting.length > 0 ? (
+            <div className="rounded-ds-lg border border-ds-line bg-ds-card">
+              <EmptyState icon="check" title="Nothing else to review" body="You've looked at everything. The new versions show up here when they're done." />
+            </div>
+          ) : data.cards.length === 0 ? (
             <div className="rounded-ds-lg border border-ds-line bg-ds-card">
               <EmptyState
                 icon="film"

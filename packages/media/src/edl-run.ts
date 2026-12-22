@@ -37,6 +37,7 @@ export const STUDIO_FONT_FILES: Record<FontId, { bold: string; plain: string }> 
   typewriter: { bold: "CourierPrime-Bold.ttf", plain: "CourierPrime-Regular.ttf" },
   neon: { bold: "Pacifico-Regular.ttf", plain: "Pacifico-Regular.ttf" },
   serif: { bold: "DMSerifDisplay-Regular.ttf", plain: "DMSerifDisplay-Regular.ttf" },
+  clean: { bold: "Inter-SemiBold.ttf", plain: "Inter-SemiBold.ttf" },
 };
 /** Repo `assets/fonts` (same relative layout in the worker image). Override with STUDIO_FONT_DIR. */
 export const STUDIO_FONT_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "assets", "fonts");

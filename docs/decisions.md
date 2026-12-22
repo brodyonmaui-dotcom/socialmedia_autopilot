@@ -85,3 +85,15 @@ The creator picked this over a laptop editor and over improving the in-app one.
 - **Dictation in Redo runs on the server** (`apps/speech`, faster-whisper base.en, [runbooks/dictation.md](runbooks/dictation.md)): the browser's own speech recognition doesn't work in an installed iPhone app, and a paid service would cost money and send his voice elsewhere. The recording is never stored.
 - **The phone buzzes for a finished edit and for a missed post.** Missed posts used to show on the page only.
 - **Talking first (creator, 2026-12-22):** more yaps and long recordings, maybe podcasts with a friend; workouts go on, constant physique content doesn't. "The goal isn't just to be a gym influencer." The style guide, the skill and the choice of footage follow this. Long recordings are cut from storage without downloading them (`scripts/editor/source.ts`).
+
+## Addendum (2026-12-22, second part): how the editor learns
+After his first five verdicts (one talking video posted, one version discarded, two gym edits sent back).
+- **Rules, not transcripts.** His words from Redo, Discard and "Tell Claude something" are kept whole with the video they were about; an editing session turns them into short rules. He sees the rules and can take any off; a removed one can't come back. Why: two pasted paragraphs were neither readable for him nor quick to follow for a session.
+- **The right videos.** All nine style examples were filed as split breakdowns; three are. A session can now file an example under the format it really shows, and his own finished videos count as style sources, ahead of other creators' ones. Only a session marks those (no upload question).
+- **One line per clip looked at**, so the same footage isn't looked at again every run.
+- **An empty memory every run.** The scheduled editor worked inside one long session and had 268,000 tokens of footage in its memory after one run, all of it re-read on every later step. Now each run hands the work to a fresh agent; what must be remembered is in the app.
+- **His numbers count.** The session sees what worked on his accounts (medians within one platform, at least five posts on both sides before it says anything).
+- **Gym look:** words in the upper half, Instagram's plain letters, about 35 % gym and 65 % song by measured loudness, dark light, reps and never the weight. All but the light are checked by code.
+- **Talking:** every word as he says it is the default; two versions only on a real choice.
+- **Discard asks why** and works without an answer.
+

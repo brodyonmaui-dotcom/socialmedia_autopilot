@@ -12,5 +12,6 @@ for the Studio preview (a test checks they are identical).
 | typewriter | Courier Prime | CourierPrime-Regular, CourierPrime-Bold | ofl/courierprime |
 | neon | Pacifico | Pacifico-Regular | ofl/pacifico |
 | serif | DM Serif Display | DMSerifDisplay-Regular | ofl/dmserifdisplay |
+| clean | Inter | Inter-SemiBold | ofl/inter (2026-12-22: the variable font fixed at weight 600, optical size 28, Latin characters only; made with fontTools) |
 
 id to file map: `STUDIO_FONT_FILES` in `packages/media/src/edl-run.ts`.

@@ -1,8 +1,11 @@
 // Claude's editing bench for a cloud session (skill: .claude/skills/edit-videos). One-line summaries on stdout,
 // files under logs/editor (gitignored). Nothing here can approve, schedule, post or delete: `submit` puts a finished
-// video in Review and that's all the app's editor API allows.
-//   pnpm -s editor state | clips [--days 60] [--type workout] [--used] | sounds
+// video in Review; `notes` and `rules` keep what was learned. That's all the app's editor API allows.
+//   pnpm -s editor todo                 one line: is there anything to do?
+//   pnpm -s editor state [--json] | clips [--days 60] [--type workout] [--used] [--all] | sounds
 //   pnpm -s editor get <id…> | get-sound <id…>
+//   pnpm -s editor notes <file.json>    { "notes": [{ id, kind?, format?, text }], "examples": [{ id, format }] }: one line per video looked at
+//   pnpm -s editor rules <file.json>    { "add": [{ text, scope, from }], "change": [{ id, text }], "drop": [id], "read": [note id] }
 //   pnpm -s editor look <id|file> [--from 0] [--to 20] [--every 1]     contact sheet with times
 //   pnpm -s editor hear <id> [--from 600 --to 690]                     speech; a long take: phrases, then words of a part
 //   pnpm -s editor captions <plan.json>                                writes the spoken words into the plan, to proofread
@@ -10,8 +13,10 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { checkCloudEdit, CLOUD_FORMATS, isCloudTemplate, isCloudVideoType, outputDuration, parseEdl, parseSilenceSegments, runEdl, runQa, SILENCE_DB, SILENCE_MIN_S, studioFontFor, studioFonts, type Edl } from "../../packages/media/src/index.js";
+import { checkCloudEdit, CLOUD_FORMATS, edlLoudnessArgs, GYM_SOUND, isCloudTemplate, isCloudVideoType, mixVolumes, outputDuration, parseEdl, parseLoudnormMeasurement, parseSilenceSegments, runEdl, runQa, SILENCE_DB, SILENCE_MIN_S, studioFontFor, studioFonts, type Edl } from "../../packages/media/src/index.js";
 import { api, download, get, uploadEdit } from "./api.js";
+import { lightNote } from "./light.js";
+import { formatState, todoLine } from "./state.js";
 import { captionWords, formatWords, phrases, type Words } from "./speech.js";
 import { cutPiece, DOWNLOAD_MAX_BYTES, localSource, LONG_S, measurePeak, pictureFilter, pool, remoteSize, remoteSource, sceneTimes, sh, sourceInfo, type Source, type SourceInfo } from "./source.js";
 
@@ -45,8 +50,10 @@ export interface Plan {
   title: string;
   note?: string;
   redoId?: string;
-  /** Clip id → 1..1.8: lifts a dark scene. Washed-down whites are fixed without asking (light.ts). */
+  /** Clip id → 0.6..1.8: below 1 dims, above 1 lifts. Washed-down whites are fixed without asking (light.ts). */
   gamma?: Record<string, number>;
+  /** Gym videos with a song: how much of the sound is the gym, 0.3 to 0.4 (GYM_SOUND). `render` works out the volumes. */
+  gymShare?: number;
   /** Wide footage: where the speaker is, 0 (left) to 1 (right). One number, or one per cut (null = the middle). */
   focus?: number | Array<number | null>;
   /** Set by `captions`: the cuts its words belong to. */
@@ -150,7 +157,32 @@ async function pauses(id: string, from: number, to: number): Promise<Array<{ sta
 
 const focusOf = (plan: Plan, i: number) => (Array.isArray(plan.focus) ? plan.focus[i] : plan.focus) ?? null;
 /** Bench-only fields never leave this machine. */
-const forServer = (plan: Plan) => ({ ...plan, gamma: undefined, focus: undefined, captionsFor: undefined });
+const forServer = (plan: Plan) => ({ ...plan, gamma: undefined, focus: undefined, captionsFor: undefined, gymShare: undefined });
+
+/** Average light (0 to 255) of a finished video, a frame a second. */
+function averageLight(file: string): number {
+  const r = spawnSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-i", file, "-an", "-vf", "fps=1,scale=270:-2,signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-", "-f", "null", "-"], { encoding: "utf8" });
+  const all = [...(r.stdout ?? "").matchAll(/YAVG=([\d.]+)/g)].map((m) => Number(m[1]));
+  return all.length ? all.reduce((a, b) => a + b, 0) / all.length : NaN;
+}
+
+/** Song and gym at the share he asked for: both measured in these very cuts, then written into the plan. */
+async function setMix(file: string, plan: Plan, edl: Edl, inputs: { clipPaths: string[]; clipHasAudio: boolean[]; soundPath: string; fontPath: string }): Promise<Edl> {
+  const loud = async (e: Edl) => {
+    const m = parseLoudnormMeasurement(await sh("ffmpeg", edlLoudnessArgs(e, inputs), { stderr: true }));
+    if (!m) throw new Error("The sound couldn't be measured.");
+    return m.inputIntegrated;
+  };
+  const [gym, song] = await Promise.all([loud({ ...edl, sound: null, originalVolume: 1 }), loud({ ...edl, originalVolume: 0, sound: { ...edl.sound!, volume: 1 } })]);
+  const share = plan.gymShare ?? GYM_SOUND.share;
+  const v = mixVolumes(gym, song, share);
+  const raw = JSON.parse(readFileSync(file, "utf8")) as Plan & { edl: { originalVolume: number; sound: { volume: number } } };
+  raw.edl.originalVolume = v.gym;
+  raw.edl.sound.volume = v.song;
+  writeFileSync(file, `${JSON.stringify(raw, null, 1)}\n`);
+  say(`mix: gym ${Math.round(share * 100)}% / song ${Math.round((1 - share) * 100)}% (gym ${gym.toFixed(1)}, song ${song.toFixed(1)} LUFS → originalVolume ${v.gym}, volume ${v.song})`);
+  return { ...edl, originalVolume: v.gym, sound: { ...edl.sound!, volume: v.song } };
+}
 
 async function localReport(plan: Plan, edl: Edl) {
   if (!isCloudTemplate(plan.template) || !isCloudVideoType(plan.videoType)) throw new Error(`template: ${Object.keys(CLOUD_FORMATS).join(", ")} · videoType: workout, physique, yap, trading`);
@@ -158,6 +190,7 @@ async function localReport(plan: Plan, edl: Edl) {
   for (const id of new Set(edl.clips.map((c) => c.mediaId))) durations.set(id, (await openClip(id)).info.durationS);
   const r = checkCloudEdit({ template: plan.template, videoType: plan.videoType, edl }, durations);
   if (Array.isArray(plan.focus) && plan.focus.length !== edl.clips.length) r.errors.push(`focus needs one value per cut: ${edl.clips.length}, not ${plan.focus.length}.`);
+  if (plan.gymShare != null && !(plan.gymShare >= GYM_SOUND.min && plan.gymShare <= GYM_SOUND.max)) r.errors.push(`gymShare goes from ${GYM_SOUND.min} to ${GYM_SOUND.max}.`);
   if (edl.captions && plan.captionsFor !== cutsOf(edl)) r.errors.push("The cuts changed after the captions were made. Run: editor captions <plan>.");
   const f = plan.focus == null ? [] : [plan.focus].flat();
   if (f.some((x) => x != null && !(x >= 0 && x <= 1))) r.errors.push("focus goes from 0 (left) to 1 (right).");
@@ -178,14 +211,31 @@ async function check(file: string): Promise<{ plan: Plan; edl: Edl }> {
 export async function main(argv: string[]): Promise<void> {
   const [cmd = "", ...rest] = argv;
   const { pos, opt } = parseArgs(rest);
-  if (cmd === "state") return say(JSON.stringify(await get("/state"), null, 1));
+  if (cmd === "state") {
+    const s = await get<Record<string, any>>("/state");
+    return say(opt.json ? JSON.stringify(s, null, 1) : formatState(s));
+  }
+  if (cmd === "todo") {
+    const [s, c] = await Promise.all([get<Record<string, any>>("/state"), get<{ clips: Array<Record<string, any>> }>("/clips?days=60&limit=300")]);
+    return say(todoLine(s, c.clips));
+  }
+  if (cmd === "notes" || cmd === "rules") {
+    if (!pos[0] || !existsSync(pos[0])) throw new Error(`${cmd} <file.json>`);
+    const r = await api<{ errors?: string[]; saved?: number; filed?: number; notesLeft?: number; rules?: Array<{ id: string; scope: string; text: string }> }>("POST", `/${cmd}`, JSON.parse(readFileSync(pos[0], "utf8")));
+    if (r.status !== 200) throw new Error((r.body.errors ?? [`The app answered ${r.status}.`]).join("\n- "));
+    if (cmd === "notes") return say(`${r.body.saved} notes saved, ${r.body.filed} examples filed`);
+    for (const x of r.body.rules ?? []) say(`[${x.id}] ${x.scope}: ${x.text}`);
+    return say(`${r.body.rules?.length ?? 0} rules, ${r.body.notesLeft} notes left to sort`);
+  }
   if (cmd === "sounds") return say(JSON.stringify(await get("/sounds"), null, 1));
   if (cmd === "clips") {
     const p = new URLSearchParams({ days: opt.days ?? "60", ...(opt.type ? { type: opt.type } : {}), ...(opt.used ? { used: "1" } : {}), ...(opt.limit ? { limit: opt.limit } : {}) });
     const { clips } = await get<{ clips: Array<Record<string, any>> }>(`/clips?${p}`);
-    for (const c of clips)
-      say(`${c.id} ${c.day} ${c.recordedAt.slice(11, 16)}Z ${c.durationS ? `${Math.round(c.durationS)}s` : "?s"} ${c.width && c.height ? `${c.width}x${c.height} ` : ""}${c.videoType ?? "untyped"} ${c.role} ${c.lifecycle}${c.topic ? ` topic="${c.topic}"` : ""}${c.folder ? ` folder="${c.folder}"` : ""}${c.shown.length ? ` shown=${JSON.stringify(c.shown)}` : ""} ${c.name ?? ""}`);
-    return say(`${clips.length} clips`);
+    // Finished videos and clips set aside aren't footage; what an earlier session saw saves looking again.
+    const shown = opt.all ? clips : clips.filter((c) => !c.note || c.note.kind === "footage");
+    for (const c of shown)
+      say(`${c.id} ${c.day} ${c.recordedAt.slice(11, 16)}Z ${c.durationS ? `${Math.round(c.durationS)}s` : "?s"} ${c.width && c.height ? `${c.width}x${c.height} ` : ""}${c.videoType ?? "untyped"} ${c.role} ${c.lifecycle}${c.topic ? ` topic="${c.topic}"` : ""}${c.folder ? ` folder="${c.folder}"` : ""}${c.shown.length ? ` shown=${JSON.stringify(c.shown)}` : ""} ${c.name ?? ""}${c.note ? ` | ${c.note.kind === "footage" ? "" : `${c.note.kind.toUpperCase()}${c.note.format ? ` ${c.note.format}` : ""}: `}${c.note.text}` : ""}`);
+    return say(`${shown.length} clips${shown.length < clips.length ? ` (${clips.length - shown.length} finished or set aside: --all)` : ""}`);
   }
   if (cmd === "get" || cmd === "get-sound") {
     for (let i = 0; i < pos.length; i += 3)
@@ -235,40 +285,47 @@ export async function main(argv: string[]): Promise<void> {
   }
   if (cmd === "status") return say(JSON.stringify(await get(`/edits/${pos[0]}`)));
   const file = pos[0];
-  if (!file || !["check", "render", "submit"].includes(cmd)) throw new Error("editor state|clips|sounds|get|get-sound|look|hear|captions|check|render|submit|status");
+  if (!file || !["check", "render", "submit"].includes(cmd)) throw new Error("editor todo|state|clips|sounds|get|get-sound|notes|rules|look|hear|captions|check|render|submit|status");
   if (cmd === "check") {
     const { edl } = await check(file);
     return say(`ok: ${outputDuration(edl)}s, ${edl.clips.length} cuts, ${edl.texts.length} texts`);
   }
   const out = outFor(file);
   if (cmd === "render") {
-    const { plan, edl } = readPlan(file);
-    const r0 = await localReport(plan, edl);
+    const { plan, edl: planned } = readPlan(file);
+    const r0 = await localReport(plan, planned);
     if (r0.errors.length) throw new Error(`rules broken:\n- ${r0.errors.join("\n- ")}`);
     const fonts = studioFonts();
-    const soundPath = edl.sound ? await fetchFile("sound", edl.sound.soundId) : undefined;
+    const soundPath = planned.sound ? await fetchFile("sound", planned.sound.soundId) : undefined;
     const peaks = new Map<string, number>();
-    for (const id of new Set(edl.clips.map((c) => c.mediaId))) {
+    for (const id of new Set(planned.clips.map((c) => c.mediaId))) {
       const { src, info } = await openClip(id);
       const peak = info.hdr ? 1 : await measurePeak(src, info);
       peaks.set(id, peak);
       const g = plan.gamma?.[id];
-      const done = [info.hdr ? "HDR to normal" : "", pictureFilter({ ...info, hdr: false }, { peak }) ? `white was at ${Math.round(peak * 100)}%` : "", g && g > 1 ? `gamma ${g}` : ""].filter(Boolean);
+      const done = [info.hdr ? "HDR to normal" : "", pictureFilter({ ...info, hdr: false }, { peak }) ? `white was at ${Math.round(peak * 100)}%` : "", g && g !== 1 ? `gamma ${g}` : ""].filter(Boolean);
       if (done.length) say(`light fixed: ${id.slice(0, 8)} (${done.join(", ")})`);
     }
     // A cut that needs its picture changed, or comes out of a long recording, is made once as its own small file.
-    const cuts = await pool(edl.clips, 2, async (c, i) => {
+    const cuts = await pool(planned.clips, 2, async (c, i) => {
       const { src, info } = await openClip(c.mediaId);
       const filter = pictureFilter(info, { peak: peaks.get(c.mediaId)!, gamma: plan.gamma?.[c.mediaId], focus: focusOf(plan, i) });
       if (!filter && !src.remote && info.durationS <= LONG_S) return { path: src.input, clip: c };
       return { path: await cutPiece(src, info, { id: c.mediaId, inS: c.inS, outS: c.outS, filter, dir: dir("pieces") }), clip: { ...c, inS: 0, outS: Math.round((c.outS - c.inS) * 1000) / 1000 } };
     });
     const draft = `${out.slice(0, -4)}.${process.pid}.part.mp4`; // runEdl never overwrites a file
-    const r = await runEdl({ ...edl, clips: cuts.map((c) => c.clip) }, { clipPaths: cuts.map((c) => c.path), soundPath, fontPath: fonts.bold, plainFontPath: fonts.plain, fontFor: studioFontFor(), outPath: draft });
+    const gym = plan.template !== "talking";
+    const clips = cuts.map((c) => c.clip);
+    const clipPaths = cuts.map((c) => c.path);
+    const clipHasAudio = await Promise.all(planned.clips.map(async (c) => (await openClip(c.mediaId)).info.hasAudio));
+    const edl = gym && soundPath ? { ...(await setMix(file, plan, { ...planned, clips }, { clipPaths, clipHasAudio, soundPath, fontPath: fonts.bold })) } : { ...planned, clips };
+    const r = await runEdl(edl, { clipPaths, soundPath, fontPath: fonts.bold, plainFontPath: fonts.plain, fontFor: studioFontFor(), outPath: draft });
     renameSync(draft, out); // replaces this plan's earlier try, only once the new one is complete
     const qa = await runQa(out);
     const s = join(dir("sheets"), `${basename(out, ".mp4")}-out.jpg`);
     await sheet(localSource(out), await sourceInfo(localSource(out)), s, {});
+    const note = gym ? lightNote(averageLight(out)) : null;
+    if (note) say(`light: ${note}`);
     return say(`${out} ${r.durationS.toFixed(1)}s ${Math.round(statSync(out).size / 1e6)}MB · qa: ${[...qa.issues, ...qa.warnings].map((i: any) => i.message ?? i.code ?? String(i)).join("; ") || "clean"} · frames: ${s}`);
   }
   // submit

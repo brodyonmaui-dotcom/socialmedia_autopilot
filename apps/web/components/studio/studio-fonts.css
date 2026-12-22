@@ -8,3 +8,4 @@
 @font-face { font-family: "AP Typewriter"; src: url("/app/fonts/CourierPrime-Bold.ttf") format("truetype"); font-weight: 700; font-style: normal; font-display: swap; }
 @font-face { font-family: "AP Neon"; src: url("/app/fonts/Pacifico-Regular.ttf") format("truetype"); font-weight: 400; font-style: normal; font-display: swap; }
 @font-face { font-family: "AP Serif"; src: url("/app/fonts/DMSerifDisplay-Regular.ttf") format("truetype"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "AP Clean"; src: url("/app/fonts/Inter-SemiBold.ttf") format("truetype"); font-weight: 400; font-style: normal; font-display: swap; }
