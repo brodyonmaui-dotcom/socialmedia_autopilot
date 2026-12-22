@@ -176,6 +176,22 @@ describe.skipIf(!url)("duplicate guard v2 (db)", () => {
     expect(await runMediaFingerprintOnce({ db: pool, storage, onlyMediaIds: [id] })).toMatchObject({ done: 0, empty: 0, failed: 0 });
   });
 
+  it("backfill: a failed download isn't stamped; that clip rests, then is tried again and fingerprinted", async () => {
+    const id = await mk("unreachable", { sourcePath: own("unreachable") });
+    let up = false;
+    const storage = { download: vi.fn(async () => void (up || (await Promise.reject(new Error("storage: 503"))))), upload: vi.fn(async () => {}) };
+    const tick = (min: number) => runMediaFingerprintOnce({ db: pool, storage, onlyMediaIds: [id], hasFfmpeg: async () => true, fingerprint: async () => fpOrig ?? "v1:4:00", now: () => new Date(NOW.getTime() + min * 60_000) });
+    expect(await tick(0)).toMatchObject({ done: 0, empty: 0, failed: 1 });
+    expect((await pool.query(`select fingerprint_at from media where id = $1`, [id])).rows[0].fingerprint_at).toBeNull();
+    expect(await tick(1)).toMatchObject({ failed: 0 }); // resting: not every tick
+    expect(await tick(6)).toMatchObject({ failed: 1 });
+    expect(await tick(12)).toMatchObject({ failed: 0 }); // rests longer after each failure
+    expect(storage.download).toHaveBeenCalledTimes(2);
+    up = true;
+    expect(await tick(30)).toMatchObject({ done: 1, failed: 0 });
+    expect((await pool.query(`select fingerprint_at from media where id = $1`, [id])).rows[0].fingerprint_at).not.toBeNull();
+  });
+
   it("outbox: an approved fixed copy due now is HELD (status unchanged, adapter never called, one duplicate-held alert)", async () => {
     const due = await item("due-fix", m.fix!, "instagram", at(0, "11"), "approved");
     const ok = await item("due-fresh", m.fresh!, "instagram", at(0, "11"), "approved");
