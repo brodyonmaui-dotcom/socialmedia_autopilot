@@ -37,5 +37,9 @@ Empty `EDITOR_API_TOKEN` on the server and recreate web and worker (`docker comp
 | "already shows that part" | another live edit uses those seconds; cut different ones or discard that edit |
 | a Redo says "Waiting for Claude" | normal: done in the next session |
 
+## Good to know
+- **Network:** the session's environment must allow the app's host **and** the video storage host (`<bucket>.<account>.r2.cloudflarestorage.com`; exact name, no wildcard needed). For speech-to-text also `huggingface.co` and its download host.
+- **Dark clips:** many Oct to Nov 2026 clips have their white at about 63 % (an old HDR conversion). The bench fixes the light while rendering (`scripts/editor/light.ts`); the clip in the library stays dark, so a Claude edit rebuilt in Studio looks darker.
+
 ## How it's stored
 An `auto_edits` row, origin `cloud` or `cloud-redo` (the worker's auto-editor never claims a waiting `cloud-redo`), with the EDL, caption, title and note; `upload_id` ties it to the upload. Ingest files the media row, the `media_edits` link and the finished edit in one transaction (`finishCloudEdit`), so Studio, "used" clips and Discard work as before. His remembered notes: settings `cloud_editor_notes` (Edit styles → What Claude remembers).

@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, statSync } from "node:
 import { basename, join, resolve } from "node:path";
 import { checkCloudEdit, CLOUD_FORMATS, isCloudTemplate, isCloudVideoType, measureSilences, outputDuration, parseEdl, probe, runEdl, runQa, studioFontFor, studioFonts, type Edl } from "../../packages/media/src/index.js";
 import { api, download, get, uploadEdit } from "./api.js";
+import { lightFilter, peakOf } from "./light.js";
 
 const ROOT = resolve("logs/editor");
 const dir = (d: string) => {
@@ -42,6 +43,8 @@ export interface Plan {
   title: string;
   note?: string;
   redoId?: string;
+  /** Clip id → 1..1.8: lifts a dark scene. Washed-down whites are fixed without asking (light.ts). */
+  gamma?: Record<string, number>;
   edl: unknown;
 }
 function readPlan(file: string): { plan: Plan; edl: Edl } {
@@ -55,6 +58,24 @@ const outFor = (file: string) => join(dir("out"), `${basename(file).replace(/\.j
 function ffmpeg(args: string[]) {
   const r = spawnSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", ...args], { encoding: "utf8" });
   if (r.status !== 0) throw new Error(`ffmpeg: ${(r.stderr || "failed").trim().split("\n").pop()}`);
+}
+
+/** The clip to render from: itself, or a copy with its light fixed. */
+async function litClip(id: string, gamma: number | undefined): Promise<string> {
+  const src = clipPath(id);
+  const probeArgs = ["-hide_banner", "-loglevel", "error", "-i", src, "-an", "-vf", "fps=1,scale=360:-2,signalstats,metadata=print:key=lavfi.signalstats.YMAX:file=-", "-f", "null", "-"];
+  const stats = spawnSync("ffmpeg", probeArgs, { encoding: "utf8", maxBuffer: 1 << 26 });
+  const full = spawnSync("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=color_range", "-of", "csv=p=0", src], { encoding: "utf8" }).stdout.includes("pc");
+  const peak = peakOf(Math.max(0, ...[...stats.stdout.matchAll(/YMAX=(\d+)/g)].map((m) => Number(m[1]))), full);
+  const filter = lightFilter(peak, gamma);
+  if (!filter) return src;
+  const out = join(dir("lit"), `${id.toLowerCase()}-${peak.toFixed(2)}-${(gamma ?? 1).toFixed(2)}.mp4`);
+  if (!existsSync(out)) {
+    ffmpeg(["-i", src, "-map", "0:v:0", "-map", "0:a:0?", "-vf", filter, "-c:v", "libx264", "-preset", "veryfast", "-crf", "14", "-c:a", "copy", `${out}.part.mp4`]);
+    renameSync(`${out}.part.mp4`, out);
+  }
+  say(`light fixed: ${id.slice(0, 8)} (white was at ${Math.round(peak * 100)}%${gamma && gamma > 1 ? `, gamma ${gamma}` : ""})`);
+  return out;
 }
 
 /** Frames with their times in one picture, at most 30 to a sheet. */
@@ -92,7 +113,7 @@ async function localReport(plan: Plan, edl: Edl) {
 async function check(file: string): Promise<{ plan: Plan; edl: Edl }> {
   const { plan, edl } = readPlan(file);
   const local = await localReport(plan, edl);
-  const remote = await api<{ errors?: string[]; warnings?: string[] }>("POST", "/edits", { ...plan, edl, checkOnly: true });
+  const remote = await api<{ errors?: string[]; warnings?: string[] }>("POST", "/edits", { ...plan, gamma: undefined, edl, checkOnly: true });
   const errors = [...new Set([...local.errors, ...(remote.body.errors ?? (remote.status === 200 ? [] : [`The app answered ${remote.status}.`]))])];
   for (const w of new Set([...local.warnings, ...(remote.body.warnings ?? [])])) say(`note: ${w}`);
   if (errors.length) throw new Error(`${errors.length} rule${errors.length === 1 ? "" : "s"} broken:\n- ${errors.join("\n- ")}`);
@@ -155,7 +176,11 @@ export async function main(argv: string[]): Promise<void> {
     if (r0.errors.length) throw new Error(`rules broken:\n- ${r0.errors.join("\n- ")}`);
     const fonts = studioFonts();
     const soundPath = edl.sound ? await fetchFile("sound", edl.sound.soundId) : undefined;
-    const r = await runEdl(edl, { clipPaths: edl.clips.map((c) => clipPath(c.mediaId)), soundPath, fontPath: fonts.bold, plainFontPath: fonts.plain, fontFor: studioFontFor(), outPath: out });
+    const lit = new Map<string, string>();
+    for (const id of ids) lit.set(id, await litClip(id, plan.gamma?.[id]));
+    const draft = `${out.slice(0, -4)}.${process.pid}.part.mp4`; // runEdl never overwrites a file
+    const r = await runEdl(edl, { clipPaths: edl.clips.map((c) => lit.get(c.mediaId)!), soundPath, fontPath: fonts.bold, plainFontPath: fonts.plain, fontFor: studioFontFor(), outPath: draft });
+    renameSync(draft, out); // replaces this plan's earlier try, only once the new one is complete
     const qa = await runQa(out);
     const s = join(dir("sheets"), `${basename(out, ".mp4")}-out.jpg`);
     await sheet(out, s, {});
@@ -165,7 +190,7 @@ export async function main(argv: string[]): Promise<void> {
   if (!existsSync(out)) throw new Error("Render it first, then look at it.");
   if (statSync(out).mtimeMs < statSync(file).mtimeMs) throw new Error("The plan changed after the last render. Render it again.");
   const { plan, edl } = await check(file);
-  const open = await api<{ id?: string; partSize?: number; errors?: string[] }>("POST", "/edits", { ...plan, edl, sizeBytes: statSync(out).size });
+  const open = await api<{ id?: string; partSize?: number; errors?: string[] }>("POST", "/edits", { ...plan, gamma: undefined, edl, sizeBytes: statSync(out).size });
   if (!open.body.id) throw new Error((open.body.errors ?? ["The app didn't take it."]).join("\n"));
   const id = open.body.id;
   try {
