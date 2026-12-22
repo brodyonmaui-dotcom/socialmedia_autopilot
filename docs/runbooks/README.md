@@ -20,6 +20,7 @@ Short, step-by-step procedures built from facts already in the repo (`CLAUDE.md`
 | [engagement.md](engagement.md) | Comment replies / DM drafts: shadow vs live modes, kill switch, inbox, limits |
 | [analytics.md](analytics.md) | A `metrics-health` alert (account-ingest), re-running the metrics probes |
 | [alerts-push.md](alerts-push.md) | The `/alerts` page, turning on phone notifications (VAPID keys, Home-Screen install), which kinds push |
+| [dictation.md](dictation.md) | "Talk instead" in Review's Redo doesn't work, or the server is short on memory |
 | [first-real-post.md](first-real-post.md) | Going live: the first IG reel and YT upload, preflight, run-mode switch, switch back |
 | [catchup.md](catchup.md) | TikTok/YouTube behind Instagram: probe → probe flag → plan → apply (drafts only) → approve; the daily auto toggle; the "Needs your file" list |
 

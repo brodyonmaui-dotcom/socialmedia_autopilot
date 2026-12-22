@@ -34,12 +34,12 @@ describe("web imports of @autopilot/media", () => {
     expect(files.some((f) => f.endsWith(join("lib", "library", "qa-issues.ts")))).toBe(true);
   });
 
-  it("only via @autopilot/media/src/qa-types, reel-plan, edl, storage, auto-edit-store, style, template-settings, split-import, cloud-edits or feedback", () => {
+  it("only via @autopilot/media/src/qa-types, reel-plan, edl, storage, auto-edit-store, style, template-settings, split-import, cloud-edits, edit-alerts or feedback", () => {
     const bad: string[] = [];
     let ok = 0;
     for (const f of files) {
       for (const m of readFileSync(f, "utf8").matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)["'](@autopilot\/media(?:\/[^"']*)?)["']/g)) {
-        if (/^@autopilot\/media\/src\/(qa-types|reel-plan|edl|storage|auto-edit-store|style|template-settings|split-import|cloud-edits|feedback)(\.js|\.ts)?$/.test(m[1]!)) ok++;
+        if (/^@autopilot\/media\/src\/(qa-types|reel-plan|edl|storage|auto-edit-store|style|template-settings|split-import|cloud-edits|edit-alerts|feedback)(\.js|\.ts)?$/.test(m[1]!)) ok++;
         else bad.push(`${relative(web, f)}: ${m[1]}`);
       }
     }
@@ -57,7 +57,8 @@ describe("web imports of @autopilot/media", () => {
 
   it("cloud-edits and cloud-rules import no node module and nothing with ffmpeg", () => {
     const deps = (f: string) => [...readFileSync(resolve(web, "../../packages/media/src", f), "utf8").matchAll(/(?:^import|^export|^\}) ?[^;]*?from ["']([^"']+)["']/gm)].map((m) => m[1]);
-    expect([...new Set(deps("cloud-edits.ts"))].sort()).toEqual(["./cloud-rules.js", "./edl.js", "./sessions.js", "@autopilot/core"]);
+    expect([...new Set(deps("cloud-edits.ts"))].sort()).toEqual(["./cloud-rules.js", "./edit-alerts.js", "./edl.js", "./sessions.js", "@autopilot/core"]);
+    expect(readFileSync(resolve(web, "../../packages/media/src/edit-alerts.ts"), "utf8").match(/^import .*$/gm)).toEqual(['import type { AutoEditDb } from "./sessions.js";']);
     expect(readFileSync(resolve(web, "../../packages/media/src/cloud-edits.ts"), "utf8")).toContain('import type { AutoEditDb } from "./sessions.js"');
     expect(deps("cloud-rules.ts")).toEqual(["./edl.js"]);
   });

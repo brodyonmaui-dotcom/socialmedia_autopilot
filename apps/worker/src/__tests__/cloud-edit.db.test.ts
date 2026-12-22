@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { cloudState, discardAutoEdit, getCloudNotes, listCloudClips, listReviewItems, probe, removeCloudNote, requestCloudRedo, runEdl, studioFonts, unmarkExample, type Edl, type QaResult } from "@autopilot/media";
+import { closeEditAlerts, cloudState, discardAutoEdit, getCloudNotes, listCloudClips, listReviewItems, probe, removeCloudNote, requestCloudRedo, runEdl, studioFonts, unmarkExample, type Edl, type QaResult } from "@autopilot/media";
 import { HAS_FFMPEG } from "../../../../packages/media/src/__tests__/ffmpeg-available.js";
 import { makeClip } from "../../../../packages/media/src/__tests__/synthetic-clips.js";
 import { editorCancel, editorClips, editorComplete, editorEditStatus, editorFile, editorHandIn, editorSign, editorState, type EditorDeps } from "../../../web/lib/editor/api.js";
@@ -271,6 +271,51 @@ describe.skipIf(!url)("cloud edits (db, fake R2)", () => {
     const r3 = await requestCloudRedo(db, newMedia, { feedback: "x", chips: [], chipLabels: [], remember: false });
     expect(await discardAutoEdit(db, newMedia)).toEqual({ ok: true });
     expect((await db.query(`select status from auto_edits where id = $1`, [(r3 as { id: string }).id])).rows[0].status).toBe("failed");
+  });
+
+  it("two versions of one talking video: same footage and caption, other words on screen; each redone on its own", async () => {
+    const src = await clip({ type: "yap", durationS: 60 });
+    const words = { words: [["you", 0.2, 0.4], ["can't", 0.4, 0.8]] as Array<[string, number, number]> };
+    const plan = gym(src, { template: "talking", videoType: "yap" }, { audio: "voice", texts: [{ text: "you can't kill it", startS: 0, endS: 3, position: "top", style: "bold", bg: "shadow", y: 0.2 }], clips: [{ mediaId: src, inS: 0, outS: 30, speed: 1 }] });
+    const withWords = { ...plan, edl: { ...plan.edl, captions: words } };
+    const errors = async (p: object) => ((await json(await editorHandIn(d, post({ ...p, checkOnly: true })))).body.errors ?? []).join("\n") as string;
+    const a = await handIn(plan);
+    const aMedia = (a.r as { mediaId: string }).mediaId;
+    expect(await errors(withWords)).toMatch(/another edit already shows that part/);
+    expect(await errors({ ...plan, variantOf: a.id })).toMatch(/exactly a version he already has/);
+    expect(await errors({ ...withWords, variantOf: randomUUID() })).toMatch(/isn't waiting in Review/);
+    expect(await errors({ ...withWords, variantOf: a.id, edl: { ...withWords.edl, captions: { words: [["Secretville", 0.2, 0.9]] } } })).toMatch(/Captions: /);
+    const b = await handIn({ ...withWords, variantOf: a.id });
+    const bMedia = (b.r as { mediaId: string }).mediaId;
+    const versions = async () => Object.fromEntries((await listReviewItems(db, { mediaIds: [aMedia, bMedia] })).map((i) => [i.mediaId, i.version]));
+    expect(await versions()).toEqual({ [aMedia]: { family: a.id, label: "A" }, [bMedia]: { family: a.id, label: "B" } });
+
+    // B is posted; the take is used now. A can still be redone, stays version A, and the long note arrives whole.
+    await postIt(bMedia);
+    expect((await media(src)).lifecycle).toBe("used");
+    const said = "Leave my pauses in. ".repeat(60).trim();
+    const redo = (await requestCloudRedo(db, aMedia, { feedback: said, chips: [], chipLabels: [], remember: false })) as { id: string };
+    expect((await cloudState(db)).redos.find((r) => r.redoId === redo.id)!.feedback).toBe(said);
+    const again = await handIn({ ...plan, redoId: redo.id });
+    const [item] = await listReviewItems(db, { mediaIds: [(again.r as { mediaId: string }).mediaId] });
+    expect(item!.version).toEqual({ family: a.id, label: "A" });
+    expect((await media(aMedia)).lifecycle).toBe("archived");
+    expect(await errors({ ...withWords, caption: "something else", title: "Another title" })).toMatch(/already shows part/);
+  });
+
+  it("a finished edit raises one 'New edit' alert; it closes once he has decided", async () => {
+    await db.query("update alerts set acknowledged_at = now() where kind = 'edit-ready' and acknowledged_at is null");
+    const open = async () => (await db.query("select message from alerts where kind = 'edit-ready' and acknowledged_at is null")).rows.map((r) => r.message);
+    const plan = gym(await clip());
+    const { id, r } = await handIn(plan);
+    expect(await open()).toEqual([`“${plan.title}” is in Review.`]);
+    // Outside this test every edit has its own moment; here they all share the one transaction's now().
+    await db.query("update auto_edits set finished_at = finished_at - interval '1 day' where id <> $1", [id]);
+    await closeEditAlerts(db);
+    expect(await open()).toHaveLength(1); // still waiting for him
+    await discardAutoEdit(db, (r as { mediaId: string }).mediaId);
+    await closeEditAlerts(db);
+    expect(await open()).toEqual([]);
   });
 
   it("a video the app itself made is redone the usual way (null here)", async () => {

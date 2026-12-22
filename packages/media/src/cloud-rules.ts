@@ -3,7 +3,7 @@
  * the session script runs them before rendering and the server runs the same ones again on hand-in, so an edit that
  * breaks a rule can't reach Review. Taste stays in the style guide; only what a machine can check lives here.
  */
-import { EDL_LIMITS, outputDuration, textLayout, type Edl, type EdlText } from "./edl.js";
+import { captionLines, EDL_CAPTIONS, EDL_LIMITS, outputDuration, textLayout, type Edl, type EdlText } from "./edl.js";
 
 export const CLOUD_TEMPLATES = ["gym-edit", "day-breakdown", "split-breakdown", "talking"] as const;
 export type CloudTemplate = (typeof CLOUD_TEMPLATES)[number];
@@ -30,8 +30,15 @@ export const CLOUD_FORMATS: Record<CloudTemplate, FormatRule> = {
   "gym-edit": { label: "Gym edit", length: [7, 20], clips: [1, 2], minCutS: 2, maxTexts: 1, titleFirst: false },
   "day-breakdown": { label: "Day breakdown", length: [20, 65], clips: [4, 12], minCutS: 2, maxTexts: 16, titleFirst: true },
   "split-breakdown": { label: "Split breakdown", length: [18, 45], clips: [6, 30], minCutS: 0.9, maxTexts: 40, titleFirst: true },
-  talking: { label: "Talking", length: [8, 90], clips: [1, 25], minCutS: 0.8, maxTexts: 2, titleFirst: false },
+  talking: { label: "Talking", length: [8, 90], clips: [1, 15], minCutS: 2, maxTexts: 2, titleFirst: false },
 };
+
+/**
+ * How a talking video may be cut (his words, 2026-12-22: normal pauses of about a second stay; only a silence over 2 s
+ * goes). A cut leaves about 0.25 s of air on both sides, so whatever comes out is at least this long; it may also be a
+ * whole false start or detour. TOUCH = two pieces that follow on, which is only a change of framing.
+ */
+export const TALKING_CUT = { minSkipS: 1.5, touchS: 0.05, calmS: 8 } as const;
 
 export interface CloudEditPlan {
   template: CloudTemplate;
@@ -90,6 +97,12 @@ export function checkCloudEdit(p: CloudEditPlan, durations: ReadonlyMap<string, 
   if (talking) {
     if (new Set(edl.clips.map((c) => c.mediaId)).size > 1) errors.push("A talking video comes from one take.");
     if (edl.clips.some((c, i) => i > 0 && c.inS < edl.clips[i - 1]!.outS - 0.001)) errors.push("A talking video keeps what was said in the order it was said.");
+    const skips = edl.clips.slice(1).map((c, i) => c.inS - edl.clips[i]!.outS);
+    skips.forEach((s, i) => {
+      if (s > TALKING_CUT.touchS && s < TALKING_CUT.minSkipS - 0.001) errors.push(`Between cuts ${i + 1} and ${i + 2} only ${s1(s)} comes out. Leave normal pauses in: cut silences over 2 s (keep about 0.25 s of air on each side) or a whole false start.`);
+    });
+    const jumps = skips.filter((s) => s > TALKING_CUT.touchS).length;
+    if (jumps > Math.ceil(total / TALKING_CUT.calmS)) warnings.push(`${jumps} jumps in ${s1(total)} feels chopped. Keep only the ones it needs.`);
     if (edl.audio !== "voice") errors.push('Set audio to "voice" on a talking video.');
   }
   if (p.template === "split-breakdown" && new Set(edl.clips.map((c) => c.mediaId)).size < 4) errors.push("A split breakdown needs at least 4 different clips.");
@@ -116,6 +129,18 @@ export function checkCloudEdit(p: CloudEditPlan, durations: ReadonlyMap<string, 
       if (Math.min(o.endS, t.endS) - Math.max(o.startS, t.startS) > 0.05 && Math.min(ob.bottom, b.bottom) - Math.max(ob.top, b.top) > 0.003) errors.push(`Texts ${short(o.text)} and ${short(t.text)} overlap.`);
     }
   });
+
+  if (edl.captions) {
+    if (!talking) errors.push("Word-by-word captions are for talking videos.");
+    const y = edl.captions.y ?? EDL_CAPTIONS.y;
+    const half = (EDL_CAPTIONS.size * EDL_LIMITS.width * 1.3) / 2 / EDL_LIMITS.height;
+    if (y - half < EDL_LIMITS.topMargin || y + half > 1 - EDL_LIMITS.bottomMargin + 0.05) errors.push(`The captions sit under the app's buttons. Keep them between ${EDL_LIMITS.topMargin} and 0.83 of the height.`);
+    const lines = captionLines(edl.captions);
+    for (const t of edl.texts) {
+      const b = box(t);
+      if (b.top < y + half && b.bottom > y - half && lines.some((l) => Math.min(l.endS, t.endS) - Math.max(l.startS, t.startS) > 0.05)) errors.push(`Text ${short(t.text)} is on top of the captions.`);
+    }
+  }
 
   // Sound: his real sound is always there; music sits under it.
   if (edl.originalVolume < CLOUD_LOOK.minOriginalVolume) errors.push(`Keep the real sound in: originalVolume at least ${CLOUD_LOOK.minOriginalVolume}.`);

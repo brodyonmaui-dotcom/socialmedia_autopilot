@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { edlArgs, edlLoudnessArgs, edlPieceArgs, EDL_LIMITS, outputDuration, type Edl, type EdlInputs, type FontId } from "./edl.js";
+import { edlArgs, edlLoudnessArgs, edlPieceArgs, EDL_LIMITS, joinFade, outputDuration, type Edl, type EdlInputs, type FontId } from "./edl.js";
 import { run, runChecked } from "./exec.js";
 import { FFMPEG_MISSING_MESSAGE, FIX_LIMITS, FixError, fileStats, type FixStats } from "./fix.js";
 import { parseLoudnormMeasurement } from "./parse.js";
@@ -127,7 +127,7 @@ async function renderPiecewise(edl: Edl, inputs: RunEdlInputs, hasAudio: boolean
     const pieces: string[] = [];
     for (const [i, c] of edl.clips.entries()) {
       const piece = join(dir, `piece-${i}.mkv`);
-      const r = await ffmpeg(edlPieceArgs(c, edl.fit, inputs.clipPaths[i]!, piece, hasAudio[i] !== false), timeoutMs);
+      const r = await ffmpeg(edlPieceArgs(c, edl.fit, inputs.clipPaths[i]!, piece, hasAudio[i] !== false, joinFade(edl, i)), timeoutMs);
       if (r.code !== 0 || !existsSync(piece) || statSync(piece).size === 0) throw new FixError(`ffmpeg couldn't cut clip ${i + 1} of this video.`);
       pieces.push(piece);
     }

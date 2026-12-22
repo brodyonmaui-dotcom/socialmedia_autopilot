@@ -43,8 +43,8 @@ export interface EditorDeps {
 /** The app's own caption lint, errors only (voice.md + the location boundary). */
 export function cloudLint(blocklist: string[]): CloudLint {
   return (text, kind) =>
-    lintText({ text, kind, ...(kind === "caption" ? { platform: "instagram" as const } : {}), blocklist })
-      .issues.filter((i) => i.severity === "error")
+    lintText({ text, kind: kind === "speech" ? "hook" : kind, ...(kind === "caption" ? { platform: "instagram" as const } : {}), blocklist })
+      .issues.filter((i) => i.severity === "error" && (kind !== "speech" || i.rule.startsWith("privacy.")))
       .map((i) => i.message);
 }
 

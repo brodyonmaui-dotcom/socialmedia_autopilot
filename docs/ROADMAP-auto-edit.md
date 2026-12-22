@@ -36,7 +36,7 @@ Status: plan, 2026-11-29. Deadline: **Jan 8, 2027** (≈ 6 weeks, planned as 6 w
 - Video types to automate: all four, built in the order Yap → Workout sets + voiceover → Physique check → Trading recap.
 - Capture: the iPhone Camera app, then Upload in the app on the phone.
 - AI: Haiku 5.5 with a $5/month cap, covering both video understanding and captions.
-- No burned-in captions.
+- No burned-in captions. (Changed 2026-12-22: talking videos get words on screen, see decisions.md.)
 - Keep Research.
 - Remove the reel maker and Touch-up, the Analytics pages and the laptop CLI ingest. Removal happens in git only; no stored media or posts are deleted.
 

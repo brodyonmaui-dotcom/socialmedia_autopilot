@@ -52,6 +52,8 @@ describe.skipIf(!url)("PgOutboxStore audit fixes (db)", () => {
     // Same miss, acknowledged by the creator: stays closed.
     expect(await store.recordAlert(missed(a, "post missed its time (instagram, 9:00 AM 2099-05-05)", "2099-05-05T16:03:00Z"))).toBe(false);
     expect((await alertRow(a)).acknowledged_at).not.toBeNull();
+    // Nor does it come back because the reason after the ")" reads differently now.
+    expect(await store.recordAlert(missed(a, "post missed its time (instagram, 9:00 AM 2099-05-05): the server was off.", "2099-05-05T16:04:00Z"))).toBe(false);
     // Moved, then missed again (new time in the message): reopened.
     expect(await store.recordAlert(missed(a, "post missed its time (instagram, 1:00 PM 2099-05-06)", "2099-05-06T20:01:00Z"))).toBe(true);
     const row = await alertRow(a);

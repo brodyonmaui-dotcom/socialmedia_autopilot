@@ -27,6 +27,7 @@ Single-creator tool: phone-first dashboard + always-on worker that posts approve
 ## Repo layout
 - `apps/web`: Next.js App Router + Tailwind PWA (M1)
 - `apps/worker`: Node + pg-boss jobs (M1)
+- `apps/speech`: dictation for Redo (Python, own container, no secrets; `docs/runbooks/dictation.md`)
 - `packages/core`: shared types, capability matrix, adapters
 - `scripts/probes/`: M0 platform probes (`pnpm probe:ig|yt|tiktok|ai`)
 - `infra/`: docker compose, Caddyfile, bootstrap/backup/restore scripts

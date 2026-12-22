@@ -78,6 +78,14 @@ export interface EdlSound {
   offsetS: number;
   volume: number;
 }
+/** One spoken word on the output timeline: [text, startS, endS]. */
+export type CaptionWord = [string, number, number];
+/** Captions that follow the voice: a few words at a time, each appearing as it's said. One look, no options but the height. */
+export interface EdlCaptions {
+  words: CaptionWord[];
+  /** Centre of the line, 0..1 of the height. Missing = EDL_CAPTIONS.y. */
+  y?: number;
+}
 export interface Edl {
   v: 1;
   /** 1080x1920: fill = crop to cover, fit = blurred pad (fix.ts padFilters). */
@@ -102,7 +110,11 @@ export interface Edl {
    * sound bed (if any) ducked under it (sidechain). Missing = the sound as it is.
    */
   audio?: "voice";
+  /** 2026-12-22: words that come up as he says them (talking videos). Missing = none. */
+  captions?: EdlCaptions;
 }
+
+export const EDL_CAPTIONS = { y: 0.72, size: 0.076, maxWords: 600, maxWordChars: 30, groupWords: 3, maxWidth: 0.84, pauseS: 0.6, holdS: 0.5 } as const;
 
 export const EDL_LIMITS = {
   minDurationS: 3,
@@ -251,7 +263,24 @@ export function parseEdl(raw: unknown): { ok: true; edl: Edl } | { ok: false; er
   // Only a real grade (and the F33 flags when set) are kept, so an EDL without them reads back exactly as before.
   const grade = v.grade === "moody" ? { grade: "moody" as const } : {};
   if (v.audio != null && v.audio !== "voice") return no("The sound treatment couldn't be read.");
-  const extra = { ...(v.long === true ? { long: true as const } : {}), ...(v.audio === "voice" ? { audio: "voice" as const } : {}) };
+  let captions: EdlCaptions | null = null;
+  if (v.captions != null) {
+    const c = v.captions;
+    if (!isObj(c) || !Array.isArray(c.words) || c.words.length === 0) return no("The captions couldn't be read.");
+    if (c.words.length > EDL_CAPTIONS.maxWords) return no(`Captions take at most ${EDL_CAPTIONS.maxWords} words.`);
+    if (c.y != null && (!isNum(c.y) || c.y < 0 || c.y > 1)) return no("Captions: the height must be between 0 and 1.");
+    const words: CaptionWord[] = [];
+    for (const [i, w] of (c.words as unknown[]).entries()) {
+      const at = `Caption word ${i + 1}`;
+      if (!Array.isArray(w) || typeof w[0] !== "string" || !isNum(w[1]) || !isNum(w[2])) return no(`${at} couldn't be read.`);
+      const text = w[0].trim();
+      if (!text || /\s/.test(text) || CONTROL.test(text) || [...text].length > EDL_CAPTIONS.maxWordChars) return no(`${at} must be one word of at most ${EDL_CAPTIONS.maxWordChars} characters.`);
+      if (w[1] < 0 || w[2] <= w[1] || w[1] >= total || (i > 0 && w[1] < words[i - 1]![1])) return no(`${at} ("${text}"): the times must run forward and stay inside the video.`);
+      words.push([text, r3(w[1]), r3(Math.min(w[2], total))]);
+    }
+    captions = { words, ...(c.y != null ? { y: r3(c.y as number) } : {}) };
+  }
+  const extra = { ...(captions ? { captions } : {}), ...(v.long === true ? { long: true as const } : {}), ...(v.audio === "voice" ? { audio: "voice" as const } : {}) };
   return { ok: true, edl: { v: 1, fit: v.fit, clips, texts, sound, originalVolume: r3(v.originalVolume), coverS, ...grade, ...extra } };
 }
 
@@ -320,19 +349,26 @@ function fitFilters(i: number, v: string, fit: Edl["fit"]): string[] {
 /** Lossless-enough intermediate for piecewise renders: H.264 veryfast CRF 16, PCM audio (no AAC priming at the joins). */
 export const EDL_PIECE_CODEC = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le", "-ar", "48000"] as const;
 
+/** A voice cut in two places clicks at the join: 10 ms of fade on both sides takes that away without being heard (pure). */
+export function joinFade(edl: Pick<Edl, "clips" | "audio">, i: number): string {
+  if (edl.audio !== "voice" || edl.clips.length < 2) return "";
+  const out = pieceDuration(edl.clips[i]!) - 0.01;
+  return `${i > 0 ? ",afade=t=in:st=0:d=0.01" : ""}${i < edl.clips.length - 1 ? `,afade=t=out:st=${f(out)}:d=0.01` : ""}`;
+}
+
 /**
  * One piece of a piecewise render (pure): the clip's window read with input seeking, at its speed, fitted to
  * 1080x1920 at 30 fps, audio as PCM (silence when the clip has none), exactly the piece's output duration. All
  * metadata dropped. Write it to a .mkv (the pieces are joined with the concat demuxer).
  */
-export function edlPieceArgs(c: EdlClip, fit: Edl["fit"], input: string, outPath: string, hasAudio = true): string[] {
+export function edlPieceArgs(c: EdlClip, fit: Edl["fit"], input: string, outPath: string, hasAudio = true, fade = ""): string[] {
   const d = pieceDuration(c);
   const src = r3(c.outS - c.inS);
   const pts = c.speed === 1 ? "PTS-STARTPTS" : `(PTS-STARTPTS)/${c.speed}`;
   const video = fitFilters(0, `[0:v:0]trim=start=0:end=${f(src)},setpts=${pts},fps=${EDL_LIMITS.fps},`, fit);
   const tempo = c.speed === 1 ? "" : `atempo=${c.speed},`;
   const audio = hasAudio
-    ? `[0:a:0]atrim=start=0:end=${f(src)},asetpts=PTS-STARTPTS,${tempo}${AFMT},apad=whole_dur=${f(d)},atrim=end=${f(d)},asetpts=PTS-STARTPTS[a0]`
+    ? `[0:a:0]atrim=start=0:end=${f(src)},asetpts=PTS-STARTPTS,${tempo}${AFMT},apad=whole_dur=${f(d)},atrim=end=${f(d)},asetpts=PTS-STARTPTS${fade}[a0]`
     : `anullsrc=channel_layout=stereo:sample_rate=48000,${AFMT},atrim=end=${f(d)},asetpts=PTS-STARTPTS[a0]`;
   return [
     "-hide_banner",
@@ -454,6 +490,62 @@ function drawtexts(t: EdlText, fontPath: string): string[] {
   return [...glow, ...L.lines.map((line, k) => one(line, k, look, L.color))];
 }
 
+/** Advance widths of Poppins Bold (the classic font), thousandths of the size, for characters 32 to 126. */
+// prettier-ignore
+const POPPINS_BOLD = [212,392,411,904,658,870,798,221,477,477,534,628,287,580,282,453,652,376,571,605,677,650,637,535,648,615,284,347,551,696,541,538,1080,737,659,762,727,541,547,762,731,295,578,697,477,918,752,786,624,788,652,615,591,705,730,1052,715,671,596,510,802,510,709,780,291,679,679,605,679,616,360,679,674,295,294,618,295,1059,674,637,679,679,428,558,406,674,626,866,588,632,496,499,291,499,636];
+const captionWidth = (text: string, px: number) => ([...text].reduce((n, ch) => n + (POPPINS_BOLD[ch.codePointAt(0)! - 32] ?? 640), 0) * px) / 1000;
+
+export interface CaptionLine {
+  startS: number;
+  endS: number;
+  px: number;
+  /** Left edge of each word, px from the left; it stays put from the moment the word is said. */
+  words: Array<{ text: string; x: number; startS: number }>;
+}
+
+/**
+ * Splits the words into lines of at most three that fit, a new one after a pause or the end of a sentence (pure).
+ * The whole line is laid out up front, so words that come up later never push the earlier ones aside.
+ */
+export function captionLines(c: EdlCaptions): CaptionLine[] {
+  const C = EDL_CAPTIONS;
+  const W = EDL_LIMITS.width;
+  const base = Math.round(C.size * W);
+  const shown = (t: string) => t.replace(/[.,;:!]+$/, "") || t;
+  const width = (ws: readonly CaptionWord[], px: number) => ws.reduce((n, w) => n + captionWidth(shown(w[0]), px), 0) + captionWidth(" ", px) * (ws.length - 1);
+  const groups: CaptionWord[][] = [];
+  for (const w of c.words) {
+    const g = groups[groups.length - 1];
+    const last = g?.[g.length - 1];
+    if (g && last && g.length < C.groupWords && w[1] - last[2] < C.pauseS && !/[.?!…]$/.test(last[0]) && width([...g, w], base) <= C.maxWidth * W) g.push(w);
+    else groups.push([w]);
+  }
+  return groups.map((g, i) => {
+    const wide = width(g, base);
+    const px = wide > C.maxWidth * W ? Math.floor((base * C.maxWidth * W) / wide) : base;
+    let x = (W - width(g, px)) / 2;
+    const words = g.map((w) => {
+      const at = { text: shown(w[0]), x: Math.round(x), startS: w[1] };
+      x += captionWidth(`${at.text} `, px);
+      return at;
+    });
+    const end = g[g.length - 1]![2] + C.holdS;
+    return { startS: g[0]![1], endS: r3(Math.min(end, groups[i + 1]?.[0]![1] ?? end)), px, words };
+  });
+}
+
+/** One drawtext per word, on one baseline (`y` alone would put a word without tall letters higher). */
+function captionDraws(c: EdlCaptions, fontPath: string): string[] {
+  const mid = (c.y ?? EDL_CAPTIONS.y) * EDL_LIMITS.height;
+  return captionLines(c).flatMap((l) =>
+    l.words.map(
+      (w) =>
+        `drawtext=fontfile=${escapeDrawtext(fontPath)}:expansion=none:text=${escapeDrawtext(w.text)}:fontcolor=#FFFFFF:fontsize=${l.px}` +
+        `:shadowcolor=black@0.7:shadowx=4:shadowy=4:x=${w.x}:y=${Math.round(mid + l.px * 0.35)}-ascent:enable='gte(t,${f(w.startS)})*lt(t,${f(l.endS)})'`,
+    ),
+  );
+}
+
 /** F33 voice polish: rumble off below ~80 Hz, a gentle compressor (loudnorm then brings it to −14 LUFS). */
 export const EDL_VOICE_FILTER = "highpass=f=80,acompressor=threshold=0.125:ratio=3:attack=15:release=250:makeup=1.5";
 /** F33: the bed ducks about 10 dB while the voice talks, and comes back slowly. */
@@ -482,7 +574,7 @@ export function edlGraph(edl: Edl, inputs: Omit<EdlInputs, "outPath">): { video:
       inputs.clipHasAudio?.[i] === false
         ? `anullsrc=channel_layout=stereo:sample_rate=48000,${AFMT}`
         : `[${i}:a:0]atrim=start=${f(c.inS)}:end=${f(c.outS)},asetpts=PTS-STARTPTS,${tempo}${AFMT}`;
-    audio.push(`${src},apad=whole_dur=${f(d)},atrim=end=${f(d)},asetpts=PTS-STARTPTS[a${i}]`);
+    audio.push(`${src},apad=whole_dur=${f(d)},atrim=end=${f(d)},asetpts=PTS-STARTPTS${joinFade(edl, i)}[a${i}]`);
   });
   const pairs = edl.clips.map((_, i) => `[v${i}][a${i}]`).join("");
   const plain = inputs.plainFontPath ?? inputs.fontPath;
@@ -490,7 +582,8 @@ export function edlGraph(edl: Edl, inputs: Omit<EdlInputs, "outPath">): { video:
     drawtexts(t, inputs.fontFor ? inputs.fontFor(t.font ?? "classic", t.style === "bold") : t.style === "bold" ? inputs.fontPath : plain),
   );
   // F33: the grade goes on the picture before the texts, so labels stay pure white.
-  const look = [...gradeFilters(edl.grade), ...texts];
+  const spoken = edl.captions ? captionDraws(edl.captions, inputs.fontFor ? inputs.fontFor("classic", true) : inputs.fontPath) : [];
+  const look = [...gradeFilters(edl.grade), ...spoken, ...texts];
   video.push(`${pairs}concat=n=${n}:v=1:a=1[v_cat][a_cat]`, `[v_cat]${look.length ? look.join(",") : "null"}[v_out]`);
 
   const voice = edl.audio === "voice";

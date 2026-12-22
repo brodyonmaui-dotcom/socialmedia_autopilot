@@ -167,7 +167,7 @@ describe("applying and remembering", () => {
   it("summary in plain words; input checks", () => {
     const i = interpretChips(input({ chips: ["reps", "faster"] }));
     expect(interpretationSummary(W, DEFAULT_EDITOR_RULES, i)).toEqual(["Shot length: 1–2.2 s → 0.7–1.54 s", "Only moments where you're doing reps"]);
-    expect(parseFeedbackInput({ feedback: "x".repeat(501) })).toMatchObject({ ok: false });
+    expect(parseFeedbackInput({ feedback: "x".repeat(2001) })).toMatchObject({ ok: false });
     expect(parseFeedbackInput({ feedback: " ok ", chips: ["reps", "reps", "nope", 3] })).toEqual({ ok: true, feedback: "ok", chips: ["reps"] });
   });
 });

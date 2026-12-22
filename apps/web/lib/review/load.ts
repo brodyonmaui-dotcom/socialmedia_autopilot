@@ -18,6 +18,8 @@ export interface ReviewCard {
   /** Next open slot per platform ("Mon, 6:30 PM"); null = none in the next 7 days. */
   slots: Record<ReviewPlatform, string | null>;
   judge: { label: string; tone: "ok" | "warn" };
+  /** "Version A" when another version of the same video waits here too. */
+  version: string | null;
 }
 
 export interface ReviewData {
@@ -25,6 +27,10 @@ export interface ReviewData {
   /** Edits being made plus the last day's failures. */
   jobs: AutoEditJob[];
 }
+
+/** "Version B", only while there is another version here to compare it with. */
+export const versionLabel = (item: Pick<ReviewItem, "mediaId" | "version">, all: ReadonlyArray<Pick<ReviewItem, "mediaId" | "version">>): string | null =>
+  item.version && all.some((o) => o.mediaId !== item.mediaId && o.version?.family === item.version!.family) ? `Version ${item.version.label}` : null;
 
 const blocklist = (env: NodeJS.ProcessEnv = process.env): string[] => (env.PRIVACY_BLOCKLIST ?? "").split(",").map((s) => s.trim()).filter(Boolean);
 
@@ -55,7 +61,7 @@ export async function loadReview(pool: Pool, now: Date, timeZone: string): Promi
       const at = picker?.pick(p.id as Platform) ?? null;
       slots[p.id] = at ? whenText(at, timeZone) : null;
     }
-    return { item, suggestion, title: item.cloud ? item.cloud.title : (item.hook ?? "").slice(0, 100), slots, judge: judgeCaption(suggestion) };
+    return { item, suggestion, title: item.cloud ? item.cloud.title : (item.hook ?? "").slice(0, 100), slots, judge: judgeCaption(suggestion), version: versionLabel(item, items) };
   });
   return { cards, jobs };
 }

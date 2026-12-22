@@ -7,6 +7,24 @@ export interface Phrase {
 }
 export type Words = Phrase[];
 
+/** The words that are heard in a cut video, at the moment they are heard (the cuts play at real speed). Pure. */
+export function captionWords(words: Words, clips: ReadonlyArray<{ inS: number; outS: number }>): Array<[string, number, number]> {
+  const ms = (n: number) => Math.round(n * 1000) / 1000;
+  const all = words.flatMap((p) => p.w);
+  const out: Array<[string, number, number]> = [];
+  let at = 0;
+  for (const c of clips) {
+    for (const [t, s, e] of all) {
+      const mid = (s + e) / 2;
+      if (mid < c.inS || mid >= c.outS || !t.trim()) continue;
+      const from = ms(at + Math.max(s, c.inS) - c.inS);
+      out.push([t.trim(), from, ms(Math.max(from + 0.05, at + Math.min(e, c.outS) - c.inS))]);
+    }
+    at += c.outS - c.inS;
+  }
+  return out;
+}
+
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
 /** Words with their start times, one line per phrase, between two moments. */

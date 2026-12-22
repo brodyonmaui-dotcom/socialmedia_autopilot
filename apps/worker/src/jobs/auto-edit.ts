@@ -59,6 +59,7 @@ import {
   planTemplate,
   templateOptionsOrDefault,
   templateSessions,
+  raiseEditReady,
   type EditTemplate,
   type GymTemplate,
   type SoundDrop,
@@ -850,6 +851,7 @@ async function makeEdit(d: AutoEditDeps, job: Job, failed: (reason: string) => P
         [job.id, m.id, info ? JSON.stringify(info) : null],
       );
       if (done.rows.length !== 1) throw new Error("auto edit no longer running");
+      await raiseEditReady(q, null, job.replaces !== null);
       if (job.replaces) {
         // Redo: the video it replaces leaves Review (archived, never deleted) now that the new one is there.
         await q.query(

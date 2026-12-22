@@ -73,6 +73,16 @@ describe("public/sw.js", () => {
     expect(sw.shown[2]!.opts.data.url).toBe("/app/notifications");
   });
 
+  it("edit-ready opens Review, a missed post says why", async () => {
+    const sw = loadSw();
+    await sw.push({ count: 1, kinds: ["edit-ready"], url: "/app/review", body: "“Slow and heavy” is in Review." });
+    await sw.push({ count: 2, kinds: ["missed-slot"], body: "TikTok: not connected." });
+    expect(sw.shown[0]!).toMatchObject({ title: "New edit ready", opts: { body: "“Slow and heavy” is in Review.", data: { url: "/app/review" } } });
+    expect(sw.shown[1]!).toMatchObject({ title: "2 posts missed their time", opts: { body: "TikTok: not connected.", data: { url: "/app/notifications" } } });
+    await sw.fire("notificationclick", { notification: { close: () => {}, data: { url: "/app/review" } } });
+    expect(sw.opened).toEqual(["/app/review"]);
+  });
+
   it("auto-scheduled pushes show the 'Scheduled: …' body and open the calendar", async () => {
     const sw = loadSw();
     await sw.push({ count: 1, kinds: ["auto-scheduled"], sources: ["instagram"], url: "/app/calendar", body: "Scheduled: Leg day basics at Fri 18:00" });

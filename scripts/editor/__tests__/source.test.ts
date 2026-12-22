@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { cropFilter, cutPiece, localSource, parseInfo, pictureFilter, pool, remoteSource, sceneTimes, sh, sourceInfo } from "../source.js";
-import { formatWords, phrases, type Words } from "../speech.js";
+import { captionWords, formatWords, phrases, type Words } from "../speech.js";
 
 const info = { durationS: 10, width: 1920, height: 1080, hasAudio: true, hdr: false, fullRange: false };
 
@@ -77,6 +77,13 @@ describe.skipIf(!HAS_FFMPEG)("cutting a piece (real ffmpeg)", () => {
     expect(i.hdr).toBe(true);
     const out = await cutPiece(src, i, { id: "hdrhdrhd", inS: 0, outS: 1, filter: pictureFilter(i, { peak: 1 }), dir });
     expect((await sourceInfo(localSource(out))).hdr).toBe(false);
+  });
+});
+
+describe("captions from what was heard", () => {
+  it("each word at the moment it's heard in the cut video; words cut out are gone", () => {
+    const heard: Words = [{ s: 1, e: 9, w: [["So", 1, 1.4], ["um", 4, 4.3], ["listen.", 6.9, 7.5]] }];
+    expect(captionWords(heard, [{ inS: 0.5, outS: 3 }, { inS: 7, outS: 9 }])).toEqual([["So", 0.5, 0.9], ["listen.", 2.5, 3]]);
   });
 });
 

@@ -11,7 +11,8 @@ import { z } from "zod";
 import { DEFAULT_MIN_REP_WINDOW_S } from "./periodicity.js";
 import { parseStyle, STYLE_BOUNDS, styleDiff, type EditStyle, type StyleType } from "./style.js";
 
-export const FEEDBACK_MAX_CHARS = 500;
+/** A dictated note runs long (2 minutes of talking is about 1,800 characters). auto_edits.feedback keeps the first 500. */
+export const FEEDBACK_MAX_CHARS = 2000;
 
 export const FEEDBACK_CHIPS = [
   { id: "reps", label: "Show actual reps" },
@@ -318,7 +319,7 @@ export function interpretationSummary(style: EditStyle, rules: EditorRules, i: F
   return out;
 }
 
-/** The Redo sheet's input, checked (pure): text ≤ 500 characters, known chips only. */
+/** The Redo sheet's input, checked (pure): text ≤ FEEDBACK_MAX_CHARS, known chips only. */
 export function parseFeedbackInput(raw: { feedback?: unknown; chips?: unknown }): { ok: true; feedback: string; chips: FeedbackChipId[] } | { ok: false; error: string } {
   const feedback = typeof raw.feedback === "string" ? raw.feedback.replace(/\r\n?/g, "\n").trim() : "";
   if ([...feedback].length > FEEDBACK_MAX_CHARS) return { ok: false, error: `Keep it under ${FEEDBACK_MAX_CHARS} characters.` };
