@@ -538,7 +538,7 @@ export async function listReviewItems(db: AutoEditDb, opts: { limit?: number; me
     const talkingBed = template === "talking" ? talkingStyleOrDefault(r.style).bed.mode : null;
     const cloud = r.origin === "cloud" || r.origin === "cloud-redo";
     const musicMode = cloud ? (edl?.sound ? "library" : "in-app") : options ? options.music.mode : talkingBed ? talkingBed : style?.ok ? style.style.music.mode : null;
-    const info = options && r.template_info && typeof r.template_info === "object" ? (r.template_info as TemplateInfo) : null;
+    const info = !cloud && options && r.template_info && typeof r.template_info === "object" ? (r.template_info as TemplateInfo) : null;
     const d = Number(r.duration_s);
     return {
       mediaId: id,

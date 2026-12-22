@@ -209,6 +209,10 @@ export interface CloudEditInput {
   redoId?: unknown;
   /** Another version (other words on screen, another opening) of an edit still waiting in Review. */
   variantOf?: unknown;
+  /** Claude's own edit still waiting in Review that this one takes the place of: his words about another video showed the same fault. */
+  fixOf?: unknown;
+  /** What the bench did to the picture (light, crop, share of gym sound). Only kept, so a later session can start from it. */
+  bench?: unknown;
 }
 /** The caption lint (packages/research lintText), injected: returns plain-word problems, [] = fine. "speech" = his own spoken words: only places and private things count. */
 export type CloudLint = (text: string, kind: "caption" | "title" | "hook" | "speech") => string[];
@@ -223,7 +227,24 @@ export interface CheckedCloudEdit {
   note: string | null;
   redoId: string | null;
   variantOf: string | null;
+  fixOf: string | null;
+  bench: BenchSettings | null;
   durationS: number;
+}
+/** scripts/editor Plan fields the EDL doesn't carry. */
+export interface BenchSettings {
+  gamma?: Record<string, number>;
+  focus?: number | Array<number | null>;
+  gymShare?: number;
+}
+const between = (v: unknown, lo: number, hi: number): v is number => typeof v === "number" && v >= lo && v <= hi;
+/** Keeps what makes sense and drops the rest: nothing is rendered from it here. */
+export function parseBench(v: unknown): BenchSettings | null {
+  const o = (v && typeof v === "object" && !Array.isArray(v) ? v : {}) as Record<string, unknown>;
+  const gamma = Object.fromEntries(Object.entries(o.gamma && typeof o.gamma === "object" ? o.gamma : {}).filter(([id, g]) => isUuid(id) && between(g, 0.4, 2.5)).slice(0, 60)) as Record<string, number>;
+  const focus = between(o.focus, 0, 1) ? o.focus : Array.isArray(o.focus) && o.focus.length <= 60 && o.focus.every((x) => x === null || between(x, 0, 1)) ? (o.focus as Array<number | null>) : undefined;
+  const out: BenchSettings = { ...(Object.keys(gamma).length ? { gamma } : {}), ...(focus != null ? { focus } : {}), ...(between(o.gymShare, 0, 1) ? { gymShare: o.gymShare } : {}) };
+  return Object.keys(out).length ? out : null;
 }
 export type CheckResult = { ok: true; edit: CheckedCloudEdit; warnings: string[] } | { ok: false; errors: string[] };
 
@@ -272,6 +293,16 @@ const sameVideo = (a: Edl, raw: unknown): boolean => {
 };
 
 /** Every rule, before a byte is uploaded: the hard editing rules, the words, the clips, repeats. */
+/** One of Claude's own edits he hasn't decided on: in Review and not sent back. `lock` = hold it, inside a transaction. */
+async function stillWaiting(q: AutoEditDb, id: string, lock = false): Promise<boolean> {
+  const { rows } = await q.query(
+    `select r.id from auto_edits a join media r on r.id = a.result_media_id
+      where a.id = $1 and a.origin in ('${CLOUD_ORIGIN}','${CLOUD_REDO_ORIGIN}') and a.status = 'done' and r.lifecycle = 'review' and not ${SENT_BACK_SQL("r")}${lock ? " for update of r" : ""}`,
+    [id],
+  );
+  return rows.length > 0;
+}
+
 export async function checkCloudHandIn(db: AutoEditDb, input: CloudEditInput, lint: CloudLint): Promise<CheckResult> {
   const no = (...errors: string[]): CheckResult => ({ ok: false, errors });
   if (!isCloudTemplate(input?.template)) return no("template: gym-edit, day-breakdown, split-breakdown or talking.");
@@ -294,6 +325,12 @@ export async function checkCloudHandIn(db: AutoEditDb, input: CloudEditInput, li
     if (!rows[0]) return no("That redo isn't waiting any more.");
     replaces = String(rows[0].replaces);
   }
+  const fixOf = input.fixOf == null ? null : isUuid(input.fixOf) ? input.fixOf.toLowerCase() : "";
+  if (fixOf !== null) {
+    if (redoId || input.variantOf != null) return no("fixOf stands alone: leave redoId and variantOf out.");
+    if (!fixOf || !(await stillWaiting(db, fixOf))) return no("fixOf: that edit isn't waiting in Review any more, or he sent it back himself (then use its redoId).");
+    replaces = fixOf;
+  }
   const variantOf = input.variantOf == null ? null : isUuid(input.variantOf) ? input.variantOf.toLowerCase() : "";
   if (variantOf !== null) {
     if (redoId) return no("A redo already knows which video it belongs to: leave variantOf out.");
@@ -306,6 +343,7 @@ export async function checkCloudHandIn(db: AutoEditDb, input: CloudEditInput, li
     if (family.template !== template) errors.push(`Another version keeps the format: ${family.template}.`);
     if (family.live.length >= CLOUD_VERSIONS_MAX) errors.push(`${CLOUD_VERSIONS_MAX} versions of one video are enough.`);
   }
+  if (fixOf && family && family.template !== template) errors.push(`A fix keeps the format: ${family.template}.`);
   // A redo may keep the same cuts (only the light, the caption or the title changed).
   if (family?.live.some((v) => v.id !== replaces && sameVideo(edl, v.edl))) errors.push("That's exactly a version he already has. Change the words on screen, the opening or the cut.");
 
@@ -367,14 +405,16 @@ export async function checkCloudHandIn(db: AutoEditDb, input: CloudEditInput, li
     if (!s.rows[0]) errors.push("That sound isn't in Sounds.");
   }
   if (errors.length) return { ok: false, errors: [...new Set(errors)] };
-  return { ok: true, edit: { template, videoType, edl, sourceIds, caption: caption!, title: title!, note, redoId, variantOf, durationS: outputDuration(edl) }, warnings };
+  return { ok: true, edit: { template, videoType, edl, sourceIds, caption: caption!, title: title!, note, redoId, variantOf, fixOf, bench: parseBench(input.bench), durationS: outputDuration(edl) }, warnings };
 }
 
 /** Records a checked edit against its open upload ('running' until the worker files the video in Review). */
+const benchRow = (e: CheckedCloudEdit) => (e.bench ? JSON.stringify({ bench: e.bench }) : null);
+
 export async function openCloudEdit(db: AutoEditDb, e: CheckedCloudEdit, uploadId: string): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
   if (!e.redoId) {
     const n = await db.query(`select count(*)::int as n from auto_edits a left join media m on m.id = a.result_media_id where a.origin in ('${CLOUD_ORIGIN}','${CLOUD_REDO_ORIGIN}') and (a.status = 'running' or (a.status = 'done' and m.lifecycle = 'review'))`);
-    if (Number(n.rows[0]?.n ?? 0) >= CLOUD_REVIEW_MAX) return { ok: false, error: `${CLOUD_REVIEW_MAX} edits already wait in Review. Let the creator catch up first.` };
+    if (!e.fixOf && Number(n.rows[0]?.n ?? 0) >= CLOUD_REVIEW_MAX) return { ok: false, error: `${CLOUD_REVIEW_MAX} edits already wait in Review. Let the creator catch up first.` };
     const family = e.variantOf ? await familyOf(db, e.variantOf) : null;
     let options: string | null = null;
     if (family) {
@@ -384,16 +424,16 @@ export async function openCloudEdit(db: AutoEditDb, e: CheckedCloudEdit, uploadI
       await db.query(`update auto_edits set template_options = jsonb_build_object('family', $2::text, 'version', 'A') where (id = $1 or replaces = $1) and template_options is null`, [e.variantOf, family.root]);
     }
     const ins = await db.query(
-      `insert into auto_edits (video_type, source_ids, style, seed, status, origin, started_at, template, edl, caption, title, note, upload_id, template_options)
-       values ($1, $2::uuid[], '{}'::jsonb, 1, 'running', '${CLOUD_ORIGIN}', now(), $3, $4::jsonb, $5, $6, $7, $8, $9::jsonb) returning id`,
-      [e.videoType, e.sourceIds, e.template, JSON.stringify(e.edl), e.caption, e.title, e.note, uploadId, options],
+      `insert into auto_edits (video_type, source_ids, style, seed, status, origin, started_at, template, edl, caption, title, note, upload_id, template_options, replaces, template_info)
+       values ($1, $2::uuid[], '{}'::jsonb, 1, 'running', '${CLOUD_ORIGIN}', now(), $3, $4::jsonb, $5, $6, $7, $8, coalesce($9::jsonb, (select template_options from auto_edits where id = $10::uuid)), $10::uuid, $11::jsonb) returning id`,
+      [e.videoType, e.sourceIds, e.template, JSON.stringify(e.edl), e.caption, e.title, e.note, uploadId, options, e.fixOf, benchRow(e)],
     );
     return { ok: true, id: String(ins.rows[0].id) };
   }
   const upd = await db.query(
-    `update auto_edits a set status = 'running', started_at = now(), finished_at = null, error = null, video_type = $2, source_ids = $3::uuid[], template = $4, edl = $5::jsonb, caption = $6, title = $7, note = $8, upload_id = $9
+    `update auto_edits a set status = 'running', started_at = now(), finished_at = null, error = null, video_type = $2, source_ids = $3::uuid[], template = $4, edl = $5::jsonb, caption = $6, title = $7, note = $8, upload_id = $9, template_info = $10::jsonb
       where a.id = $1 and ${REDO_OPEN_SQL} returning a.id`,
-    [e.redoId, e.videoType, e.sourceIds, e.template, JSON.stringify(e.edl), e.caption, e.title, e.note, uploadId],
+    [e.redoId, e.videoType, e.sourceIds, e.template, JSON.stringify(e.edl), e.caption, e.title, e.note, uploadId, benchRow(e)],
   );
   return upd.rows[0] ? { ok: true, id: String(upd.rows[0].id) } : { ok: false, error: "That redo isn't waiting any more." };
 }
@@ -406,13 +446,15 @@ export interface CloudUpload {
   template: CloudTemplate;
   edl: Edl;
   replaces: string | null;
+  /** Claude's own correction of an edit he hasn't seen yet (fixOf), not a Redo he asked for. */
+  fix: boolean;
   first: { id: string; pillar: string | null; capturedAt: string | null };
 }
 
 /** The cloud edit an upload carries, or null (an ordinary upload). Throws nothing; a broken row reads as null. */
 export async function cloudEditForUpload(db: AutoEditDb, uploadId: string): Promise<CloudUpload | null> {
   const { rows } = await db.query(
-    `select a.id, a.video_type, a.template, a.edl, a.replaces, m.id as first_id, m.pillar, m.captured_at
+    `select a.id, a.video_type, a.template, a.edl, a.replaces, a.origin, m.id as first_id, m.pillar, m.captured_at
        from auto_edits a left join media m on m.id = (a.edl->'clips'->0->>'mediaId')::uuid where a.upload_id = $1 and a.status = 'running'`,
     [uploadId],
   );
@@ -425,6 +467,7 @@ export async function cloudEditForUpload(db: AutoEditDb, uploadId: string): Prom
     template: r.template as CloudTemplate,
     edl: p.edl,
     replaces: r.replaces ? String(r.replaces) : null,
+    fix: !!r.replaces && r.origin === CLOUD_ORIGIN,
     first: { id: String(r.first_id), pillar: (r.pillar as string | null) ?? null, capturedAt: iso(r.captured_at) },
   };
 }
@@ -439,6 +482,8 @@ export async function isCloudUpload(db: AutoEditDb, uploadId: string): Promise<b
  * become used once posted), closes the request, and archives the video a Redo replaces. Throws when it can't.
  */
 export async function finishCloudEdit(q: AutoEditDb, e: CloudUpload, mediaId: string, inserted: boolean): Promise<void> {
+  // His own decision goes first: approved, sent back or discarded while the correction was on its way = nothing changes.
+  if (e.fix && !(await stillWaiting(q, e.replaces!, true))) throw new CloudEditError("He already decided on the video this was meant to replace. Nothing was changed.");
   if (!inserted) {
     // The very same file as an edit he discarded: back to Review. Anything else with these bytes stays as it is.
     const back = await q.query(
@@ -455,7 +500,7 @@ export async function finishCloudEdit(q: AutoEditDb, e: CloudUpload, mediaId: st
   );
   const done = await q.query(`update auto_edits set status = 'done', finished_at = now(), result_media_id = $2, error = null where id = $1 and status = 'running' returning id, title`, [e.id, mediaId]);
   if (!done.rows[0]) throw new CloudEditError("The edit was closed while it was being filed. Hand it in again.");
-  await raiseEditReady(q, String(done.rows[0].title ?? ""), e.replaces !== null);
+  await raiseEditReady(q, String(done.rows[0].title ?? ""), e.fix ? "fix" : e.replaces ? "redo" : "new");
   if (e.replaces)
     await q.query(
       `update media set lifecycle = 'archived', lifecycle_at = now(), updated_at = now()
@@ -492,7 +537,8 @@ export async function requestCloudRedo(db: AutoEditDb, mediaId: string, fb: { fe
   const a = rows[0] as { id: string; video_type: string; source_ids: string[]; template: string; template_options: unknown; origin: string; title: string | null; lifecycle: string } | undefined;
   if (!a || (a.origin !== CLOUD_ORIGIN && a.origin !== CLOUD_REDO_ORIGIN)) return null;
   if (a.lifecycle !== "review") return { ok: false, error: `This video is ${a.lifecycle} now, so it can't be redone.` };
-  const open = await db.query(`select id from auto_edits where replaces = $1 and status in ('queued','running') limit 1`, [a.id]);
+  // Claude's own correction on its way (fixOf) isn't an answer to his words: they count, and that correction is dropped.
+  const open = await db.query(`select id from auto_edits where replaces = $1 and status in ('queued','running') and origin <> '${CLOUD_ORIGIN}' limit 1`, [a.id]);
   if (open.rows[0]) return { ok: true, id: String(open.rows[0].id), existing: true, remembered: false };
   const text = fb.feedback.trim();
   const ins = await db.query(
@@ -554,6 +600,18 @@ export interface CloudRedo {
   /** Why the last try failed, if it did. */
   lastError: string | null;
   previous: { edl: Edl | null; caption: string | null; title: string | null; note: string | null };
+}
+/** A finished edit as a plan again, to change and hand in: of a Redo, the version it was sent back from. */
+export interface CloudPlan {
+  /** What handing it in again answers: the open Redo, or an edit still waiting in Review. Null = neither. */
+  redoId: string | null;
+  fixOf: string | null;
+  template: string;
+  videoType: string;
+  caption: string | null;
+  title: string | null;
+  bench: BenchSettings | null;
+  edl: Edl | null;
 }
 export interface CloudEditView {
   id: string;
@@ -678,6 +736,30 @@ export async function cloudEditStatus(db: AutoEditDb, id: string): Promise<Cloud
   if (!isUuid(id)) return null;
   const { rows } = await db.query(`${VIEW_SQL} where a.id = $1 and a.origin in ('${CLOUD_ORIGIN}','${CLOUD_REDO_ORIGIN}')`, [id]);
   return rows[0] ? view(rows[0]) : null;
+}
+
+/** The plan behind an edit of Claude's, or behind a Redo that waits (`id` = either). */
+export async function cloudPlan(db: AutoEditDb, id: string): Promise<CloudPlan | null> {
+  if (!isUuid(id)) return null;
+  const { rows } = await db.query(
+    `select p.id, p.template, p.video_type, p.caption, p.title, p.edl, p.template_info->'bench' as bench, a.id = p.id as own, ${REDO_OPEN_SQL} as redo_open
+       from auto_edits a join auto_edits p on p.id = case when a.origin = '${CLOUD_REDO_ORIGIN}' and a.status in ('queued','failed') then a.replaces else a.id end
+      where a.id = $1 and p.origin in ('${CLOUD_ORIGIN}','${CLOUD_REDO_ORIGIN}')`,
+    [id],
+  );
+  const r = rows[0] as Record<string, any> | undefined;
+  if (!r) return null;
+  const p = r.edl ? parseEdl(r.edl) : null;
+  return {
+    redoId: r.redo_open ? id.toLowerCase() : null,
+    fixOf: r.own && (await stillWaiting(db, String(r.id))) ? String(r.id) : null,
+    template: String(r.template),
+    videoType: String(r.video_type),
+    caption: r.caption ?? null,
+    title: r.title ?? null,
+    bench: parseBench(r.bench),
+    edl: p?.ok ? p.edl : null,
+  };
 }
 
 /** The open upload behind an edit the session is still sending. */

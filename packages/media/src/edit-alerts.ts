@@ -5,10 +5,14 @@ import type { AutoEditDb } from "./sessions.js";
 /**
  * Call inside the transaction that finishes the edit: created_at then equals auto_edits.finished_at (both now()),
  * which is how closeEditAlerts finds the video. `title` is a linted title, or null for an edit the app made itself.
+ * "fix" = Claude corrected an edit he hadn't decided on, after his words about another one.
  */
-export async function raiseEditReady(q: AutoEditDb, title: string | null, redone: boolean): Promise<void> {
+export async function raiseEditReady(q: AutoEditDb, title: string | null, kind: "new" | "redo" | "fix"): Promise<void> {
   const what = title?.trim() ? `“${title.trim()}”` : null;
-  const message = redone ? (what ? `Your new version of ${what} is in Review.` : "The new version you asked for is in Review.") : what ? `${what} is in Review.` : "A new edit is in Review.";
+  const message =
+    kind === "redo" ? (what ? `Your new version of ${what} is in Review.` : "The new version you asked for is in Review.")
+    : kind === "fix" ? `Claude used your feedback on ${what ?? "another edit"} too. It's in Review.`
+    : what ? `${what} is in Review.` : "A new edit is in Review.";
   await q.query(`insert into alerts (kind, batch_item_id, platform, message, created_at) values ('edit-ready', null, 'all', $1, now())`, [message.slice(0, 200)]);
 }
 

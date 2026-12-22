@@ -5,6 +5,7 @@
 import {
   checkCloudHandIn,
   cloudEditStatus,
+  cloudPlan,
   cloudFileKey,
   cloudState,
   cloudUploadId,
@@ -169,8 +170,8 @@ export async function editorHandIn(d: EditorDeps, req: Request): Promise<Respons
 }
 
 export async function editorEditStatus(d: EditorDeps, id: string): Promise<Response> {
-  const v = await cloudEditStatus(d.db, id);
-  return v ? json(200, v) : json(404, { error: "No such edit." });
+  const [v, plan] = [await cloudEditStatus(d.db, id), await cloudPlan(d.db, id)];
+  return v ? json(200, { ...v, plan }) : json(404, { error: "No such edit." });
 }
 
 const openUpload = async (d: EditorDeps, id: string) => (isUuid(id) ? cloudUploadId(d.db, id) : null);

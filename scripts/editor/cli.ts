@@ -9,6 +9,7 @@
 //   pnpm -s editor look <id|file> [--from 0] [--to 20] [--every 1]     contact sheet with times
 //   pnpm -s editor hear <id> [--from 600 --to 690]                     speech; a long take: phrases, then words of a part
 //   pnpm -s editor captions <plan.json>                                writes the spoken words into the plan, to proofread
+//   pnpm -s editor plan <redo or edit id> [name]                       that edit as a plan file again, ready to change
 //   pnpm -s editor check|render|submit <plan.json> · status <editId>
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -50,6 +51,9 @@ export interface Plan {
   title: string;
   note?: string;
   redoId?: string;
+  /** Another version of an edit waiting in Review, or (fixOf) the one that takes its place. */
+  variantOf?: string;
+  fixOf?: string;
   /** Clip id → 0.6..1.8: below 1 dims, above 1 lifts. Washed-down whites are fixed without asking (light.ts). */
   gamma?: Record<string, number>;
   /** Gym videos with a song: how much of the sound is the gym, 0.3 to 0.4 (GYM_SOUND). `render` works out the volumes. */
@@ -156,8 +160,14 @@ async function pauses(id: string, from: number, to: number): Promise<Array<{ sta
 }
 
 const focusOf = (plan: Plan, i: number) => (Array.isArray(plan.focus) ? plan.focus[i] : plan.focus) ?? null;
-/** Bench-only fields never leave this machine. */
-const forServer = (plan: Plan) => ({ ...plan, gamma: undefined, focus: undefined, captionsFor: undefined, gymShare: undefined });
+/** Light, crop and mix are done here; the app only remembers them, for the session that changes this edit later (`plan`). */
+const forServer = ({ gamma, focus, gymShare, captionsFor: _, ...plan }: Plan) => ({ ...plan, bench: { gamma, focus, gymShare } });
+
+/** An edit from the app as a plan file: its words, cuts, light and crop, and what handing it in answers. */
+export function planFile(p: Record<string, any>): Plan {
+  const { redoId, fixOf, bench, edl, ...words } = p;
+  return { ...(redoId ? { redoId } : fixOf ? { fixOf } : {}), ...words, note: "", ...(bench ?? {}), ...(edl.captions ? { captionsFor: cutsOf(edl) } : {}), edl } as Plan;
+}
 
 /** Average light (0 to 255) of a finished video, a frame a second. */
 function averageLight(file: string): number {
@@ -283,9 +293,17 @@ export async function main(argv: string[]): Promise<void> {
     writeFileSync(pos[0]!, `${JSON.stringify(next, null, 1).replace('"WORDS"', () => `[\n${words.map((w) => `    ${JSON.stringify(w)}`).join(",\n")}\n   ]`)}\n`);
     return say(`${words.length} words written into ${pos[0]}. Read them, correct what was misheard:\n${words.map((w) => w[0]).join(" ")}`);
   }
+  if (cmd === "plan") {
+    const { plan } = await get<{ plan: Record<string, any> | null }>(`/edits/${pos[0]}`);
+    if (!plan?.edl) throw new Error("That edit has no plan to start from.");
+    const file = join(ROOT, `${(pos[1] ?? pos[0]!.slice(0, 8)).replace(/\.json$/i, "").replace(/[^\w-]+/g, "-")}.json`);
+    mkdirSync(ROOT, { recursive: true });
+    writeFileSync(file, `${JSON.stringify(planFile(plan), null, 1)}\n`, { flag: "wx" }); // never over a plan that's there
+    return say(`${file} (${plan.redoId ? "answers his redo" : plan.fixOf ? "takes the place of the one in Review" : "a copy: handing it in makes a new video"})`);
+  }
   if (cmd === "status") return say(JSON.stringify(await get(`/edits/${pos[0]}`)));
   const file = pos[0];
-  if (!file || !["check", "render", "submit"].includes(cmd)) throw new Error("editor todo|state|clips|sounds|get|get-sound|notes|rules|look|hear|captions|check|render|submit|status");
+  if (!file || !["check", "render", "submit"].includes(cmd)) throw new Error("editor todo|state|clips|sounds|get|get-sound|notes|rules|look|hear|captions|plan|check|render|submit|status");
   if (cmd === "check") {
     const { edl } = await check(file);
     return say(`ok: ${outputDuration(edl)}s, ${edl.clips.length} cuts, ${edl.texts.length} texts`);

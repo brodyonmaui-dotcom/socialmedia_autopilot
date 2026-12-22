@@ -851,7 +851,7 @@ async function makeEdit(d: AutoEditDeps, job: Job, failed: (reason: string) => P
         [job.id, m.id, info ? JSON.stringify(info) : null],
       );
       if (done.rows.length !== 1) throw new Error("auto edit no longer running");
-      await raiseEditReady(q, null, job.replaces !== null);
+      await raiseEditReady(q, null, job.replaces ? "redo" : "new");
       if (job.replaces) {
         // Redo: the video it replaces leaves Review (archived, never deleted) now that the new one is there.
         await q.query(

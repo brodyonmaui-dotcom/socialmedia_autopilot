@@ -17,6 +17,7 @@ import {
   listCloudClips,
   listReviewItems,
   probe,
+  parseBench,
   removeCloudNote,
   removeCloudRule,
   requestCloudRedo,
@@ -459,6 +460,55 @@ describe.skipIf(!url)("cloud edits (db, fake R2)", () => {
     expect(item!.version).toEqual({ family: a.id, label: "A" });
     expect((await media(aMedia)).lifecycle).toBe("archived");
     expect(await errors({ ...withWords, caption: "something else", title: "Another title" })).toMatch(/already shows part/);
+  });
+
+  it("his words about one video can fix another that still waits: it takes that one's place, unless he decides first", async () => {
+    const src = await clip();
+    const plan = gym(src);
+    const bench = { gamma: { [src]: 0.85 }, focus: [0.3], gymShare: 0.35 };
+    const old = await handIn({ ...plan, bench });
+    const oldMedia = (old.r as { mediaId: string }).mediaId;
+    const planOf = async (id: string) => (await json(await editorEditStatus(d, id))).body.plan;
+    // The plan comes back whole, with what the bench did to the picture, for a session that never saw the file.
+    expect(await planOf(old.id)).toMatchObject({ redoId: null, fixOf: old.id, template: "gym-edit", videoType: "workout", caption: plan.caption, title: plan.title, bench, edl: { clips: plan.edl.clips } });
+    expect((await listReviewItems(db, { mediaIds: [oldMedia] }))[0]!.templateInfo).toBeNull();
+    expect(parseBench({ gamma: { nope: 1, [src]: 9 }, focus: "left", gymShare: 2 })).toBeNull();
+
+    const errors = async (p: object) => ((await json(await editorHandIn(d, post({ ...p, sizeBytes: 10 })))).body.errors ?? []).join("\n") as string;
+    const fix = (id: string) => ({ ...plan, note: "Words moved up.", fixOf: id, edl: { ...plan.edl, coverS: 5 } });
+    expect(await errors(fix(randomUUID()))).toMatch(/isn't waiting in Review/);
+    expect(await errors({ ...fix(old.id), variantOf: old.id })).toMatch(/stands alone/);
+
+    // On its way it's still his video to decide: not "waiting for Claude". An approval in between wins.
+    const during = (what: () => Promise<unknown>) => ({ runner: { ...runner, strip: async (...a: Parameters<IngestRunner["strip"]>) => (await what(), runner.strip(...a)) } });
+    const late = await handIn(fix(old.id), undefined, during(async () => {
+      expect((await listReviewItems(db, { mediaIds: [oldMedia] }))[0]!.redo).toBeNull();
+      await db.query("update media set lifecycle = 'ready' where id = $1", [oldMedia]);
+    }));
+    expect((await json(await editorEditStatus(d, late.id))).body).toMatchObject({ status: "failed", mediaId: null, error: expect.stringMatching(/already decided/) });
+    expect((await media(oldMedia)).lifecycle).toBe("ready");
+    await db.query("update media set lifecycle = 'review' where id = $1", [oldMedia]);
+
+    // So does a Redo of his own: his words wait for a session, and the correction is dropped.
+    let redoId = "";
+    const later = await handIn(fix(old.id), undefined, during(async () => {
+      const r = (await requestCloudRedo(db, oldMedia, { feedback: "shorter", chips: [], chipLabels: [], remember: false })) as { id: string; existing: boolean };
+      expect(r.existing).toBe(false);
+      redoId = r.id;
+    }));
+    expect((await json(await editorEditStatus(d, later.id))).body.status).toBe("failed");
+    expect((await cloudState(db)).redos.map((r) => r.redoId)).toContain(redoId);
+    expect(await errors(fix(old.id))).toMatch(/sent it back himself/);
+    expect(await planOf(redoId)).toMatchObject({ redoId, fixOf: null, caption: plan.caption, bench });
+    await cancelCloudRedo(db, oldMedia);
+
+    // Undecided: the fixed one takes its place, the old one is kept in the archive.
+    await db.query("update alerts set acknowledged_at = now() where kind = 'edit-ready' and acknowledged_at is null");
+    const next = await handIn(fix(old.id));
+    expect((await media((next.r as { mediaId: string }).mediaId)).lifecycle).toBe("review");
+    expect((await media(oldMedia)).lifecycle).toBe("archived");
+    expect((await json(await editorEditStatus(d, old.id))).body).toMatchObject({ outcome: "replaced", plan: { fixOf: null } });
+    expect((await db.query("select message from alerts where kind = 'edit-ready' and acknowledged_at is null")).rows).toEqual([{ message: `Claude used your feedback on “${plan.title}” too. It's in Review.` }]);
   });
 
   it("a finished edit raises one 'New edit' alert; it closes once he has decided", async () => {

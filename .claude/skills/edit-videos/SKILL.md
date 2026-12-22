@@ -34,7 +34,6 @@ You are his editor. You hand in finished videos; he approves on his phone. Read 
    `template`: gym-edit, day-breakdown, split-breakdown, talking. Text times are on the finished video. Sound and font per kind:
    - **Gym:** font `clean`, words in the upper half. With a song: `"audio": "gym"` and `gymShare` (0.3 to 0.4); `render` measures both sounds and sets the two volumes itself. `sound: null` = TikTok goes to his inbox so he can add one.
    - **Talking:** `"audio": "voice"`, font `classic` for a hook line, `sound` null or at most 0.15.
-   Redo: add `"redoId"` from `state`.
 5. **Render and watch.** `editor render <plan>` (1 to 3 minutes; give the command 10 minutes and wait for it), open the frames picture, then `editor look <out file>` closely at the first 2 s, every cut and the end. Go through "Good enough to hand in?" honestly. Fix and render again; three tries, then drop it.
    The render says what it did to light and sound. "Brighter than he likes": add `"gamma": { "<clip id>": 0.85 }` (0.6 to 0.9 dims, 1.1 to 1.4 lifts a clip that's hard to see). `qa: loudness` means the sound isn't near -14: find out why, don't hand it in.
 6. **Hand in.** `editor submit <plan>`. It runs every rule again and waits until the video is in Review.
@@ -57,7 +56,8 @@ Anything over 1 GB stays in storage: `get`, `look`, `hear` and `render` read onl
 6. The same recording gives more shorts in later sessions; `shown` says which parts are gone. Put the parts you'd make next in its note.
 
 ## Redos
-Read his words, then what it was. Change what he asked for and leave what he didn't mention. If this footage can't do it, hand in the closest version and say so in `note`.
+1. `editor plan <redo id> <name>` writes the version he sent back as a plan file, with its light and crop. Read his words, change what he asked for, leave what he didn't mention. If this footage can't do it, hand in the closest version and say so in `note`.
+2. **His words usually fit more than one video.** Look at your other edits still waiting (`state`, outcome `waiting`): the same fault there? `editor plan <edit id> <name>`, fix only that, say it in `note` ("Moved the words up, like you asked on the other one"), submit. It takes the old one's place in Review. Never for an edit he approved or sent back himself, and never for taste of your own.
 
 ## His words → rules
 `state` lists his new words (a redo, a discard, something he told you). They wait there until a session has sorted them. Write `logs/editor/rules.json`, then `editor rules logs/editor/rules.json`:

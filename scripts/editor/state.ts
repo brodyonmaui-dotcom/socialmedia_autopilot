@@ -65,7 +65,7 @@ export function formatState(s: Any): string {
     "Earlier edits, newest first",
     (s.recent ?? []).map((e: Any) => {
       const results = (e.results ?? []).map((r: Any) => `${r.platform} ${n(r.views)} views`).join(", ");
-      return `- ${e.id.slice(0, 8)} ${e.template}${e.version ? ` ${e.version}` : ""} ${e.outcome ?? e.status} "${one(e.title, 70)}"${e.soundId ? ` sound ${e.soundId.slice(0, 8)}` : ""}${results ? ` · ${results}` : ""}${e.discardedBecause ? ` · discarded because: ${one(e.discardedBecause, 400)}` : ""}${e.error ? ` · ${one(e.error)}` : ""}`;
+      return `- ${e.outcome === "waiting" ? e.id : e.id.slice(0, 8)} ${e.template}${e.version ? ` ${e.version}` : ""} ${e.outcome ?? e.status} "${one(e.title, 70)}"${e.soundId ? ` sound ${e.soundId.slice(0, 8)}` : ""}${results ? ` · ${results}` : ""}${e.discardedBecause ? ` · discarded because: ${one(e.discardedBecause, 400)}` : ""}${e.error ? ` · ${one(e.error)}` : ""}`;
     }),
   );
   part("Who made the videos so far", (s.editors ?? []).map((e: Any) => `- ${e.by}: ${e.made} made, ${e.posted} posted, ${e.discarded} discarded or replaced${e.last ? `, last ${String(e.last).slice(0, 10)}` : ""}`));

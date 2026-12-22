@@ -59,6 +59,7 @@ One session ("EDITOR") with one scheduled task. Each run asks `pnpm -s editor to
 ## Good to know
 - **Network:** the session's environment must allow the app's host **and** the video storage host (`<bucket>.<account>.r2.cloudflarestorage.com`; exact name, no wildcard needed). For speech-to-text also `huggingface.co` and its download host.
 - **Dark clips:** many Oct to Nov 2026 clips have their white at about 63 % (an old HDR conversion). The bench fixes the light while rendering (`scripts/editor/light.ts`), a little short of full white; the clip in the library stays dark, so a Claude edit rebuilt in Studio looks darker. `"gamma"` in the plan dims (0.6 to 0.9) or lifts (1.1 to 1.8) one clip.
+- **One fix, several videos:** his words about one edit often fit another still waiting in Review. `editor plan <id>` writes any edit (or Redo) back as a plan file with its light and crop; handed in with `fixOf` it takes that edit's place (the old one is archived). Refused once he approved it, discarded it or sent it back himself, also when that happens while the new one is uploading.
 - **Gym sound:** `"gymShare"` in the plan (0.3 to 0.4) is how much of what you hear is the gym. `render` measures both sounds and works out the two volumes; with `"audio": "gym"` a compressor holds down grunts and dropped plates.
 
 ## How it's stored
