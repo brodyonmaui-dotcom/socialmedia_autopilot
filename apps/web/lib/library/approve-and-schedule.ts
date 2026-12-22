@@ -9,7 +9,7 @@ import type { Pool } from "pg";
 import { PgBatchStore } from "../batches/pg-store.js";
 import { loadBatchFresh } from "../calendar/load.js";
 import { planApproveSome } from "../calendar/plan.js";
-import { addToCalendar, type ClipText } from "./add-to-calendar.js";
+import { addToCalendar, type ClipText, type PlanSkip } from "./add-to-calendar.js";
 
 const NAME: Record<Platform, string> = { instagram: "Instagram", youtube: "YouTube", tiktok: "TikTok", snapchat: "Snapchat" };
 
@@ -20,6 +20,8 @@ export interface ScheduleResult {
   stayed: Array<{ itemId: string; platform: Platform; reason: string }>;
   /** Left out by the calendar rules (already scheduled, no slot, clip unavailable). */
   skipped: number;
+  /** Why, in plain words (one per distinct reason). */
+  skippedWhy?: string[];
 }
 
 export async function approveAndSchedule(
@@ -33,7 +35,7 @@ export async function approveAndSchedule(
   const inbox = new Set(o.tiktokInbox ?? []);
   const flag = added.created.filter((c) => c.platform === "tiktok" && inbox.has(c.mediaId)).map((c) => c.itemId);
   if (flag.length > 0) await pool.query(`update batch_items set trial = '{"tiktokDraft": true}'::jsonb where id = any($1::uuid[]) and status = 'draft'`, [flag]);
-  const result: ScheduleResult = { scheduled: 0, stayed: [], skipped: added.skipped.length };
+  const result: ScheduleResult = { scheduled: 0, stayed: [], skipped: added.skipped.length, skippedWhy: [...new Set(added.skipped.map(skipText))] };
   if (!o.approve || added.created.length === 0) return result;
   const byBatch = new Map<string, string[]>();
   for (const c of added.created) (byBatch.get(c.batchId) ?? byBatch.set(c.batchId, []).get(c.batchId)!).push(c.itemId);
@@ -49,6 +51,11 @@ export async function approveAndSchedule(
   return result;
 }
 
+function skipText(s: PlanSkip): string {
+  if (s.reason === "no-slot") return `${s.platform ? NAME[s.platform] : "it"} has no open time in the next 7 days`;
+  return s.reason === "duplicate" ? "already scheduled" : "the video can't be scheduled";
+}
+
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** "Scheduled 5 posts · 1 left as a draft (needs a caption)". */
@@ -59,7 +66,7 @@ export function scheduleNote(r: ScheduleResult, approve = true): string {
     const why = [...new Set(r.stayed.map((s) => reasonOf(s.reason, s.platform)))].slice(0, 2).join("; ");
     parts.push(`${r.stayed.length} left as ${r.stayed.length === 1 ? "a draft" : "drafts"} (${why})`);
   }
-  if (r.skipped > 0) parts.push(`${r.skipped} skipped (already scheduled)`);
+  if (r.skipped > 0) parts.push(`${r.skipped} skipped (${r.skippedWhy?.join("; ") || "already scheduled"})`);
   return parts.join(" · ");
 }
 

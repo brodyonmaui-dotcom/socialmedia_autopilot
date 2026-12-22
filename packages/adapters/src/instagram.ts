@@ -9,7 +9,7 @@ export interface InstagramAdapterConfig {
   /** Graph API version path, e.g. "v25.0" (research.md: the app runs v25.0). */
   graphVersion?: string;
   fetch?: FetchLike;
-  /** Container polling (Meta: about once a minute, up to five minutes). */
+  /** Container polling, about once a minute (default 4 waits; must end inside the outbox's publishTimeoutMs). */
   pollIntervalMs?: number;
   maxPolls?: number;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
@@ -57,7 +57,7 @@ function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
 /**
  * Instagram Reels via the Graph API (Facebook Login), the "direct, server-fires" route:
  *   1. POST /{ig-user-id}/media  (media_type=REELS, video_url, caption, share_to_feed, trial_params?)
- *   2. GET  /{container-id}?fields=status_code  until FINISHED (poll ~1/min, ≤5 min)
+ *   2. GET  /{container-id}?fields=status_code  until FINISHED (poll ~1/min, ≤4 min)
  *   3. POST /{ig-user-id}/media_publish (creation_id)
  * Containers expire in 24 h, so they're only ever created at fire time (never pre-created).
  * Trial refused (code 10 / subcode 2207081) → plain reel + trialFellBack (decisions.md §5).
@@ -69,7 +69,8 @@ export function createInstagramAdapter(cfg: InstagramAdapterConfig): PlatformAda
   const base = `https://graph.facebook.com/${version}`;
   const sleep = cfg.sleep ?? defaultSleep;
   const pollIntervalMs = cfg.pollIntervalMs ?? 60_000;
-  const maxPolls = cfg.maxPolls ?? 5;
+  // 4 waits = 4 min: a fifth would always hit the outbox's 5 min deadline, turning "not ready yet" (retried) into "unknown" (never retried).
+  const maxPolls = cfg.maxPolls ?? 4;
   const maxHashtags = cfg.maxHashtags ?? 5;
   const auth = { Authorization: `Bearer ${cfg.accessToken}` };
 

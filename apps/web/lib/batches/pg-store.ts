@@ -188,12 +188,20 @@ export class PgBatchStore implements BatchStore {
         );
         if (c.to !== c.from || p.scheduled_for !== undefined) await ackMissedSlot(client, c.itemId, now, sessionId);
       }
+      // The plan's "draft" may be stale: a post approved since it was loaded would sit under a draft week, which the
+      // outbox never reads (no send, no alert). Look again under the week's row lock.
+      let weekStatus = batchStatus;
+      if (batchStatus === "draft") {
+        await client.query(`select 1 from batches where id = $1 for update`, [batchId]);
+        const live = await client.query(`select 1 from batch_items where batch_id = $1 and status not in ('draft', 'rejected') limit 1`, [batchId]);
+        if (live.rowCount === 1) weekStatus = "approved";
+      }
       const b = await client.query(
         `update batches set status = $2::text,
                 approved_at = case when $2::text = 'approved' then coalesce(approved_at, $3::timestamptz) else null end,
                 updated_at = $3
           where id = $1 returning id`,
-        [batchId, batchStatus, now],
+        [batchId, weekStatus, now],
       );
       if (b.rowCount !== 1) throw new ConflictError("that week isn't there any more, reload");
       // Fable to review: editor approval counts — the 'auto-scheduled' alert commits with the approval or not at all.

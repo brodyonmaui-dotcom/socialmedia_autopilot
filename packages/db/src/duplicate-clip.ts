@@ -44,10 +44,13 @@ export function videoIdentityOf(r: Record<string, unknown>): VideoIdentity {
   const durationS = num(r.duration_s);
   let parents: string[] = [];
   let newEdits = false;
+  let cuts: VideoIdentity["cuts"];
   if (r.edit_kind != null) {
     const params = r.edit_params as Record<string, unknown> | null;
-    if (r.edit_kind === "studio" && Array.isArray(params?.clips)) {
-      parents = [...new Set((params!.clips as Array<{ mediaId?: unknown }>).map((c) => (typeof c?.mediaId === "string" ? c.mediaId : "")).filter(Boolean))];
+    if ((r.edit_kind === "studio" || r.edit_kind === "auto") && Array.isArray(params?.clips)) {
+      const clips = params!.clips as Array<{ mediaId?: unknown; inS?: unknown; outS?: unknown } | null>;
+      parents = [...new Set(clips.map((c) => (typeof c?.mediaId === "string" ? c.mediaId : "")).filter(Boolean))];
+      if (r.edit_kind === "auto") cuts = clips.flatMap((c) => (typeof c?.mediaId === "string" && typeof c.inS === "number" && typeof c.outS === "number" && c.outS > c.inS ? [{ mediaId: c.mediaId, inS: c.inS, outS: c.outS }] : []));
     }
     newEdits =
       editSecondsOf({ kind: String(r.edit_kind), params, soundId: (r.edit_sound_id as string | null) ?? null, sourceDurationS: num(r.edit_source_duration_s), outputDurationS: durationS }) >=
@@ -61,6 +64,7 @@ export function videoIdentityOf(r: Record<string, unknown>): VideoIdentity {
     sourcePath: (r.source_path as string | null) ?? null,
     durationS,
     newEdits,
+    ...(cuts?.length ? { cuts } : {}),
   };
 }
 

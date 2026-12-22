@@ -1,3 +1,4 @@
+import { DEFAULT_RETRY_POLICY } from "@autopilot/core";
 import { describe, expect, it } from "vitest";
 import { PlatformRequestError } from "../http.js";
 import { createInstagramAdapter } from "../instagram.js";
@@ -69,6 +70,17 @@ describe("createInstagramAdapter", () => {
     ]);
     await expect(createInstagramAdapter({ ...cfg, fetch: r.fetch }).publish(samplePost)).rejects.toThrow(/ERROR/);
     expect(r.calls.some((c) => isPublish(c.url))).toBe(false);
+  });
+
+  it("the default waits end before the outbox's own deadline, so a slow container is retried instead of becoming 'unknown'", async () => {
+    const r = router([
+      [isCreate, () => json(fixture("ig-container-created"))],
+      [isStatus, () => json(fixture("ig-status-in-progress"))],
+    ]);
+    let waited = 0;
+    const sleep = async (ms: number) => void (waited += ms);
+    await expect(createInstagramAdapter({ accessToken: "page-token", igUserId: "1784", fetch: r.fetch, sleep }).publish(samplePost)).rejects.toThrow(/still IN_PROGRESS/);
+    expect(waited).toBeLessThanOrEqual(DEFAULT_RETRY_POLICY.publishTimeoutMs - 60_000);
   });
 
   it("still IN_PROGRESS after maxPolls → Error, no publish", async () => {
