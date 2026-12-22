@@ -12,6 +12,8 @@ describe("zernio post states (read-only)", () => {
   it("published / failed as in the recorded shapes; everything else is unknown, never failed", () => {
     expect(zernioPostState(row("zernio-post-published"))).toEqual({ state: "published" }); // its url is still empty
     expect(zernioPostState(row("zernio-post-failed"))).toEqual({ state: "failed", reason: "Duplicate content detected. Please change the caption or media." });
+    expect(zernioPostState({ platforms: [{ platform: "tiktok", status: "failed", errorMessage: "Token expired" }] })).toEqual({ state: "failed", reason: "Token expired" });
+    expect(zernioPostState({ platforms: [{ platform: "tiktok", status: "uploading" }] })).toEqual({ state: "unknown", status: "uploading" });
     expect(zernioPostState(row("zernio-post-scheduled"))).toEqual({ state: "unknown", status: "scheduled" });
     expect(zernioPostState({ status: "some-new-word" })).toEqual({ state: "unknown", status: "some-new-word" });
     for (const junk of [null, undefined, {}, { platforms: "x" }, { platforms: [null] }]) expect(zernioPostState(junk)).toEqual({ state: "unknown" });

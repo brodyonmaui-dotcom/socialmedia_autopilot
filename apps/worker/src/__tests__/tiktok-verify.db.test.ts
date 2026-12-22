@@ -85,21 +85,31 @@ describe.skipIf(!url)("tiktok-verify (db)", () => {
     expect(z).toHaveBeenCalledTimes(1);
   });
 
-  it("unknown, not listed or unreadable: no alert, three looks (10 min, 1 h, 4 h) and then never again", async () => {
+  it("unknown, not listed or unreadable: no alert, five looks (up to 49 h) and then never again", async () => {
     const id = await post("held");
     const z = vi.fn(async (): Promise<Map<string, ZernioPostState>> => {
       if (z.mock.calls.length === 2) throw new Error("HTTP 500");
       return z.mock.calls.length === 1 ? new Map([["z-held", { state: "unknown", status: "scheduled" }]]) : new Map();
     });
     const looks: number[] = [];
-    for (let m = 0; m <= 30 * 60; m += 10) {
+    for (let m = 0; m <= 80 * 60; m += 10) {
       const n = z.mock.calls.length;
       await runTikTokVerifyOnce(db, z, { now: at(m), ...quiet });
       if (z.mock.calls.length > n) looks.push(m);
     }
-    expect(looks).toEqual([10, 60, 240]);
+    expect(looks).toEqual([10, 60, 240, 1440, 2940]);
     expect(await alerts(id)).toEqual([]);
-    expect(await get(id)).toMatchObject({ status: "published", trial: { tiktokCheck: { state: "unknown", n: 3 } } });
+    expect(await get(id)).toMatchObject({ status: "published", trial: { tiktokCheck: { state: "unknown", n: 5 } } });
+  });
+
+  it("still not out after two days → one alert that says to look in Zernio first, because it may still go out", async () => {
+    const id = await post("stuck");
+    const z = zernio({ "z-stuck": { state: "unknown", status: "pending" } });
+    for (const m of [10, 60, 240, 1440]) await runTikTokVerifyOnce(db, z, { now: at(m), ...quiet });
+    expect(await alerts(id)).toEqual([]);
+    await runTikTokVerifyOnce(db, z, { now: at(2940), ...quiet });
+    const a = await alerts(id);
+    expect(a).toEqual([expect.objectContaining({ kind: "final-failure", message: expect.stringMatching(/still lists it as "pending".*in Zernio before you post/) })]);
   });
 
   it("skips TikTok inbox drafts, posts live at hand-off, other platforms, posts not handed over and old ones", async () => {
@@ -112,7 +122,7 @@ describe.skipIf(!url)("tiktok-verify (db)", () => {
     const z = zernio({});
     await runTikTokVerifyOnce(db, z, { now: at(15), ...quiet });
     const old = await post("old");
-    await runTikTokVerifyOnce(db, z, { now: at(49 * 60), ...quiet });
+    await runTikTokVerifyOnce(db, z, { now: at(73 * 60), ...quiet });
     expect(z).not.toHaveBeenCalled();
     await done(...ids, old);
   });

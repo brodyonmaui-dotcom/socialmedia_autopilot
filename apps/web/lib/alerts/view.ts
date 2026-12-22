@@ -199,7 +199,7 @@ export function describeAlert(a: AlertView, _now: Date, timeZone: string, extra:
       };
     case "final-failure":
       if (a.message.startsWith(TIKTOK_REFUSED_LATER))
-        return { title: "A TikTok post didn't go live", body: msg, why: "The calendar still says published: it was handed over fine, and TikTok refused it later.", actions: calendar };
+        return { title: "A TikTok post didn't go live", body: msg, why: "The calendar still says published: it was handed over fine, and didn't go live afterwards.", actions: calendar };
       return { title: `A ${post} failed to send`, body: msg, why: "Retry it, or record it as published if it went out.", actions: calendar };
     case "unknown-outcome":
       return { title: `A ${post} may or may not have gone out`, body: msg, why: "Check the platform before retrying, so it can't post twice.", actions: calendar };

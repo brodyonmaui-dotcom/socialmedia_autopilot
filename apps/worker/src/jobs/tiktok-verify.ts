@@ -1,10 +1,12 @@
 /**
  * Did the TikTok really go out? (2026-12-22) The outbox marks a TikTok post published when Zernio accepts the schedule,
  * up to 24 h early; a refusal by TikTok after that reached nobody. After a post's time this job READS Zernio's post
- * list (never publishes, reschedules or retries anything) at most three times per post:
+ * list (never publishes, reschedules or retries anything) at most five times per post:
  *  - published → noted on the row (batch_items.trial.tiktokCheck, jsonb), with the public link when the row has none;
  *  - failed → the alert a final publish failure raises (pushed), saying to post it by hand;
- *  - anything else → left alone, looked at again at the next check, then no more.
+ *  - anything else → left alone and looked at again: TikTok may process a post for up to 48 h (Zernio's own types,
+ *    research.md 2026-12-22). Still not out at the last look → the same alert, but telling him NOT to post it by hand
+ *    yet: Zernio may still send it.
  * The row stays `published` either way: no legal way back exists, and a resend could double-post.
  * Drafts (sent to his TikTok inbox) are skipped: he finishes those himself.
  */
@@ -15,11 +17,11 @@ import type { CronBoss, Queryable } from "./weekly-draft.js";
 
 export const TIKTOK_VERIFY_CRON = "*/10 * * * *";
 /** Minutes after the post's time at which it is looked up (each once). */
-export const TIKTOK_CHECK_AFTER_MIN = [10, 60, 240] as const;
+export const TIKTOK_CHECK_AFTER_MIN = [10, 60, 240, 24 * 60, 49 * 60] as const;
 /** After a worker outage the overdue checks aren't used up back to back. */
 const MIN_GAP_MIN = 30;
 /** Older posts are never looked up (also keeps history from before this job quiet). */
-const WINDOW_HOURS = 48;
+const WINDOW_HOURS = 72;
 
 export type FetchPostStates = (ids: string[]) => Promise<Map<string, ZernioPostState>>;
 export interface TikTokVerifyResult {
@@ -59,6 +61,9 @@ export function tiktokRefusedMessage(reason?: string): string {
   return `${TIKTOK_REFUSED_LATER}${why ? `: "${why}"` : " (it gave no reason)"}. It won't be sent again. Check your TikTok profile; if it isn't there, post the clip by hand in the TikTok app.`;
 }
 
+export const tiktokStuckMessage = (status: string): string =>
+  `${TIKTOK_REFUSED_LATER}. Two days later Zernio still lists it as "${sanitizeForLog(status).slice(0, 40)}", so it may still go out: look at it in Zernio before you post the clip by hand.`;
+
 export async function runTikTokVerifyOnce(db: Queryable, fetchStates: FetchPostStates, opts: { now?: Date; log?: (l: string) => void } = {}): Promise<TikTokVerifyResult> {
   const now = opts.now ?? new Date();
   const log = opts.log ?? ((l: string) => console.log(l));
@@ -75,14 +80,15 @@ export async function runTikTokVerifyOnce(db: Queryable, fetchStates: FetchPostS
     const s: ZernioPostState = states.get(r.platform_post_id) ?? { state: "unknown" };
     out.checked++;
     out[s.state]++;
-    if (s.state === "failed") {
+    const stuck = s.state === "unknown" && s.status && r.checks + 1 === TIKTOK_CHECK_AFTER_MIN.length ? tiktokStuckMessage(s.status) : null;
+    if (s.state === "failed" || stuck) {
       // An earlier, handled failure of the same post (reset, approved again) must not swallow this one: it reopens.
       await db.query(
         `insert into alerts (kind, batch_item_id, platform, message, created_at) values ('final-failure', $1, 'tiktok', $2, $3)
          on conflict (kind, batch_item_id) do update set message = excluded.message, created_at = excluded.created_at,
            acknowledged_at = null, acknowledged_session = null, pushed_at = null
          where alerts.message is distinct from excluded.message`,
-        [r.id, tiktokRefusedMessage(s.reason), now.toISOString()],
+        [r.id, stuck ?? tiktokRefusedMessage(s.state === "failed" ? s.reason : undefined), now.toISOString()],
       );
     }
     // updated_at stays: it dates the hand-off (due_at above).

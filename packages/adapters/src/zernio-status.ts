@@ -5,9 +5,9 @@ import { getJson, type FetchLike } from "./http.js";
  * (`GET /v1/posts?accountId=…&view=summary`), nothing is ever sent, moved or retried. Zernio accepting a scheduled post
  * says nothing about the later publish, so the worker asks afterwards (tiktok-verify.ts).
  *
- * Statuses: only "published" and "failed" are evidenced here (research.md: 201 `published`, 207 `post.status: "failed"`,
- * fixtures zernio-post-*.json). Anything else (scheduled, held by a cap, a word we don't know, no row) is "unknown".
- * Not exercised live: the list's order, and whether its summary rows carry a failure's `reason`.
+ * Statuses and fields: the types in Zernio's own npm package @zernio/node 0.4.305 (read 2026-12-22, research.md). A
+ * target is pending, processing, uploading, published, failed or cancelled; a summary row carries `errorMessage`.
+ * Everything but "published" and "failed" is "unknown" here, with the word kept. Not exercised live.
  */
 export type ZernioPostState = { state: "published"; url?: string } | { state: "failed"; reason?: string } | { state: "unknown"; status?: string };
 
@@ -44,7 +44,7 @@ export function zernioPostState(post: any): ZernioPostState {
     return { state: "published", ...(url ? { url } : {}) };
   }
   if (status === "failed" || post?.status === "failed") {
-    const reason = text(plat.reason) ?? text(plat.error);
+    const reason = text(plat.errorMessage) ?? text(plat.reason) ?? text(plat.error);
     return { state: "failed", ...(reason ? { reason } : {}) };
   }
   return { state: "unknown", ...(status ? { status } : {}) };
