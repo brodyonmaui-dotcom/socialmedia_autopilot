@@ -440,8 +440,8 @@ export interface DayCell {
   entries: Entry[];
   /** Platform items that day (for the phone count). */
   count: number;
-  /** Up to 4 platforms with something that day (phone dots). */
-  dots: Platform[];
+  /** The platforms with something that day, in the usual order. */
+  platforms: Platform[];
   needsYou: boolean;
   /** Has an entry needing approval (for ?status=draft emphasis). */
   hasDrafts: boolean;
@@ -468,7 +468,7 @@ function cell(day: string, inMonth: boolean, today: string, byDay: Map<string, E
     isPast: day < today,
     entries,
     count: plats.length,
-    dots: PLATFORMS.filter((p) => plats.includes(p)).slice(0, 4),
+    platforms: PLATFORMS.filter((p) => plats.includes(p)),
     needsYou: entries.some((e) => e.needsYou),
     hasDrafts: entries.some((e) => e.status === "needs-you"),
   };
