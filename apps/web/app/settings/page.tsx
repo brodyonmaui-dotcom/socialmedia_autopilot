@@ -41,7 +41,7 @@ import { DAILY_MIN_LIMITS, getInstagramDailyMin } from "../../lib/settings/daily
 import { aiNotesLine, lastRunLine, PING_LABEL, PINGS, REPLY_PLATFORMS, shortDate, zoneNotice } from "../../lib/settings/replies.js";
 import { capHelper, TIKTOK_CAP_NOTE } from "../../lib/settings/view.js";
 import { EnablePush } from "../../components/notifications/EnablePush.js";
-import { isVapidPublicKey } from "../../components/notifications/push-client.js";
+import { loadPushLast, pushLastLine, serverPushKey } from "../../lib/push/status.js";
 import { addPromoAccountAction, logoutEverywhereAction, removePromoAccountAction, saveCapsAction, setPingsAction } from "./actions.js";
 
 export const dynamic = "force-dynamic";
@@ -62,20 +62,19 @@ export default async function SettingsPage({ searchParams }: { searchParams: Sea
   const sp = await searchParams;
   const pool = getPool();
   const zone = creatorZone();
-  const [caps, theme, engagement, promo, research, devices, igDailyMin, igTrial, autoDrafts, rollPast] = await Promise.all([
+  const [caps, theme, engagement, promo, research, devices, pushLast, igDailyMin, igTrial, autoDrafts, rollPast] = await Promise.all([
     loadCaps(pool),
     getTheme(),
     loadEngagement(pool),
     loadPromoAccounts(pool),
     loadResearchStatus(pool),
     countActiveSubscriptions(pool),
+    loadPushLast(pool),
     getInstagramDailyMin(pool),
     getIgTrialReels(pool),
     getAutoDrafts(pool),
     getRollPastDrafts(pool),
   ]);
-  // Runtime env (not NEXT_PUBLIC_*): the public key is safe to send; the private key never leaves the worker.
-  const vapid = process.env.VAPID_PUBLIC_KEY?.trim();
   const kill = (process.env.ENGAGEMENT_KILL ?? "").trim().toLowerCase();
   const envPaused = kill === "1" || kill === "true";
   const error = param(sp.error);
@@ -265,7 +264,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Sea
         </Card>
 
         <div className="scroll-mt-20 lg:col-span-8" id="push">
-          <EnablePush vapidPublicKey={isVapidPublicKey(vapid) ? vapid : null} activeCount={devices} />
+          <EnablePush vapidPublicKey={serverPushKey()} activeCount={devices} lastLine={pushLastLine(pushLast, zone.timeZone)} />
         </div>
 
         <div className="flex flex-col gap-3 lg:col-span-4 lg:gap-4 [&>section]:h-auto [&>section]:shrink-0">

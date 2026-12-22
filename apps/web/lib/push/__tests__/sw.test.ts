@@ -151,8 +151,8 @@ describe("manifest + icons", () => {
 describe("VAPID public key", () => {
   it("comes from runtime env in the server page, never NEXT_PUBLIC_*", () => {
     const page = readFileSync(fileURLToPath(new URL("../../../app/settings/page.tsx", import.meta.url)), "utf8");
-    expect(page).toMatch(/process\.env\.VAPID_PUBLIC_KEY/);
-    const web = ["../../../components/notifications/EnablePush.tsx", "../../../components/notifications/push-client.ts", "../../../app/settings/page.tsx"].map((r) =>
+    expect(page).toMatch(/vapidPublicKey=\{serverPushKey\(\)\}/);
+    const web = ["EnablePush.tsx", "PushNudge.tsx", "PushKeeper.tsx", "push-client.ts", "push-device.ts"].map((f) => `../../../components/notifications/${f}`).concat("../../../app/settings/page.tsx", "../../../app/review/page.tsx").map((r) =>
       readFileSync(fileURLToPath(new URL(r, import.meta.url)), "utf8"),
     );
     for (const src of web) {

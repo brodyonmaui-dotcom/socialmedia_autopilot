@@ -1,6 +1,6 @@
 import type { AlertKind } from "@autopilot/core";
 import type { PushSubscriptionRow } from "@autopilot/db";
-import { ALERT_PUSH_TEST_SETTING, type AlertPushStore, type ClaimedAlert } from "./alert-push-core.js";
+import { ALERT_PUSH_LAST_SETTING, ALERT_PUSH_TEST_SETTING, type AlertPushStore, type ClaimedAlert, type PushLast } from "./alert-push-core.js";
 import type { OutboxPool } from "./outbox.js";
 
 /** A test request older than this is ignored (the creator has long since stopped waiting for it). */
@@ -25,7 +25,7 @@ export class PgAlertPushStore implements AlertPushStore {
                       for update skip locked)
           and pushed_at is null
         returning id, kind, platform,
-                  case when kind in ('reply-ready', 'auto-scheduled') then message end as message,
+                  case when kind in ('reply-ready', 'auto-scheduled', 'edit-ready', 'missed-slot') then message end as message,
                   case when kind = 'reply-ready' then comment_id end as comment_id`,
       [[...kinds], since, now, limit],
     );
@@ -46,6 +46,13 @@ export class PgAlertPushStore implements AlertPushStore {
 
   async revoke(id: string, now: Date): Promise<void> {
     await this.pool.query("update push_subscriptions set revoked_at = $2 where id = $1 and revoked_at is null", [id, now]);
+  }
+
+  async saveLast(last: PushLast): Promise<void> {
+    await this.pool.query(
+      "insert into settings (key, value, updated_at) values ($1, $2::jsonb, now()) on conflict (key) do update set value = excluded.value, updated_at = now()",
+      [ALERT_PUSH_LAST_SETTING, JSON.stringify(last)],
+    );
   }
 
   /** settings.alert_push_test = {requested_at}; handled_at is stamped by whoever claims it first. */

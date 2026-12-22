@@ -18,46 +18,36 @@ The worker job `alert-push` runs every minute. It pushes each new urgent alert t
 - Migration `0008_alerts_push.sql` applied ([migrations.md](migrations.md)).
 - iPhone on **iOS 16.4 or later** (Web Push works only for web apps added to the Home Screen; see the verification log in `docs/research.md`).
 
-## 1. Generate the VAPID keys (once) **[changes state: writes `.env`]**
-The keys identify this server to Apple's push service. They're yours: they live only in the server's `.env`.
-
-```sh
-ssh autopilot
-cd /opt/autopilot && git pull
-cd infra && docker compose build worker
-docker compose run --rm --no-deps worker node_modules/.bin/web-push generate-vapid-keys
+## 1. The server step (once) **[changes state: adds lines to `.env`]**
+Part of a normal deploy line; `push-setup.sh` makes the key pair and writes the three `VAPID_*` names itself. It prints no key, only ever adds lines, changes nothing when all three are there, and never stops the deploy.
+```powershell
+ssh autopilot 'cd /opt/autopilot && git pull && ./infra/push-setup.sh && cd infra && docker compose up -d --build'
 ```
-It prints a **Public Key** and a **Private Key**. Don't paste them into chat or a ticket.
+Look for one `notifications:` line: "set up on the server" or "already set up". "NOT SET UP" says what was in the way; run it again after fixing that.
 
-If the worker image won't build, this does the same with the same pinned version, straight from npm:
-```sh
-docker run --rm node:22-alpine npx -y web-push@3.6.7 generate-vapid-keys
-```
+The contact address push services can use is the site itself (`https://<domain>`). For a mailbox instead, add `VAPID_SUBJECT=mailto:<address>` at the end of `.env`.
 
-Open `/opt/autopilot/.env` and fill in the three names (they're already listed, empty, in `.env.example`):
-```
-VAPID_PUBLIC_KEY=<the Public Key>
-VAPID_PRIVATE_KEY=<the Private Key>
-VAPID_SUBJECT=mailto:<an address you read>
-```
-`VAPID_SUBJECT` is a contact address that push services can use if this server misbehaves. Use any mailbox you read. It goes only in `.env`, never in the repo.
-
-## 2. Restart with the keys **[changes state]**
-```sh
-cd /opt/autopilot/infra && docker compose up -d --build
-docker compose logs worker --since 5m | grep -E 'alert-push|worker started'
-```
-Without the three VAPID names, the worker logs `alert-push: VAPID not set` once and skips push; everything else works. With them, that line is gone.
-
-## 3. Turn it on for the iPhone
-1. In Safari, open `https://<your domain>/app`, log in, then **Share → Add to Home Screen**.
+## 2. The phone step (once per device)
+1. In Safari open `https://<your domain>/app`, log in, then **Share → Add to Home Screen**.
 2. Open the app **from the Home Screen icon** (push doesn't work in a Safari tab).
-3. Go to **Alerts** (the home badge), scroll to **Notifications**, tap **Enable notifications**, then **Allow**.
-4. Tap **Send test notification**. "Test notification" should arrive within a minute (the worker picks up the request on its next tick).
+3. **Review** shows "Get a buzz when an edit is ready": tap **Turn on**, then **Allow**. A test arrives within a minute. (Same switch, with a test button: Settings → Push notifications.)
 
-If the button says to add the app to the Home Screen, you're in a Safari tab: do step 1–2. If it says notifications are blocked: Settings → Notifications → autopilot → Allow.
+The app keeps it on by itself: every time it opens it checks that the server still knows this device and signs it up again when Apple had dropped it (`PushKeeper`). "Turn off on this device" is respected.
 
-If **Enable** fails right after the basic-auth prompt, the service worker script may be blocked by basic auth (F8 OQ5). Tell the agent: the fallback is a Caddyfile change that serves `/app/sw.js` without basic auth. Ask first; after a Caddyfile change, `docker compose restart caddy`.
+If **Turn on** fails right after the basic-auth prompt, the service worker script may be blocked by basic auth (F8 OQ5). Tell the agent: the fallback is a Caddyfile change that serves `/app/sw.js` without basic auth. Ask first; after a Caddyfile change, `docker compose restart caddy`.
+
+## It didn't buzz
+Settings → Push notifications says which of these it is; a cloud session sees the same in `pnpm -s editor state` → `phone:`.
+
+| It says | Means | Do |
+|---|---|---|
+| "One step on the server is still missing" | the `VAPID_*` names are empty or incomplete | step 1 |
+| "0 devices signed up", or the Review card is there | nobody tapped Turn on, or on another device | step 2 |
+| "The last one … had nowhere to go: your phone had dropped the app" | Apple ended the subscription | open the app once; it signs up again |
+| "The last one … didn't get through (error 4xx)" | the push service refused it (403 = the keys changed) | turn off and on again on that device |
+| "Last one sent …" but nothing came | it left the server: a Focus mode, or notifications off for the app in the phone's settings | phone settings |
+
+(2026-12-22, why this part exists: it stayed silent, there was no record of step 1 ever having been done, and nothing in the app said so. `edit-ready` and `missed-slot` would also have gone out without their words.)
 
 ## Change which kinds push
 Set the optional setting `alert_push` (re-read every minute, no restart). For example, to also push `engagement-unknown`, on the server **[changes state]**:
@@ -68,11 +58,11 @@ cd /opt/autopilot/infra && docker compose exec -T db psql -U autopilot -c \
 `{"kinds": []}` pushes nothing. Unknown kind names are ignored.
 
 ## Lost phone
-`Log out everywhere` on the home page, or on the server `docker compose run --rm worker pnpm auth:revoke-all` **[changes state]**. Both sign out every device, revoke every passkey **and revoke every push subscription**, so the lost phone stops getting notifications. Re-enrol ([login.md](login.md)), then tap Enable again on the new phone.
+`Log out everywhere` on the home page, or on the server `docker compose run --rm worker pnpm auth:revoke-all` **[changes state]**. Both sign out every device, revoke every passkey **and revoke every push subscription**, so the lost phone stops getting notifications. Re-enrol ([login.md](login.md)), then turn them on again on the new phone (step 2).
 
 ## Turn push off
-- For one device: **Turn off** under Notifications on `/app/alerts`.
+- For one device: **Turn off on this device** under Settings → Push notifications.
 - For everything: empty the three `VAPID_*` values in `.env`, then `docker compose up -d` **[changes state]**.
 
 ## Logs
-Counts only, never an endpoint, key or alert text: `[alert-push] claimed 2 · sent 1 · revoked 0 · failed 0`. A failed send logs `[alert-push] failed n=…`. A `revoked` count means Apple reported a subscription as gone (HTTP 404/410); it's marked revoked, never deleted.
+Counts only, never an endpoint, key or alert text: `[alert-push] claimed 2 · sent 1 · revoked 0 · failed 0`. A failed send logs `[alert-push] failed n=…`. A `revoked` count means Apple reported a subscription as gone (HTTP 404/410); it's marked revoked, never deleted. The last result (time, counts, error codes) is kept in settings `alert_push_last` for the page.

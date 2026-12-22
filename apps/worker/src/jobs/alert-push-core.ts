@@ -36,6 +36,18 @@ export const ALERT_PUSH_URL = "/app/alerts" as const;
 export const ALERT_PUSH_SETTING = "alert_push";
 /** Settings key the web "Send test notification" action writes: {"requested_at": iso}. */
 export const ALERT_PUSH_TEST_SETTING = "alert_push_test";
+/** Settings key with how the last push went (PushLast): the Settings page shows it, so "it didn't buzz" has an answer. */
+export const ALERT_PUSH_LAST_SETTING = "alert_push_last";
+/** Counts, kinds and the push services' answers (HTTP numbers). Never an endpoint, key or text. */
+export interface PushLast {
+  at: string;
+  test: boolean;
+  kinds: AlertKind[];
+  sent: number;
+  revoked: number;
+  failed: number;
+  codes: number[];
+}
 
 export type ClaimedAlert = Pick<AlertRow, "id" | "kind" | "platform"> & { message?: string; comment_id?: string | null };
 export const REPLY_READY_INBOX_URL = "/app/inbox" as const;
@@ -75,6 +87,7 @@ export interface AlertPushStore {
   revoke(id: string, now: Date): Promise<void>;
   /** True once per pending "Send test notification" request (claimed atomically). */
   claimTestRequest(now: Date): Promise<boolean>;
+  saveLast(last: PushLast): Promise<void>;
 }
 
 export interface AlertPushConfig {
@@ -174,16 +187,19 @@ export function classifyPushStatus(status: number): "ok" | "revoke" | "failed" {
   return "failed";
 }
 
-/** One payload to every active subscription. Errors are counted, never logged with their text. */
+/** One payload to every active subscription, and a note of how it went. Errors are counted, never logged with their text. */
 async function fanOut(store: AlertPushStore, sender: PushSender, subs: PushSubscriptionRow[], payload: PushPayload, now: Date): Promise<Omit<AlertPushResult, "claimed">> {
   const body = JSON.stringify(payload);
   const opts = { ttlSeconds: ALERT_PUSH_TTL_S, urgency: urgencyFor(payload.kinds) };
   const out = { sent: 0, revoked: 0, failed: 0 };
+  const codes = new Set<number>();
   for (const s of subs) {
     if (s.revoked_at) continue;
     let cls: "ok" | "revoke" | "failed";
     try {
-      cls = classifyPushStatus((await sender.send({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, body, opts)).status);
+      const { status } = await sender.send({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, body, opts);
+      cls = classifyPushStatus(status);
+      if (cls !== "ok") codes.add(status);
     } catch {
       cls = "failed";
     }
@@ -199,6 +215,7 @@ async function fanOut(store: AlertPushStore, sender: PushSender, subs: PushSubsc
       out.failed++;
     }
   }
+  await store.saveLast({ at: now.toISOString(), test: payload.test === true, kinds: payload.kinds, ...out, codes: [...codes] }).catch(() => {}); // the push itself is done
   return out;
 }
 

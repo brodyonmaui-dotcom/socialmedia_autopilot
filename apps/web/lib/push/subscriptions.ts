@@ -66,6 +66,11 @@ export async function revokeSubscription(pool: Pool, endpoint: string, now: Date
   await pool.query("update push_subscriptions set revoked_at = $2 where endpoint = $1 and revoked_at is null", [endpoint, now]);
 }
 
+/** Does the server still send to this device? (Its own subscription can have ended while another device's is alive.) */
+export async function isActiveSubscription(pool: Pool, endpoint: string): Promise<boolean> {
+  return (await pool.query("select 1 from push_subscriptions where endpoint = $1 and revoked_at is null", [endpoint])).rows.length > 0;
+}
+
 export async function countActiveSubscriptions(pool: Pool): Promise<number> {
   const { rows } = await pool.query("select count(*)::int as n from push_subscriptions where revoked_at is null");
   return (rows[0]?.n as number | undefined) ?? 0;
