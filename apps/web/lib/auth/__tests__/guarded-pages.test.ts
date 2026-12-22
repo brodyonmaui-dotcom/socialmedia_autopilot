@@ -5,7 +5,9 @@ import { describe, expect, it } from "vitest";
 
 const webRoot = resolve(fileURLToPath(new URL(".", import.meta.url)), "../../..");
 const appDir = join(webRoot, "app");
-// The login flow is the only unauthenticated surface.
+// The login flow is the only surface without any check. app/api/editor (Claude's cloud sessions) has no session but its
+// own token: there every handler must do nothing except return editorRoute(req, …), which checks the token first.
+const TOKEN_ROUTE = /^app\/api\/editor\/(?:[\w[\]-]+\/)*route\.ts$/;
 const ALLOW = new Set(["app/login/actions.ts", "app/login/page.tsx"]);
 
 function walk(dir: string): string[] {
@@ -29,6 +31,12 @@ function exportedAsyncFunctions(src: string): Array<{ name: string; body: string
 /** Problems with one app file (empty = fine). Pure, so the rules can be tested on synthetic sources. */
 export function guardProblems(file: string, src: string): string[] {
   if (ALLOW.has(file)) return [];
+  if (TOKEN_ROUTE.test(file)) {
+    const bodies = [...src.matchAll(/export async function (\w+)\([^\n]*\): Promise<Response> \{\n([\s\S]*?)\n\}/g)];
+    const bad = bodies.filter((m) => !/^(?: {2}const \{ id \} = await ctx\.params;\n)? {2}return editorRoute\(req, \(d\) => \w+\(d[^\n]*\)\);$/.test(m[2]!)).map((m) => `${m[1]}: must only return editorRoute(req, …)`);
+    const exported = (src.match(/^export (?!const dynamic\b)/gm) ?? []).length;
+    return bodies.length === 1 && exported === 1 && !/getPool|process\.env/.test(src) ? bad : ["one handler that only returns editorRoute(req, …)"];
+  }
   const problems: string[] = [];
   const isRoute = /(^|\/)route\.ts$/.test(file);
   const isActions = /(^|\/)([\w-]+-)?actions\.ts$/.test(file); // actions.ts and e.g. push-actions.ts
@@ -69,6 +77,15 @@ describe("every DB page/action/route requires a session", () => {
 });
 
 describe("the guard rules themselves", () => {
+  it("a token route may only hand over to editorRoute", () => {
+    const f = "app/api/editor/x/route.ts";
+    const sig = "export async function GET(req: Request): Promise<Response> {\n";
+    expect(guardProblems(f, `${sig}  return editorRoute(req, (d) => editorState(d));\n}\n`)).toEqual([]);
+    expect(guardProblems(f, `${sig}  await leak();\n  return editorRoute(req, (d) => editorState(d));\n}\n`)).not.toEqual([]);
+    expect(guardProblems(f, `${sig}  return Response.json({});\n}\n`)).not.toEqual([]);
+    expect(guardProblems(f, "export const GET = () => Response.json({});")).not.toEqual([]);
+    expect(guardProblems("app/api/editorial/route.ts", `${sig}  return editorRoute(req, (d) => editorState(d));\n}\n`)).toContain("no requireSession()");
+  });
   it("flags a route.ts without requireSession(), even without getPool", () => {
     const src = `export async function GET() { return Response.json({ ok: true }); }`;
     expect(guardProblems("app/api/x/route.ts", src)).toContain("no requireSession()");

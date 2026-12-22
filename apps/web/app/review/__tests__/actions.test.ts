@@ -16,6 +16,7 @@ const m = vi.hoisted(() => ({
   feedbackContext: vi.fn(),
   redoWithFeedback: vi.fn(),
   interpretFeedback: vi.fn(),
+  requestCloudRedo: vi.fn(),
 }));
 
 vi.mock("../../../lib/auth/require.js", () => ({ requireSession: m.requireSession }));
@@ -36,6 +37,7 @@ vi.mock("@autopilot/media/src/auto-edit-store.js", async () => ({
   previewAutoPick: vi.fn(),
   queueAutoPick: vi.fn(),
 }));
+vi.mock("@autopilot/media/src/cloud-edits.js", () => ({ requestCloudRedo: m.requestCloudRedo }));
 vi.mock("../../../lib/library/approve-and-schedule.js", () => ({ approveAndSchedule: m.approveAndSchedule, scheduleNote: () => "Scheduled 3 posts" }));
 vi.mock("../../../lib/review/load.js", () => ({ judgeCaption: () => ({ label: "Caption looks fine", tone: "ok" }) }));
 
@@ -51,6 +53,7 @@ describe("review actions", () => {
     vi.clearAllMocks();
     m.getPool.mockReturnValue({ query: vi.fn() });
     m.requireSession.mockResolvedValue(SESSION);
+    m.requestCloudRedo.mockResolvedValue(null); // not one of Claude's
   });
 
   it("every action needs a session and touches nothing without one", async () => {
@@ -142,6 +145,16 @@ describe("review actions", () => {
     const r = await actions.redoWithFeedbackAction(ID, { feedback: "faster" });
     expect(r).toMatchObject({ ok: false });
     expect(JSON.stringify(r)).not.toContain("hunter2");
+  });
+
+  it("a video Claude made: Redo waits for its next session and never reaches the app's own editor", async () => {
+    m.requestCloudRedo.mockResolvedValue({ ok: true, id: "c1", existing: false, remembered: true });
+    expect(await actions.redoReviewAction(ID)).toEqual({ ok: true, id: "c1" });
+    expect(await actions.redoWithFeedbackAction(ID, { feedback: " Start on the first rep ", chips: ["reps", "bogus"] })).toMatchObject({ ok: true, id: "c1", note: expect.stringMatching(/Claude/) });
+    expect(m.requestCloudRedo.mock.calls[1]![2]).toMatchObject({ feedback: "Start on the first rep", chips: ["reps"], remember: true });
+    m.requestCloudRedo.mockResolvedValue({ ok: false, error: "It left Review." });
+    expect(await actions.redoWithFeedbackAction(ID, { feedback: "x" })).toEqual({ ok: false, error: "It left Review." });
+    for (const f of [m.redoAutoEdit, m.redoWithFeedback, m.feedbackContext, m.interpretFeedback]) expect(f).not.toHaveBeenCalled();
   });
 
   it("Library 'Make an edit': queues manual origin with the chosen type and redirects to Review with a note", async () => {

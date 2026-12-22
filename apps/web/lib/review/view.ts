@@ -32,17 +32,21 @@ export interface JobChip {
 }
 
 /** The chip for a queued / running / failed edit ("Waiting its turn", "Making it now", "Couldn't finish"). */
-export function jobChip(job: Pick<AutoEditJob, "status" | "replaces">): JobChip {
+export function jobChip(job: Pick<AutoEditJob, "status" | "replaces"> & { origin?: string }): JobChip {
   const redo = job.replaces ? " (redo)" : "";
+  if (job.status === "queued" && job.origin === "cloud-redo") return { label: "Waiting for Claude", tone: "neutral", busy: false };
   if (job.status === "queued") return { label: `Waiting its turn${redo}`, tone: "neutral", busy: true };
   if (job.status === "running") return { label: `Making it now${redo}`, tone: "accent", busy: true };
   if (job.status === "failed") return { label: `Couldn't finish${redo}`, tone: "danger", busy: false };
   return { label: "Done", tone: "accent", busy: false };
 }
 
+/** A Redo waiting for Claude's next session: nothing is being made right now, so it isn't counted or polled. */
+const parked = (j: { status: string; origin?: string }) => j.status === "queued" && j.origin === "cloud-redo";
+
 /** Short sentence for the "being made" strip: "Making 2 edits (1 waiting)". */
-export function jobsSummary(jobs: ReadonlyArray<Pick<AutoEditJob, "status">>): string | null {
-  const busy = jobs.filter((j) => j.status === "queued" || j.status === "running");
+export function jobsSummary(jobs: ReadonlyArray<Pick<AutoEditJob, "status"> & { origin?: string }>): string | null {
+  const busy = jobs.filter((j) => !parked(j)).filter((j) => j.status === "queued" || j.status === "running");
   if (busy.length === 0) return null;
   const running = busy.filter((j) => j.status === "running").length;
   const waiting = busy.length - running;
@@ -50,7 +54,7 @@ export function jobsSummary(jobs: ReadonlyArray<Pick<AutoEditJob, "status">>): s
   return waiting > 0 && running > 0 ? `Making ${n} (${waiting} waiting)` : running > 0 ? `Making ${n}` : `${n === "1 edit" ? "1 edit is" : `${busy.length} edits are`} waiting for the worker`;
 }
 
-export const hasBusy = (jobs: ReadonlyArray<Pick<AutoEditJob, "status">>): boolean => jobs.some((j) => j.status === "queued" || j.status === "running");
+export const hasBusy = (jobs: ReadonlyArray<Pick<AutoEditJob, "status"> & { origin?: string }>): boolean => jobs.some((j) => !parked(j) && (j.status === "queued" || j.status === "running"));
 
 /** True when a poll shows something finished that wasn't before (so the page should refresh). */
 export function pollShouldRefresh(prevIds: ReadonlySet<string>, now: ReadonlyArray<Pick<AutoEditJob, "id" | "status">>): boolean {
@@ -58,7 +62,8 @@ export function pollShouldRefresh(prevIds: ReadonlySet<string>, now: ReadonlyArr
 }
 
 /** "Redo is on its way" etc. for the card's own state. */
-export function cardState(redoPending: boolean): { label: string; tone: JobTone } | null {
+export function cardState(redoPending: boolean, byClaude = false): { label: string; tone: JobTone } | null {
+  if (redoPending && byClaude) return { label: "Waiting for Claude's redo", tone: "neutral" };
   return redoPending ? { label: "A new version is being made", tone: "accent" } : null;
 }
 

@@ -9,7 +9,8 @@ const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
 /** Single files: exact match only (so /sw.js.map, /sw.jsx, /sw.js/x are not public). */
 const PUBLIC_FILES = ["/manifest.json", "/sw.js", "/favicon.ico"];
 /** Directories: the path itself or anything under it ("/" boundary, so /iconsx is not public). */
-const PUBLIC_PREFIXES = ["/login", "/_next/static", "/_next/image", "/icons"];
+/** /api/editor has no session: every route there checks its own token (lib/editor/auth.ts). */
+const PUBLIC_PREFIXES = ["/login", "/_next/static", "/_next/image", "/icons", "/api/editor"];
 
 export function isPublicPath(path: string): boolean {
   return PUBLIC_FILES.includes(path) || PUBLIC_PREFIXES.some((p) => path === p || path.startsWith(p + "/"));

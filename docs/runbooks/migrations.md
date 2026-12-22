@@ -36,6 +36,8 @@ A **pending** label below is from when that note was written; see the status lin
   ssh autopilot 'cd /opt/autopilot/infra && docker compose exec -T db psql -U autopilot -d autopilot -At -c ''select m.id, m.lifecycle, count(*) from media m join batch_items bi on bi.media_id = m.id where bi.status in ($q$draft$q$,$q$approved$q$,$q$queued$q$,$q$publishing$q$,$q$unknown$q$,$q$failed$q$) and (m.role <> $q$final$q$ or m.lifecycle not in ($q$new$q$,$q$ready$q$,$q$scheduled$q$)) group by 1, 2'''
   ```
 
+- `0026_cloud_edits.sql` (Claude's cloud editor) **pending**: five nullable columns on `auto_edits` (`edl`, `caption`, `title`, `note`, `upload_id`), three length checks, one index. Additive only, re-running is safe. **Order:** back up → migrate → *then* deploy (Review reads the new columns; without them it can't load). See [cloud-editor.md](cloud-editor.md).
+
 ## Steps (server only: one file, no laptop setup)
 Proven 2026-12-08 with 0024. The laptop needs only `ssh autopilot`: no Node, pnpm, `.env` or tunnel. The server reads the file from git at a pinned commit, and the `db` container's `psql` runs it plus its `schema_migrations` row in **one transaction**, which is exactly what the runner does for that file (the row's id is the filename, so the CLI skips the file later). Unlike the CLI it applies only the file you name, so another pending file with its own deploy steps isn't swept up.
 

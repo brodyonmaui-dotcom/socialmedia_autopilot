@@ -71,3 +71,13 @@ Decided by the lead in S1 (details: docs/runbooks/lifecycle.md, docs/runbooks/s1
 - **Direct uploads: 16 MiB parts, 4 in flight, URLs signed for 15 minutes, completion checked against R2's ListParts** (the browser's word is never trusted). Without the R2 CORS rule the browser falls back to the 8 MiB server route automatically.
 - **Touch-up's auto-fix queueing is gone with Touch-up**; QA still runs (in the background, 360p / 2 fps) and stays advisory.
 - **Known effect:** the cross-post backfill can't add YouTube/TikTok drafts for a clip that is already `posted`. An explicit "Cross-post to …" action is the fix if the creator still wants catch-ups.
+
+## Addendum (2026-12-22): Claude edits in the cloud
+The creator picked this over a laptop editor and over improving the in-app one.
+- **A cloud Claude session is the editor**; the app keeps storage, Review, the calendar and posting. It hands in through a narrow token API that can only put videos in Review ([runbooks/cloud-editor.md](runbooks/cloud-editor.md)). Approval on the phone stays; posting without it is a later, separate decision.
+- **His own style, not copies:** formats are borrowed for structure only ([editing-style.md](editing-style.md)). The checkable rules are enforced in code on both sides.
+- **Order:** three real edits (a push day, a gym edit, a talking video) approved by him, then a scheduled session. No schedule before that.
+- **The in-app auto-editor stands down when the token is set:** no nightly top-up; manual "Make edits" stays. Removing its code is a later clean-up.
+- **"Not an example" now puts the clip back under New.** It used to stay archived, where no editor could see it.
+- **Cost:** no new service. Sessions count against his Claude plan; speech-to-text runs in the session.
+- **A second surface without a login:** `/app/api/editor` skips basic auth and the session, and checks its own token instead. `guarded-pages.test.ts` fails if a route there does anything before that check.

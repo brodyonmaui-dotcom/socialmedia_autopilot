@@ -15,6 +15,8 @@ import {
   type AutoEditJob,
   type AutoPickPreview,
 } from "@autopilot/media/src/auto-edit-store.js";
+import { requestCloudRedo } from "@autopilot/media/src/cloud-edits.js";
+import { chipLabel, isFeedbackChip } from "@autopilot/media/src/feedback.js";
 import type { EditTemplate } from "@autopilot/media/src/template-settings.js";
 import { blocklistFromEnv, interpretFeedback } from "@autopilot/research";
 import { revalidatePath } from "next/cache";
@@ -27,7 +29,7 @@ import { approveAndSchedule, scheduleNote } from "../../lib/library/approve-and-
 import { isUuid } from "../../lib/library/data.js";
 import { judgeCaption } from "../../lib/review/load.js";
 import { DEFAULT_MAKE_TEMPLATE, isMakeTemplate, libraryTypeFor } from "../../lib/review/make.js";
-import { redoNote } from "../../lib/review/redo.js";
+import { cloudRedoNote, redoNote } from "../../lib/review/redo.js";
 import { parseApproveInput } from "../../lib/review/view.js";
 
 /**
@@ -80,7 +82,8 @@ export async function redoReviewAction(mediaId: string): Promise<Result<{ id: st
   await requireSession();
   if (!isUuid(mediaId)) return { ok: false, error: "That video wasn't found." };
   try {
-    const r = await redoAutoEdit(getPool(), mediaId);
+    const cloud = await requestCloudRedo(getPool(), mediaId, { feedback: "", chips: [], chipLabels: [], remember: false });
+    const r = cloud ?? (await redoAutoEdit(getPool(), mediaId));
     refresh();
     return r.ok ? { ok: true, id: r.id } : { ok: false, error: r.error };
   } catch (err) {
@@ -101,6 +104,12 @@ export async function redoWithFeedbackAction(mediaId: string, input: { feedback?
   if (!fb.ok) return fb;
   try {
     const pool = getPool();
+    // A video Claude made: the words wait for its next session (no AI reading here, Claude reads them itself).
+    const cloud = await requestCloudRedo(pool, mediaId, { feedback: fb.feedback, chips: fb.chips, chipLabels: fb.chips.filter(isFeedbackChip).map(chipLabel), remember: input?.remember !== false });
+    if (cloud) {
+      refresh();
+      return cloud.ok ? { ok: true, id: cloud.id, note: cloudRedoNote(cloud) } : { ok: false, error: cloud.error };
+    }
     const ctx = await feedbackContext(pool, mediaId);
     if (!ctx.ok) return { ok: false, error: ctx.error };
     const interp =

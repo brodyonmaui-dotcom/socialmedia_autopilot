@@ -3,7 +3,7 @@
 // URL is scoped to one object, one multipart upload and one part number, and expires after PRESIGN_TTL_S. What R2
 // really holds (ListParts) is the only truth used to complete an upload, so a part can't be faked by the client.
 // Needs one CORS rule on the bucket (docs/runbooks/uploads.md); without it the browser falls back to the server route.
-import { ListPartsCommand, S3Client, UploadPartCommand } from "@aws-sdk/client-s3";
+import { GetObjectCommand, ListPartsCommand, S3Client, UploadPartCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 /** A presigned part URL is valid this long; the client asks for the next ones as it goes, so it never expires mid-upload. */
@@ -45,4 +45,15 @@ export function r2DirectFromEnv(env: NodeJS.ProcessEnv): DirectStorage | null {
       return out.sort((a, b) => a.n - b.n);
     },
   };
+}
+
+/** A short-lived download link for one object (the cloud editor's clips and sounds). Null when the R2 env is missing. */
+export function r2SignedGetFromEnv(env: NodeJS.ProcessEnv): ((key: string, ttlS: number) => Promise<string>) | null {
+  const accountId = env.R2_ACCOUNT_ID?.trim();
+  const accessKeyId = env.R2_ACCESS_KEY_ID?.trim();
+  const secretAccessKey = env.R2_SECRET_ACCESS_KEY?.trim();
+  const bucket = env.R2_BUCKET_MEDIA?.trim();
+  if (!accountId || !accessKeyId || !secretAccessKey || !bucket) return null;
+  const client = new S3Client({ region: "auto", endpoint: `https://${accountId}.r2.cloudflarestorage.com`, credentials: { accessKeyId, secretAccessKey } });
+  return (key, ttlS) => getSignedUrl(client, new GetObjectCommand({ Bucket: bucket, Key: key }), { expiresIn: ttlS });
 }

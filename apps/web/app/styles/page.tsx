@@ -1,5 +1,6 @@
 import { AppFrame } from "../../components/AppFrame.js";
 import { loadFrameCounts } from "../../components/frame-counts.js";
+import { ClaudeNotes } from "../../components/styles/ClaudeNotes.js";
 import { DailyForm } from "../../components/styles/DailyForm.js";
 import { SplitEditor } from "../../components/styles/SplitEditor.js";
 import { TalkingForm } from "../../components/styles/TalkingForm.js";
@@ -49,7 +50,17 @@ export default async function StylesPage({ searchParams }: { searchParams: Searc
   const name = TAB_LABEL[tab];
   const st = isStyleTab(tab) ? tab : null;
   const loaded = daily !== null && (isStyleTab(tab) ? d !== null : talking !== null);
-  const topUpCard = daily ? (
+  const claudeCard =
+    daily && (daily.claudeOn || daily.claudeNotes.length > 0) ? (
+      <Card title="What Claude remembers" titleId="claude" subtitle="Your notes for Claude's edits. Remove anything that's wrong.">
+        <ClaudeNotes notes={daily.claudeNotes} />
+      </Card>
+    ) : null;
+  const topUpCard = daily?.claudeOn ? (
+    <Card title="Daily top-up" titleId="topup" subtitle="Off: Claude makes your edits now.">
+      <p className="text-[14px] text-ds-muted">The app no longer cuts its own videos each day, so the two never use the same clips. You can still tap Make edits in Review.</p>
+    </Card>
+  ) : daily ? (
     <Card title="Daily top-up" titleId="topup" subtitle="Edits made for you each day.">
       <form action={saveTopUpAction} className="flex flex-col items-start gap-3">
         <input type="hidden" name="type" value={tab} />
@@ -93,7 +104,8 @@ export default async function StylesPage({ searchParams }: { searchParams: Searc
             <Card title="Learn from examples" titleId="learn" subtitle="Show it talking videos you like.">
               <TemplateLearnPanel key={`learn-talking`} template="talking" name="Talking" data={talking.learn} />
             </Card>
-            {dailyCard}
+            {claudeCard}
+            {daily.claudeOn ? null : dailyCard}
             {topUpCard}
           </div>
         </div>
@@ -121,7 +133,8 @@ export default async function StylesPage({ searchParams }: { searchParams: Searc
             </Card>
           </div>
           <div className="flex flex-col gap-3 lg:col-span-5 lg:gap-4 [&>section]:h-auto [&>section]:shrink-0">
-            {dailyCard}
+            {claudeCard}
+            {daily.claudeOn ? null : dailyCard}
             <Card title="What the editor has learned" titleId="learned" subtitle="From your Redo feedback. Remove anything that's wrong.">
               <LearnedPanel key={`learned-${tab}`} type={st} learned={d.learned} />
             </Card>

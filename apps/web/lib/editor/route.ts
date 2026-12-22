@@ -1,0 +1,23 @@
+// The wrapper every /app/api/editor route goes through: token first, then the real deps, errors in plain words.
+import { getPool } from "../db.js";
+import { uploadDirect, uploadSignedGet, uploadStorage } from "../uploads/env.js";
+import type { EditorDeps } from "./api.js";
+import { editorJson, editorRefusal } from "./auth.js";
+
+export async function editorRoute(req: Request, run: (d: EditorDeps) => Promise<Response>): Promise<Response> {
+  const no = editorRefusal(req);
+  if (no) return no;
+  try {
+    return await run({
+      db: getPool(),
+      storage: uploadStorage(),
+      direct: uploadDirect(),
+      signGet: uploadSignedGet(),
+      timeZone: process.env.TZ_CREATOR?.trim() || undefined,
+      blocklist: (process.env.PRIVACY_BLOCKLIST ?? "").split(",").map((s) => s.trim()).filter(Boolean),
+    });
+  } catch (err) {
+    console.error(`editor api failed: ${(err as Error)?.name ?? "error"}`);
+    return editorJson(500, { error: "Something went wrong on the server. Nothing was changed." });
+  }
+}

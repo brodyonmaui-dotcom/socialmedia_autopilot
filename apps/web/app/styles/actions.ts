@@ -1,5 +1,6 @@
 "use server";
 
+import { removeCloudNote } from "@autopilot/media/src/cloud-edits.js";
 import {
   acceptStyleProposal,
   acceptTemplateProposal,
@@ -321,6 +322,19 @@ export async function acceptTemplateProposalAction(template: string): Promise<Re
     return done(r);
   } catch (err) {
     console.error(`styles template-accept failed: ${(err as Error).name}`);
+    return { ok: false, error: FAILED };
+  }
+}
+
+/** "What Claude remembers": forget one note. Claude no longer sees it from its next session on. */
+export async function removeClaudeNoteAction(id: string): Promise<Result> {
+  await requireSession();
+  try {
+    const ok = await removeCloudNote(getPool(), String(id ?? "").slice(0, 60));
+    revalidatePath("/styles");
+    return ok ? { ok: true } : { ok: false, error: "That's already gone. Reload the page." };
+  } catch (err) {
+    console.error(`styles remove-claude-note failed: ${(err as Error).name}`);
     return { ok: false, error: FAILED };
   }
 }
