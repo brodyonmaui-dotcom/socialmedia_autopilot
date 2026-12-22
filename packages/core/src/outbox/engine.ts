@@ -41,6 +41,8 @@ export interface OutboxStore {
    * is left unchanged, nothing is sent, and one 'duplicate-held' alert is raised. Optional (stores without it skip it).
    */
   duplicateHold?(post: OutboxPost, now: Date): Promise<string | null>;
+  /** Why this post was held before its time ran out ('cap-breach' / 'duplicate-held' alert text), else null. For the missed-slot alert's reason. */
+  heldReason?(postId: string): Promise<string | null>;
 }
 
 export interface AlertSink {
@@ -100,6 +102,17 @@ export function isMissed(post: OutboxPost, now: Date, graceMs: number): boolean 
   if (post.status !== "approved") return false;
   const at = Date.parse(post.scheduledFor);
   return Number.isFinite(at) && now.getTime() - at > graceMs;
+}
+
+/** What separates the miss itself from its reason in a missed-slot alert. The part before it names the platform and time, so it says "the same miss". */
+export const MISSED_REASON_MARK = "): ";
+
+/** Plain words for why an approved post never left, for the alert and the phone. A post held for a known reason says that reason. */
+export function missedReason(o: { dryRun: boolean; connected: boolean; held: string | null }): string {
+  if (o.dryRun) return "posting is switched off on the server (practice mode), so nothing goes out.";
+  if (!o.connected) return "this platform isn't connected on the server right now.";
+  if (o.held) return `it was held: ${o.held}.`;
+  return "nothing is wrong with the post. The server wasn't running, or couldn't send, at that time.";
 }
 
 /**
@@ -233,12 +246,14 @@ export async function runOutboxTick(store: OutboxStore, cfg: EngineConfig): Prom
     if (isMissed(post, now, missedGraceMs)) {
       result.missed++;
       const at = new Date(post.scheduledFor);
+      const held = await store.heldReason?.(post.id).catch(() => null);
+      const why = missedReason({ dryRun: cfg.dryRun, connected: !!cfg.adapters[post.platform], held: held ?? null });
       await raise({
         kind: "missed-slot",
         platform: post.platform,
         postId: post.id,
         idempotencyKey: post.idempotencyKey,
-        message: `post missed its time (${post.platform}, ${localClock12(at, cfg.timeZone)} ${localDate(at, cfg.timeZone)}); move it in the calendar`,
+        message: `post missed its time (${post.platform}, ${localClock12(at, cfg.timeZone)} ${localDate(at, cfg.timeZone)}${MISSED_REASON_MARK}${why}`,
         at: now.toISOString(),
       });
       continue;

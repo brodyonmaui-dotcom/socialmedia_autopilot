@@ -473,6 +473,8 @@ export interface ReviewItem {
   captionTemplate: CaptionTemplateContext | null;
   /** Made by Claude in a cloud session: the caption, YouTube title and one-line reason it came with (null = made by the app). */
   cloud: { caption: string; title: string; note: string | null } | null;
+  /** One of several versions of the same video Claude made: `family` groups them, `label` is "A", "B"… (null = the only one). */
+  version: { family: string; label: string } | null;
   /** F33 recency: when its newest source clip was recorded (ISO; null = not an auto edit). Review lists newest footage first. */
   footageAt: string | null;
 }
@@ -531,6 +533,7 @@ export async function listReviewItems(db: AutoEditDb, opts: { limit?: number; me
       templateInfo: info,
       captionTemplate: captionTemplateFor(info),
       cloud: cloud ? { caption: String(r.caption ?? ""), title: String(r.title ?? ""), note: typeof r.note === "string" && r.note ? r.note : null } : null,
+      version: cloud && typeof (r.template_options as any)?.family === "string" ? { family: (r.template_options as any).family, label: String((r.template_options as any).version ?? "A") } : null,
       footageAt: iso(r.footage_at),
     };
   });

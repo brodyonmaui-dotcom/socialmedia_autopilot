@@ -2,16 +2,16 @@ import { describe, expect, it } from "vitest";
 import { charCount, REDO_CHIPS, REDO_MAX_CHARS, redoNote, toggleChip } from "../redo.js";
 
 describe("Redo sheet helpers (F31)", () => {
-  it("the eight chips, ≤ 500 characters", () => {
+  it("the eight chips, ≤ 2,000 characters", () => {
     expect(REDO_CHIPS.map((c) => c.label)).toEqual(["Show actual reps", "Less walking between machines", "Faster cuts", "Slower cuts", "No text", "Different song", "Shorter", "Longer"]);
-    expect(REDO_MAX_CHARS).toBe(500);
+    expect(REDO_MAX_CHARS).toBe(2000);
   });
 
   it("toggleChip keeps the sheet's order; charCount shows only once typing starts", () => {
     expect(toggleChip(["faster"], "reps")).toEqual(["reps", "faster"]);
     expect(toggleChip(["reps", "faster"], "reps")).toEqual(["faster"]);
     expect(charCount("")).toBeNull();
-    expect(charCount("abc")).toBe("3/500");
+    expect(charCount("abc")).toBe("3/2000");
   });
 
   it("redoNote: what changes, whether it's remembered, and why something couldn't be done", () => {

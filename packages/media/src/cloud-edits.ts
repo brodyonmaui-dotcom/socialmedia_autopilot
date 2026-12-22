@@ -7,6 +7,7 @@
 import { LONG_TAKE_S, NOT_EXAMPLE_SQL } from "@autopilot/core";
 import { outputDuration, parseEdl, type Edl } from "./edl.js";
 import { checkCloudEdit, isCloudTemplate, isCloudVideoType, type CloudTemplate, type CloudVideoType } from "./cloud-rules.js";
+import { raiseEditReady } from "./edit-alerts.js";
 import type { AutoEditDb } from "./sessions.js";
 
 export { localDay } from "./sessions.js"; // the web may import this file, not sessions.ts itself
@@ -67,14 +68,14 @@ export interface CloudClip {
   shown: Array<[number, number]>;
 }
 
-/** What live edits already show of these clips (`skip` = the edit being redone; split breakdowns are recaps, so they don't count). */
-async function shownRanges(db: AutoEditDb, ids: string[], skip: string | null = null): Promise<Map<string, Array<[number, number]>>> {
+/** What live edits already show of these clips (`skip` = the edit being redone and the other versions of the same video; split breakdowns are recaps, so they don't count). */
+async function shownRanges(db: AutoEditDb, ids: string[], skip: readonly string[] = []): Promise<Map<string, Array<[number, number]>>> {
   const out = new Map<string, Array<[number, number]>>();
   if (!ids.length) return out;
   const { rows } = await db.query(
     `select coalesce(a.edl, e.params)->'clips' as clips from auto_edits a left join media r on r.id = a.result_media_id
        left join lateral (select params from media_edits where result_media_id = r.id order by requested_at desc limit 1) e on true
-      where a.source_ids && $1::uuid[] and ${LIVE_EDIT_SQL} and a.id is distinct from $2::uuid and a.template <> 'split-breakdown'`,
+      where a.source_ids && $1::uuid[] and ${LIVE_EDIT_SQL} and not (a.id = any($2::uuid[])) and a.template <> 'split-breakdown'`,
     [ids, skip],
   );
   for (const r of rows as Array<{ clips: unknown }>)
@@ -94,17 +95,17 @@ const WHOLE: [number, number] = [0, 1e9];
  * Everything any earlier edit took from these clips, posted ones included: Claude's and the app's edits, Studio and
  * reel edits, split breakdowns and copies made from the clip. Only failed and discarded ones don't count.
  */
-async function earlierRanges(db: AutoEditDb, ids: string[], skip: string | null = null): Promise<Map<string, Array<[number, number]>>> {
+async function earlierRanges(db: AutoEditDb, ids: string[], skip: readonly string[] = []): Promise<Map<string, Array<[number, number]>>> {
   const out = new Map<string, Array<[number, number]>>();
   if (!ids.length) return out;
   const { rows } = await db.query(
     `select a.source_ids as ids, coalesce(a.edl->'clips', '[]'::jsonb) as clips from auto_edits a
        left join media r on r.id = a.result_media_id
-      where a.source_ids && $1::uuid[] and a.edl is not null and ${LIVE_EDIT_SQL} and a.id is distinct from $2::uuid
+      where a.source_ids && $1::uuid[] and a.edl is not null and ${LIVE_EDIT_SQL} and not (a.id = any($2::uuid[]))
      union all
      select array[e.source_media_id], e.params->'clips' from media_edits e left join media r on r.id = e.result_media_id
       where e.status <> 'failed' and coalesce(r.lifecycle, '') <> 'archived'
-        and not exists (select 1 from auto_edits a where a.id = $2::uuid and a.result_media_id = e.result_media_id)
+        and not exists (select 1 from auto_edits a where a.id = any($2::uuid[]) and a.result_media_id = e.result_media_id)
         and (e.source_media_id = any($1::uuid[]) or exists (
           select 1 from jsonb_array_elements(case when jsonb_typeof(e.params->'clips') = 'array' then e.params->'clips' else '[]'::jsonb end) c where lower(c->>'mediaId') = any($1::uuid[]::text[])))
      union all
@@ -211,9 +212,11 @@ export interface CloudEditInput {
   note?: unknown;
   /** A waiting Redo (cloudState().redos) this edit answers. */
   redoId?: unknown;
+  /** Another version (other words on screen, another opening) of an edit still waiting in Review. */
+  variantOf?: unknown;
 }
-/** The caption lint (packages/research lintText), injected: returns plain-word problems, [] = fine. */
-export type CloudLint = (text: string, kind: "caption" | "title" | "hook") => string[];
+/** The caption lint (packages/research lintText), injected: returns plain-word problems, [] = fine. "speech" = his own spoken words: only places and private things count. */
+export type CloudLint = (text: string, kind: "caption" | "title" | "hook" | "speech") => string[];
 
 export interface CheckedCloudEdit {
   template: CloudTemplate;
@@ -224,6 +227,7 @@ export interface CheckedCloudEdit {
   title: string;
   note: string | null;
   redoId: string | null;
+  variantOf: string | null;
   durationS: number;
 }
 export type CheckResult = { ok: true; edit: CheckedCloudEdit; warnings: string[] } | { ok: false; errors: string[] };
@@ -231,6 +235,46 @@ export type CheckResult = { ok: true; edit: CheckedCloudEdit; warnings: string[]
 const REDO_OPEN_SQL = `a.origin = '${CLOUD_REDO_ORIGIN}' and a.status in ('queued','failed')
   and exists (select 1 from auto_edits o join media r on r.id = o.result_media_id where o.id = a.replaces and r.lifecycle = 'review')
   and not exists (select 1 from auto_edits n where n.replaces = a.replaces and n.id <> a.id and n.status in ('queued','running','done') and n.requested_at > a.requested_at)`;
+
+/** Most versions of one video at a time. */
+export const CLOUD_VERSIONS_MAX = 3;
+interface Family {
+  /** Every edit of this video: its versions and what they replaced. */
+  ids: string[];
+  /** The clips it was cut from (its own footage stays usable once one version is posted). */
+  sources: string[];
+  /** Versions that are out or on their way. */
+  live: Array<{ id: string; edl: unknown; version: string }>;
+  root: string;
+  template: string;
+}
+/**
+ * The versions of the video edit `id` belongs to. They share `template_options` {"family": first edit, "version": "A"}
+ * (a column only the app's own gym templates use otherwise); a video with one version has none.
+ */
+async function familyOf(db: AutoEditDb, id: string): Promise<Family | null> {
+  const { rows } = await db.query(
+    `with me as (select coalesce((template_options->>'family')::uuid, id) as root, template from auto_edits where id = $1)
+     select a.id, a.edl, a.source_ids, a.status, a.template_options->>'version' as version, r.lifecycle, me.root, me.template
+       from auto_edits a cross join me left join media r on r.id = a.result_media_id
+      where a.id = $1 or a.id = me.root or a.template_options->>'family' = me.root::text`,
+    [id],
+  );
+  if (!rows[0]) return null;
+  const all = rows as Array<Record<string, any>>;
+  return {
+    ids: all.map((r) => String(r.id)),
+    sources: [...new Set(all.flatMap((r) => (r.source_ids as string[]).map(String)))],
+    live: all.filter((r) => ["running", "done"].includes(r.status) && r.lifecycle !== "archived").map((r) => ({ id: String(r.id), edl: r.edl, version: String(r.version ?? "A") })),
+    root: String(rows[0].root),
+    template: String(rows[0].template),
+  };
+}
+const sameVideo = (a: Edl, raw: unknown): boolean => {
+  const b = parseEdl(raw);
+  const key = (e: Edl) => JSON.stringify([e.clips, e.texts, e.captions ?? null, e.sound]);
+  return b.ok && key(a) === key(b.edl);
+};
 
 /** Every rule, before a byte is uploaded: the hard editing rules, the words, the clips, repeats. */
 export async function checkCloudHandIn(db: AutoEditDb, input: CloudEditInput, lint: CloudLint): Promise<CheckResult> {
@@ -255,16 +299,30 @@ export async function checkCloudHandIn(db: AutoEditDb, input: CloudEditInput, li
     if (!rows[0]) return no("That redo isn't waiting any more.");
     replaces = String(rows[0].replaces);
   }
+  const variantOf = input.variantOf == null ? null : isUuid(input.variantOf) ? input.variantOf.toLowerCase() : "";
+  if (variantOf !== null) {
+    if (redoId) return no("A redo already knows which video it belongs to: leave variantOf out.");
+    const { rows } = variantOf ? await db.query(`select 1 from auto_edits a join media r on r.id = a.result_media_id where a.id = $1 and a.origin in ('${CLOUD_ORIGIN}','${CLOUD_REDO_ORIGIN}') and a.status = 'done' and r.lifecycle = 'review'`, [variantOf]) : { rows: [] };
+    if (!rows[0]) return no("variantOf: that video isn't waiting in Review.");
+  }
+  const family = replaces || variantOf ? await familyOf(db, (replaces ?? variantOf)!) : null;
+  const skip = family?.ids ?? [];
+  if (variantOf && family) {
+    if (family.template !== template) errors.push(`Another version keeps the format: ${family.template}.`);
+    if (family.live.length >= CLOUD_VERSIONS_MAX) errors.push(`${CLOUD_VERSIONS_MAX} versions of one video are enough.`);
+  }
+  // A redo may keep the same cuts (only the light, the caption or the title changed).
+  if (family?.live.some((v) => v.id !== replaces && sameVideo(edl, v.edl))) errors.push("That's exactly a version he already has. Change the words on screen, the opening or the cut.");
 
   // The clips: his own, still usable, not already in another edit.
   const sourceIds = [...new Set(edl.clips.map((c) => c.mediaId))];
   const { rows } = await db.query(`select m.id, m.lifecycle, m.duration_s, m.video_type, ${SOURCE_SQL} as usable, ${REUSABLE_SQL} as reusable from media m where m.id = any($1::uuid[])`, [sourceIds]);
-  const shown = await shownRanges(db, sourceIds, replaces);
+  const shown = await shownRanges(db, sourceIds, skip);
   const byId = new Map((rows as Array<Record<string, unknown>>).map((r) => [String(r.id), r]));
   const recap = template === "split-breakdown";
   // A used raw take may give more talking shorts, from footage nothing has shown yet. Every other template keeps its rule.
   const more = template === "talking" ? (rows as Array<Record<string, unknown>>).filter((r) => r.reusable === true).map((r) => String(r.id)) : [];
-  const earlier = await earlierRanges(db, more, replaces);
+  const earlier = await earlierRanges(db, more, skip);
   const durations = new Map<string, number>();
   for (const id of sourceIds) {
     const r = byId.get(id);
@@ -272,7 +330,7 @@ export async function checkCloudHandIn(db: AutoEditDb, input: CloudEditInput, li
     if (!r || r.usable !== true) errors.push(`Clip ${tag} can't be used (gone, a style example, or a finished edit).`);
     else if (more.includes(id)) {
       if (edl.clips.some((c) => (earlier.get(id) ?? []).some(([a, b]) => Math.min(b, c.outS) - Math.max(a, c.inS) > TOUCH_S))) errors.push(`Clip ${tag}: an earlier video already shows part of that. Cut footage nothing has used yet.`);
-    } else if (!(recap ? ["new", "ready", "used"] : ["new", "ready"]).includes(String(r.lifecycle))) errors.push(`Clip ${tag} is ${String(r.lifecycle)}, so it can't be used.`);
+    } else if (!(recap || family?.sources.includes(id) ? ["new", "ready", "used"] : ["new", "ready"]).includes(String(r.lifecycle))) errors.push(`Clip ${tag} is ${String(r.lifecycle)}, so it can't be used.`);
     else if (!recap && edl.clips.some((c) => c.mediaId === id && (shown.get(id) ?? []).some(([a, b]) => Math.min(b, c.outS) - Math.max(a, c.inS) > 1))) errors.push(`Clip ${tag}: another edit already shows that part. Cut a different one.`);
     const speaks = videoType === "yap" || videoType === "trading";
     const t = r?.video_type as string | null | undefined;
@@ -288,14 +346,15 @@ export async function checkCloudHandIn(db: AutoEditDb, input: CloudEditInput, li
   if (caption) for (const m of lint(caption, "caption")) errors.push(`Caption: ${m}.`);
   if (title) for (const m of lint(title, "title")) errors.push(`Title: ${m}.`);
   for (const t of edl.texts) for (const m of lint(t.text.replace(/\n/g, " "), "hook")) errors.push(`Text "${t.text.replace(/\n/g, " ").slice(0, 30)}": ${m}.`);
+  if (edl.captions) for (const m of lint(edl.captions.words.map((w) => w[0]).join(" "), "speech")) errors.push(`Captions: ${m}.`);
   const note = line(input.note, 300);
   if (note) for (const m of lint(note, "hook")) errors.push(`Note: ${m}.`);
 
   // Repeats: the same words again within a month read as a template, not as him.
   const recent = await db.query(
     `select caption, title, edl->'texts'->0->>'text' as hook, template, id from auto_edits
-      where origin in ('${CLOUD_ORIGIN}','${CLOUD_REDO_ORIGIN}') and status in ('running','done') and ($1::uuid is null or (id <> $1::uuid and replaces is distinct from $1::uuid)) and requested_at > now() - interval '30 days'`,
-    [replaces],
+      where origin in ('${CLOUD_ORIGIN}','${CLOUD_REDO_ORIGIN}') and status in ('running','done') and not (id = any($1::uuid[])) and (replaces is null or not (replaces = any($1::uuid[]))) and requested_at > now() - interval '30 days'`,
+    [skip],
   );
   const same = (a: unknown, b: string | null | undefined) => !!b && typeof a === "string" && a.trim().toLowerCase() === b.trim().toLowerCase();
   if ((recent.rows as Array<Record<string, unknown>>).some((r) => same(r.caption, caption))) errors.push("That caption was already used this month.");
@@ -307,7 +366,7 @@ export async function checkCloudHandIn(db: AutoEditDb, input: CloudEditInput, li
     if (!s.rows[0]) errors.push("That sound isn't in Sounds.");
   }
   if (errors.length) return { ok: false, errors: [...new Set(errors)] };
-  return { ok: true, edit: { template, videoType, edl, sourceIds, caption: caption!, title: title!, note, redoId, durationS: outputDuration(edl) }, warnings };
+  return { ok: true, edit: { template, videoType, edl, sourceIds, caption: caption!, title: title!, note, redoId, variantOf, durationS: outputDuration(edl) }, warnings };
 }
 
 /** Records a checked edit against its open upload ('running' until the worker files the video in Review). */
@@ -315,10 +374,18 @@ export async function openCloudEdit(db: AutoEditDb, e: CheckedCloudEdit, uploadI
   if (!e.redoId) {
     const n = await db.query(`select count(*)::int as n from auto_edits a left join media m on m.id = a.result_media_id where a.origin in ('${CLOUD_ORIGIN}','${CLOUD_REDO_ORIGIN}') and (a.status = 'running' or (a.status = 'done' and m.lifecycle = 'review'))`);
     if (Number(n.rows[0]?.n ?? 0) >= CLOUD_REVIEW_MAX) return { ok: false, error: `${CLOUD_REVIEW_MAX} edits already wait in Review. Let the creator catch up first.` };
+    const family = e.variantOf ? await familyOf(db, e.variantOf) : null;
+    let options: string | null = null;
+    if (family) {
+      const taken = family.live.map((v) => v.version);
+      options = JSON.stringify({ family: family.root, version: ["A", "B", "C", "D"].find((v) => !taken.includes(v)) ?? "D" });
+      // The first one becomes "A" (and so does a redo of it that's waiting).
+      await db.query(`update auto_edits set template_options = jsonb_build_object('family', $2::text, 'version', 'A') where (id = $1 or replaces = $1) and template_options is null`, [e.variantOf, family.root]);
+    }
     const ins = await db.query(
-      `insert into auto_edits (video_type, source_ids, style, seed, status, origin, started_at, template, edl, caption, title, note, upload_id)
-       values ($1, $2::uuid[], '{}'::jsonb, 1, 'running', '${CLOUD_ORIGIN}', now(), $3, $4::jsonb, $5, $6, $7, $8) returning id`,
-      [e.videoType, e.sourceIds, e.template, JSON.stringify(e.edl), e.caption, e.title, e.note, uploadId],
+      `insert into auto_edits (video_type, source_ids, style, seed, status, origin, started_at, template, edl, caption, title, note, upload_id, template_options)
+       values ($1, $2::uuid[], '{}'::jsonb, 1, 'running', '${CLOUD_ORIGIN}', now(), $3, $4::jsonb, $5, $6, $7, $8, $9::jsonb) returning id`,
+      [e.videoType, e.sourceIds, e.template, JSON.stringify(e.edl), e.caption, e.title, e.note, uploadId, options],
     );
     return { ok: true, id: String(ins.rows[0].id) };
   }
@@ -385,8 +452,9 @@ export async function finishCloudEdit(q: AutoEditDb, e: CloudUpload, mediaId: st
      values ('auto', $1, $2, $3::jsonb, 'done', $4, now(), now(), now())`,
     [e.first.id, e.edl.sound?.soundId ?? null, JSON.stringify(e.edl), mediaId],
   );
-  const done = await q.query(`update auto_edits set status = 'done', finished_at = now(), result_media_id = $2, error = null where id = $1 and status = 'running' returning id`, [e.id, mediaId]);
+  const done = await q.query(`update auto_edits set status = 'done', finished_at = now(), result_media_id = $2, error = null where id = $1 and status = 'running' returning id, title`, [e.id, mediaId]);
   if (!done.rows[0]) throw new CloudEditError("The edit was closed while it was being filed. Hand it in again.");
+  await raiseEditReady(q, String(done.rows[0].title ?? ""), e.replaces !== null);
   if (e.replaces)
     await q.query(
       `update media set lifecycle = 'archived', lifecycle_at = now(), updated_at = now()
@@ -431,6 +499,9 @@ export async function removeCloudNote(db: AutoEditDb, id: string): Promise<boole
   return true;
 }
 
+/** auto_edits.feedback holds this much; a longer (dictated) note is kept whole in feedback_parsed.words. */
+const FEEDBACK_COLUMN_MAX = 500;
+
 export type CloudRedoResult = { ok: true; id: string; existing: boolean; remembered: boolean } | { ok: false; error: string };
 
 /**
@@ -440,20 +511,20 @@ export type CloudRedoResult = { ok: true; id: string; existing: boolean; remembe
 export async function requestCloudRedo(db: AutoEditDb, mediaId: string, fb: { feedback: string; chips: readonly string[]; chipLabels: readonly string[]; remember: boolean }): Promise<CloudRedoResult | null> {
   if (!isUuid(mediaId)) return null;
   const { rows } = await db.query(
-    `select a.id, a.video_type, a.source_ids, a.template, a.origin, m.lifecycle from auto_edits a join media m on m.id = a.result_media_id
+    `select a.id, a.video_type, a.source_ids, a.template, a.template_options, a.origin, m.lifecycle from auto_edits a join media m on m.id = a.result_media_id
       where a.result_media_id = $1 and a.status = 'done' order by a.finished_at desc nulls last limit 1`,
     [mediaId],
   );
-  const a = rows[0] as { id: string; video_type: string; source_ids: string[]; template: string; origin: string; lifecycle: string } | undefined;
+  const a = rows[0] as { id: string; video_type: string; source_ids: string[]; template: string; template_options: unknown; origin: string; lifecycle: string } | undefined;
   if (!a || (a.origin !== CLOUD_ORIGIN && a.origin !== CLOUD_REDO_ORIGIN)) return null;
   if (a.lifecycle !== "review") return { ok: false, error: `This video is ${a.lifecycle} now, so it can't be redone.` };
   const open = await db.query(`select id from auto_edits where replaces = $1 and status in ('queued','running') limit 1`, [a.id]);
   if (open.rows[0]) return { ok: true, id: String(open.rows[0].id), existing: true, remembered: false };
-  const text = fb.feedback.trim().slice(0, 500);
+  const text = fb.feedback.trim();
   const ins = await db.query(
-    `insert into auto_edits (video_type, source_ids, style, seed, origin, replaces, feedback, feedback_parsed, template)
-     values ($1, $2::uuid[], '{}'::jsonb, 1, '${CLOUD_REDO_ORIGIN}', $3, $4, $5::jsonb, $6) returning id`,
-    [a.video_type, a.source_ids, a.id, text || null, JSON.stringify({ chips: fb.chips, remember: fb.remember }), a.template],
+    `insert into auto_edits (video_type, source_ids, style, seed, origin, replaces, feedback, feedback_parsed, template, template_options)
+     values ($1, $2::uuid[], '{}'::jsonb, 1, '${CLOUD_REDO_ORIGIN}', $3, $4, $5::jsonb, $6, $7::jsonb) returning id`,
+    [a.video_type, a.source_ids, a.id, text.slice(0, FEEDBACK_COLUMN_MAX) || null, JSON.stringify({ chips: fb.chips, remember: fb.remember, ...(text.length > FEEDBACK_COLUMN_MAX ? { words: text } : {}) }), a.template, a.template_options ? JSON.stringify(a.template_options) : null],
   );
   const id = String(ins.rows[0].id);
   const words = [...fb.chipLabels, ...(text ? [text] : [])].join(". ");
@@ -496,6 +567,8 @@ export interface CloudEditView {
   /** First words on screen. */
   hook: string | null;
   soundId: string | null;
+  /** "A", "B"… when there are several versions of this video. */
+  version: string | null;
   status: string;
   error: string | null;
   /** What became of it: waiting (Review) | approved | posted | discarded | replaced | null (not filed yet). */
@@ -511,7 +584,7 @@ export interface CloudState {
   recent: CloudEditView[];
 }
 
-const VIEW_SQL = `select a.id, a.template, a.video_type, a.title, a.caption, a.edl, a.status, a.error, a.feedback, a.requested_at, m.lifecycle,
+const VIEW_SQL = `select a.id, a.template, a.video_type, a.title, a.caption, a.edl, a.template_options->>'version' as version, a.status, a.error, a.feedback, a.requested_at, m.lifecycle,
     exists (select 1 from auto_edits n where n.replaces = a.id and n.status = 'done') as replaced
   from auto_edits a left join media m on m.id = a.result_media_id`;
 const OUTCOME: Record<string, string> = { review: "waiting", ready: "approved", scheduled: "approved", posted: "posted", archived: "discarded" };
@@ -523,6 +596,7 @@ const view = (r: Record<string, any>): CloudEditView => ({
   caption: r.caption ?? null,
   hook: r.edl?.texts?.[0]?.text ?? null,
   soundId: r.edl?.sound?.soundId ?? null,
+  version: r.version ?? null,
   status: String(r.status),
   error: r.error ?? null,
   outcome: r.lifecycle ? (r.replaced && r.lifecycle === "archived" ? "replaced" : (OUTCOME[r.lifecycle] ?? r.lifecycle)) : null,
@@ -554,7 +628,7 @@ export async function cloudState(db: AutoEditDb): Promise<CloudState> {
         redoId: String(r.id),
         template: String(r.template),
         videoType: String(r.video_type),
-        feedback: r.feedback ?? null,
+        feedback: r.feedback_parsed?.words ?? r.feedback ?? null,
         chips: Array.isArray(r.feedback_parsed?.chips) ? r.feedback_parsed.chips.map(String) : [],
         requestedAt: iso(r.requested_at)!,
         lastError: r.error ?? null,

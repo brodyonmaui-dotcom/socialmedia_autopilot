@@ -19,8 +19,10 @@
 //    Same for a push made only of 'auto-scheduled' alerts ("Scheduled: <title> at <time>", written by the
 //    editor auto-approve runner): one → that message as body; several → "N posts scheduled · <first message>";
 //    url /app/calendar (no per-item calendar route exists), so a tap opens where it can be pulled back.
+//    A push made only of 'edit-ready' alerts opens /app/review and carries their message (the title was linted at
+//    hand-in). One made only of 'missed-slot' alerts carries the engine's own reason (engine.ts missedReason).
 //  - Logs: counts only. Never an endpoint, key, message or error text (error text can carry the endpoint).
-import { ALERT_KINDS, PUSH_KINDS_DEFAULT, isAlertKind, type AlertKind, type AlertSource } from "@autopilot/core";
+import { ALERT_KINDS, MISSED_REASON_MARK, PUSH_KINDS_DEFAULT, isAlertKind, type AlertKind, type AlertSource } from "@autopilot/core";
 import type { AlertRow, PushSubscriptionRow } from "@autopilot/db";
 
 export const VAPID_NOT_SET_LINE = "alert-push: VAPID not set";
@@ -38,6 +40,7 @@ export const ALERT_PUSH_TEST_SETTING = "alert_push_test";
 export type ClaimedAlert = Pick<AlertRow, "id" | "kind" | "platform"> & { message?: string; comment_id?: string | null };
 export const REPLY_READY_INBOX_URL = "/app/inbox" as const;
 export const AUTO_SCHEDULED_URL = "/app/calendar" as const;
+export const EDIT_READY_URL = "/app/review" as const;
 /** Same cap as the service worker applies to a payload body. */
 export const PUSH_BODY_MAX = 200;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -56,8 +59,8 @@ export interface PushPayload {
   count: number;
   kinds: AlertKind[];
   sources: AlertSource[];
-  url: typeof ALERT_PUSH_URL | typeof REPLY_READY_INBOX_URL | typeof AUTO_SCHEDULED_URL | `/app/inbox/item/${string}`;
-  /** reply-ready / auto-scheduled only (see header). */
+  url: typeof ALERT_PUSH_URL | typeof REPLY_READY_INBOX_URL | typeof AUTO_SCHEDULED_URL | typeof EDIT_READY_URL | `/app/inbox/item/${string}`;
+  /** reply-ready / auto-scheduled / edit-ready / missed-slot only (see header). */
   body?: string;
   test?: true;
 }
@@ -142,8 +145,24 @@ export function buildPayload(alerts: ReadonlyArray<Pick<AlertRow, "kind" | "plat
     const body = text.slice(0, PUSH_BODY_MAX);
     return { count: alerts.length, kinds, sources, url: AUTO_SCHEDULED_URL, ...(body ? { body } : {}) };
   }
+  const only = (kind: AlertKind) => alerts.length > 0 && alerts.every((a) => a.kind === kind);
+  if (only("edit-ready")) {
+    const body = alerts.map((a) => (a.message ?? "").trim()).filter(Boolean).join(" · ").slice(0, PUSH_BODY_MAX);
+    return { count: alerts.length, kinds, sources, url: EDIT_READY_URL, ...(body ? { body } : {}) };
+  }
+  if (only("missed-slot")) {
+    // "Instagram: posting is switched off…", one line per different reason.
+    const lines = alerts.flatMap((a) => {
+      const m = a.message ?? "";
+      const cut = m.indexOf(MISSED_REASON_MARK);
+      return cut < 0 ? [] : [`${PLATFORM_NAMES[a.platform] ?? "Post"}: ${m.slice(cut + MISSED_REASON_MARK.length)}`];
+    });
+    const body = [...new Set(lines)].join(" ").slice(0, PUSH_BODY_MAX);
+    return { count: alerts.length, kinds, sources, url: ALERT_PUSH_URL, ...(body ? { body } : {}) };
+  }
   return { count: alerts.length, kinds, sources, url: ALERT_PUSH_URL };
 }
+const PLATFORM_NAMES: Partial<Record<string, string>> = { instagram: "Instagram", youtube: "YouTube", tiktok: "TikTok", snapchat: "Snapchat" };
 
 export function urgencyFor(kinds: readonly AlertKind[]): Urgency {
   return kinds.some((k) => HIGH.has(k)) ? "high" : "normal";

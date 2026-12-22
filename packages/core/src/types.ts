@@ -97,12 +97,13 @@ export const ALERT_KINDS = [
   "auto-scheduled", // editor approval counts: a render approved in the editor was scheduled without a tap here (pushed)
   "batch-ready", // F14: the Sunday weekly-draft job topped up next week's drafts; captions wait (pushed)
   "report-ready", // F14: Monday, last week had published posts; the 7-day analytics view is ready (page-only)
-  "missed-slot", // F18: an approved post is > 60 min past its time and was held, not sent (page-only)
+  "missed-slot", // F18: an approved post is > 60 min past its time and was held, not sent; says why (pushed since 2026-12-22)
   "trial-reels-ready", // F20-F: Instagram reached the follower minimum for trial reels; the toggle is in Settings (pushed, once)
   "duplicate-held", // F26 A: the outbox held an approved post because the same video already went out on that platform (pushed)
   "drafts-rolled", // F30: the hourly roll-past-drafts job moved unapproved drafts past their time to the next open slots; still drafts (page-only)
   "comments-stale", // 2026-12-22: a connected platform's comments haven't been read for 6 h; resolves itself after a good poll (page-only)
   "review-waiting", // 2026-12-08: the morning review nudge: edits wait in Review, or nothing was made in 2 days (pushed, at most one a day)
+  "edit-ready", // 2026-12-22: a finished edit landed in Review (pushed, opens Review); closes itself once it's approved, redone or discarded
 ] as const;
 
 /** How the worker's tiktok-verify alert ('final-failure') starts; the alerts page words this case differently from a failed send. */
@@ -135,6 +136,8 @@ export const PUSH_KINDS_DEFAULT: readonly AlertKind[] = [
   "trial-reels-ready", // F20-F: once, when Instagram first reaches the follower minimum
   "duplicate-held", // F26 A: one per held item (the alert dedupes per kind + item)
   "review-waiting", // 2026-12-08: at most one a day, mid-morning creator-local
+  "missed-slot", // 2026-12-22: one per missed time, with the reason
+  "edit-ready", // 2026-12-22: one per finished edit, bundled per minute
 ];
 
 /** Raised by the outbox for anything a human must look at. Delivered by an AlertSink (log, DB, push). */

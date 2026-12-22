@@ -1,5 +1,7 @@
 # State (read this instead of history; updated 2026-12-22)
 
+**2026-12-22 (day, needs a deploy, no migration, next 0027): "Talk instead" in Review's Redo (new container `speech`, `docs/runbooks/dictation.md`); push for a finished edit (`edit-ready`) and for a missed post with the reason; talking videos: only silences over 2 s are cut, word-by-word captions (`edl.captions`, `pnpm editor captions`), versions A/B of one video (`variantOf`). After the deploy: redo the first talking video in both versions, then the recurring editing session.**
+
 **2026-12-22 (night, needs a deploy, no migration): talking first. Recordings up to 12 GB, many shorts from one (`docs/editing-style.md`, skill `edit-videos` → Long recordings); Approve→posted proven end to end and five silent stops fixed; new job `tiktok-verify`, new alert `comments-stale`. Three edits wait in Review for the creator's verdict; the nightly editing schedule comes after it. Open points: `docs/night-logs/2026-12-22.json`.**
 
 **2026-12-22: Claude edits in the cloud (branch `claude/eager-noether-9pn6v7`, deployed with migration 0026, next 0027): token API `/app/api/editor`, `pnpm editor` bench, hard rules in `cloud-rules.ts`, skill `edit-videos`, `docs/editing-style.md`. Turn on: `docs/runbooks/cloud-editor.md`. Then three real test edits for his OK, then a schedule. **

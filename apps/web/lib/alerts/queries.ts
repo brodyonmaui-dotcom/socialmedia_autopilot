@@ -191,6 +191,7 @@ const KIND_LABEL: Record<AlertKind, string> = {
   "duplicate-held": "Duplicate held",
   "drafts-rolled": "Drafts moved",
   "comments-stale": "Comments not read",
+  "edit-ready": "New edit",
 };
 
 export function kindLabel(kind: AlertKind): string {

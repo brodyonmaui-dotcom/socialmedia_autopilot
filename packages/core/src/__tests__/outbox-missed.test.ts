@@ -38,9 +38,9 @@ describe("missed-slot guard", () => {
     expect(NATIVE_MIN_LEAD_MS).toBe(minutes(5));
   });
 
-  it("missed-slot is a page-only alert kind", () => {
+  it("missed-slot is pushed to the phone", () => {
     expect(ALERT_KINDS).toContain("missed-slot");
-    expect(PUSH_KINDS_DEFAULT).not.toContain("missed-slot");
+    expect(PUSH_KINDS_DEFAULT).toContain("missed-slot");
   });
 
   for (const platform of ["instagram", "youtube", "tiktok"] as const) {
@@ -56,7 +56,7 @@ describe("missed-slot guard", () => {
       expect(store.alerts).toHaveLength(1);
       expect(store.alerts[0]).toMatchObject({ kind: "missed-slot", platform, postId: "late" });
       // Scheduled 13:59Z = 08:59 local on 2026-11-19.
-      expect(store.alerts[0]!.message).toBe(`post missed its time (${platform}, 8:59 AM 2026-11-19); move it in the calendar`);
+      expect(store.alerts[0]!.message).toBe(`post missed its time (${platform}, 8:59 AM 2026-11-19): nothing is wrong with the post. The server wasn't running, or couldn't send, at that time.`);
       expect(store.alerts[0]!.message).not.toContain("secret");
       expect(sent).toHaveLength(1);
 
@@ -69,6 +69,20 @@ describe("missed-slot guard", () => {
       expect(store.posts.get("late")!.status).toBe("approved");
     });
   }
+
+  it("the alert says why: practice mode, not connected, or what held it", async () => {
+    const why = async (tweak: (s: ReturnType<typeof setup>) => void) => {
+      const s = setup("instagram");
+      s.store.add(makePost({ id: "late", platform: "instagram", scheduledFor: ago(61) }));
+      tweak(s);
+      await runOutboxTick(s.store, s.cfg);
+      return s.store.alerts[0]!.message.split("): ")[1];
+    };
+    expect(await why((s) => (s.cfg.dryRun = true))).toMatch(/switched off/);
+    expect(await why((s) => (s.cfg.adapters = {}))).toMatch(/isn't connected/);
+    expect(await why((s) => Object.assign(s.store, { heldReason: async () => "daily cap 1 reached on 2026-11-19; post held" }))).toBe("it was held: daily cap 1 reached on 2026-11-19; post held.");
+    expect(await why((s) => Object.assign(s.store, { heldReason: async () => Promise.reject(new Error("db")) }))).toMatch(/server wasn't running/);
+  });
 
   it("59 min late → sent (instagram fires at once)", async () => {
     const { store, fake, cfg, handed } = setup("instagram");

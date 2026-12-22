@@ -343,8 +343,7 @@ describe("job registration", () => {
 
   it("by default exactly the approved kinds are pushable; every other declared kind is page-only", () => {
     const pushable = ALERT_KINDS.filter((k) => isPushable({ kind: k, created_at: NOW, pushed_at: null, acknowledged_at: null }, cfg(), NOW));
-    expect(new Set(pushable)).toEqual(new Set(["engagement-kill", "unknown-outcome", "final-failure", "token-health", "auth", "ready-for-approval", "reply-ready", "auto-scheduled", "batch-ready", "trial-reels-ready", "duplicate-held", "review-waiting"]));
-    expect(ALERT_KINDS).toContain("missed-slot"); // F18: declared, page-only
+    expect(new Set(pushable)).toEqual(new Set(["engagement-kill", "unknown-outcome", "final-failure", "token-health", "auth", "ready-for-approval", "reply-ready", "auto-scheduled", "batch-ready", "trial-reels-ready", "duplicate-held", "review-waiting", "missed-slot", "edit-ready"]));
     expect(ALERT_KINDS).toContain("drafts-rolled"); // F30: declared, page-only (an hourly job must not buzz the phone)
     // 2026-12-08: the review nudge pushes, but only once a day and mid-morning (review-nudge.ts), never from the 03:30 top-up.
   });
@@ -366,6 +365,21 @@ describe("reply-ready payload (run 4)", () => {
     const mixed = buildPayload([{ kind: "reply-ready", platform: "instagram", message: "a", comment_id: ID }, { kind: "auth", platform: "web", message: "secret" }]);
     expect(Object.keys(mixed).sort()).toEqual(["count", "kinds", "sources", "url"]);
     expect(mixed.url).toBe("/app/alerts");
+  });
+});
+
+describe("edit-ready and missed-slot payloads (2026-12-22)", () => {
+  it("a finished edit opens Review and names it; mixed with anything else there is no text", () => {
+    const one = { kind: "edit-ready" as const, platform: "all" as const, message: "“Slow and heavy” is in Review." };
+    expect(buildPayload([one])).toEqual({ count: 1, kinds: ["edit-ready"], sources: ["all"], url: "/app/review", body: "“Slow and heavy” is in Review." });
+    expect(buildPayload([one, { ...one, message: "A new edit is in Review." }]).body).toBe("“Slow and heavy” is in Review. · A new edit is in Review.");
+    expect(buildPayload([one, { kind: "auth", platform: "web", message: "x" }])).toMatchObject({ url: "/app/alerts" });
+    expect(buildPayload([one, { kind: "auth", platform: "web", message: "x" }]).body).toBeUndefined();
+  });
+  it("a missed post says why, each different reason once", () => {
+    const m = (platform: "instagram" | "tiktok", why: string) => ({ kind: "missed-slot" as const, platform, message: `post missed its time (${platform}, 8:59 AM 2099-01-01): ${why}` });
+    expect(buildPayload([m("instagram", "the server was off."), m("instagram", "the server was off."), m("tiktok", "not connected.")])).toMatchObject({ count: 3, url: "/app/alerts", body: "Instagram: the server was off. TikTok: not connected." });
+    expect(buildPayload([{ kind: "missed-slot", platform: "tiktok", message: "post missed its time (tiktok, 1); move it in the calendar" }]).body).toBeUndefined();
   });
 });
 

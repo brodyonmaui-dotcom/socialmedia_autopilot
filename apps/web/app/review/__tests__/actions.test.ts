@@ -136,7 +136,7 @@ describe("review actions", () => {
   });
 
   it("redo with feedback: refuses too-long text and videos that can't be redone; a crash is a fixed message", async () => {
-    expect(await actions.redoWithFeedbackAction(ID, { feedback: "x".repeat(501) })).toMatchObject({ ok: false, error: expect.stringMatching(/500/) });
+    expect(await actions.redoWithFeedbackAction(ID, { feedback: "x".repeat(2001) })).toMatchObject({ ok: false, error: expect.stringMatching(/2000/) });
     expect(await actions.redoWithFeedbackAction("nope", {})).toMatchObject({ ok: false });
     m.feedbackContext.mockResolvedValue({ ok: false, error: "Only auto edits can be redone. Open it in Studio instead." });
     expect(await actions.redoWithFeedbackAction(ID, { feedback: "faster" })).toEqual({ ok: false, error: "Only auto edits can be redone. Open it in Studio instead." });

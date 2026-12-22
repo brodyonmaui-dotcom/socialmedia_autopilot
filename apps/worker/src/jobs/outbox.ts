@@ -277,15 +277,20 @@ export class PgOutboxStore implements OutboxStore {
     return (rows[0]?.n as number | undefined) ?? 0;
   }
 
+  async heldReason(postId: string): Promise<string | null> {
+    const { rows } = await this.pool.query(`select message from alerts where batch_item_id = $1 and kind in ('cap-breach', 'duplicate-held') order by created_at desc limit 1`, [postId]);
+    return (rows[0]?.message as string | undefined) ?? null;
+  }
+
   async recordAlert(alert: OutboxAlert): Promise<boolean> {
-    // Audit #2: a missed-slot alert carries the missed time in its message. After a manual Move, a NEW miss (different
+    // Audit #2: a missed-slot alert carries the missed time in its message (up to the ")"; the reason after it may change). After a manual Move, a NEW miss (different
     // message) reopens the acknowledged row so the creator hears about it; the same miss, once acknowledged, stays
     // closed; an open one is left alone. Other kinds keep one alert per (kind, item). Never a DELETE.
     const onConflict =
       alert.kind === "missed-slot"
         ? `on conflict (kind, batch_item_id) do update set acknowledged_at = null, acknowledged_session = null, message = excluded.message,
              created_at = excluded.created_at, pushed_at = null
-           where alerts.acknowledged_at is not null and alerts.message is distinct from excluded.message`
+           where alerts.acknowledged_at is not null and split_part(alerts.message, ')', 1) is distinct from split_part(excluded.message, ')', 1)`
         : `on conflict (kind, batch_item_id) do nothing`;
     const { rows } = await this.pool.query(
       `insert into alerts (kind, batch_item_id, platform, message, created_at) values ($1, $2, $3, $4, $5)

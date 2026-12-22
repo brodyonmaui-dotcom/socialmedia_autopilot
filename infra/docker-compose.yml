@@ -24,6 +24,19 @@ services:
     env_file: ../.env
     depends_on: { db: { condition: service_healthy } }
 
+  # Dictation in Review (docs/runbooks/dictation.md): turns a short recording into text on this server. No keys, no
+  # published port, nothing kept. The memory limit means a bad run ends this container, never the app.
+  speech:
+    build:
+      context: ..
+      dockerfile: apps/speech/Dockerfile
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 900m
+
   worker:
     build:
       context: ..

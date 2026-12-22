@@ -1,7 +1,7 @@
 // Pure view logic for the /alerts page (app/alerts). No DB, no React. Tested in __tests__/view.test.ts.
 // Labels come from queries.ts (read only); this module only arranges them.
 import { KIND_ORDER, kindLabel, sourceLabel, type AlertState } from "./queries.js";
-import { PUSH_KINDS_DEFAULT, TIKTOK_REFUSED_LATER, localClock12, type AlertKind } from "@autopilot/core";
+import { MISSED_REASON_MARK, PUSH_KINDS_DEFAULT, TIKTOK_REFUSED_LATER, localClock12, type AlertKind } from "@autopilot/core";
 import { batchRedirect } from "../calendar/model.js";
 import type { AlertView } from "./queries.js";
 
@@ -180,11 +180,13 @@ export function describeAlert(a: AlertView, _now: Date, timeZone: string, extra:
       if (a.batchItemId && extra.proposedAt) {
         actions.push({ kind: "reschedule", label: `Auto-schedule at nearest slot (${dayClock12(extra.proposedAt, timeZone)})`, itemId: a.batchItemId, returnTo: "/notifications" });
       }
+      const cut = a.message.indexOf(MISSED_REASON_MARK);
+      const reason = cut < 0 ? "" : msg.slice(cut + MISSED_REASON_MARK.length); // older alerts have none
       const due = a.scheduledFor ? `was due ${dayClock12(a.scheduledFor, timeZone)}` : "is past its time";
       return {
         title: `A ${post} missed its time`,
         body: a.itemTitle ? `${a.itemTitle} ${due}` : `The post ${due}`,
-        why: "Held so late posts don't go out in a burst.",
+        why: `${reason ? `Why: ${reason} ` : ""}It was held so late posts don't go out in a burst.`,
         actions: [...actions, ...calendar],
       };
     }
@@ -245,6 +247,8 @@ export function describeAlert(a: AlertView, _now: Date, timeZone: string, extra:
       return { title: "An approved render was scheduled", body: msg, actions: calendar };
     case "batch-ready":
       return { title: "Next week's drafts are ready for captions", body: msg, actions: calendar };
+    case "edit-ready":
+      return { title: "A new edit is ready", body: msg, why: "Watch it, then approve it or tap Redo and say what to change.", actions: [{ kind: "link", label: "Open Review", href: "/review" }] };
     case "review-waiting": {
       const none = /^No new edits/.test(a.message); // the worker's review-nudge.ts writes both cases under this kind
       return {

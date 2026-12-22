@@ -5,13 +5,14 @@
 //   pnpm -s editor get <id…> | get-sound <id…>
 //   pnpm -s editor look <id|file> [--from 0] [--to 20] [--every 1]     contact sheet with times
 //   pnpm -s editor hear <id> [--from 600 --to 690]                     speech; a long take: phrases, then words of a part
+//   pnpm -s editor captions <plan.json>                                writes the spoken words into the plan, to proofread
 //   pnpm -s editor check|render|submit <plan.json> · status <editId>
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { checkCloudEdit, CLOUD_FORMATS, isCloudTemplate, isCloudVideoType, outputDuration, parseEdl, parseSilenceSegments, runEdl, runQa, SILENCE_DB, SILENCE_MIN_S, studioFontFor, studioFonts, type Edl } from "../../packages/media/src/index.js";
 import { api, download, get, uploadEdit } from "./api.js";
-import { formatWords, phrases, type Words } from "./speech.js";
+import { captionWords, formatWords, phrases, type Words } from "./speech.js";
 import { cutPiece, DOWNLOAD_MAX_BYTES, localSource, LONG_S, measurePeak, pictureFilter, pool, remoteSize, remoteSource, sceneTimes, sh, sourceInfo, type Source, type SourceInfo } from "./source.js";
 
 const ROOT = resolve("logs/editor");
@@ -48,8 +49,11 @@ export interface Plan {
   gamma?: Record<string, number>;
   /** Wide footage: where the speaker is, 0 (left) to 1 (right). One number, or one per cut (null = the middle). */
   focus?: number | Array<number | null>;
+  /** Set by `captions`: the cuts its words belong to. */
+  captionsFor?: string;
   edl: unknown;
 }
+const cutsOf = (edl: Edl) => edl.clips.map((c) => `${c.inS}-${c.outS}`).join(" ");
 function readPlan(file: string): { plan: Plan; edl: Edl } {
   const plan = JSON.parse(readFileSync(file, "utf8")) as Plan;
   const p = parseEdl(plan.edl);
@@ -146,7 +150,7 @@ async function pauses(id: string, from: number, to: number): Promise<Array<{ sta
 
 const focusOf = (plan: Plan, i: number) => (Array.isArray(plan.focus) ? plan.focus[i] : plan.focus) ?? null;
 /** Bench-only fields never leave this machine. */
-const forServer = (plan: Plan) => ({ ...plan, gamma: undefined, focus: undefined });
+const forServer = (plan: Plan) => ({ ...plan, gamma: undefined, focus: undefined, captionsFor: undefined });
 
 async function localReport(plan: Plan, edl: Edl) {
   if (!isCloudTemplate(plan.template) || !isCloudVideoType(plan.videoType)) throw new Error(`template: ${Object.keys(CLOUD_FORMATS).join(", ")} · videoType: workout, physique, yap, trading`);
@@ -154,6 +158,7 @@ async function localReport(plan: Plan, edl: Edl) {
   for (const id of new Set(edl.clips.map((c) => c.mediaId))) durations.set(id, (await openClip(id)).info.durationS);
   const r = checkCloudEdit({ template: plan.template, videoType: plan.videoType, edl }, durations);
   if (Array.isArray(plan.focus) && plan.focus.length !== edl.clips.length) r.errors.push(`focus needs one value per cut: ${edl.clips.length}, not ${plan.focus.length}.`);
+  if (edl.captions && plan.captionsFor !== cutsOf(edl)) r.errors.push("The cuts changed after the captions were made. Run: editor captions <plan>.");
   const f = plan.focus == null ? [] : [plan.focus].flat();
   if (f.some((x) => x != null && !(x >= 0 && x <= 1))) r.errors.push("focus goes from 0 (left) to 1 (right).");
   return r;
@@ -216,9 +221,21 @@ export async function main(argv: string[]): Promise<void> {
     if (!close) return say(`${words.length} phrases of ${Math.round(info.durationS / 60)} min. Times of the words: hear ${id} --from <s> --to <s>`);
     return say(`silences: ${(await pauses(id, from, to)).map((x) => `${x.start.toFixed(2)}-${x.end.toFixed(2)}`).join(" ") || "none"}`);
   }
+  if (cmd === "captions") {
+    const { plan, edl } = readPlan(pos[0] ?? "");
+    if (plan.template !== "talking") throw new Error("Captions are for talking videos.");
+    const words = captionWords(await hear(edl.clips[0]!.mediaId), edl.clips);
+    if (!words.length) throw new Error("No words were heard in these cuts.");
+    const raw = plan.edl as Record<string, unknown>;
+    const y = (raw.captions as { y?: number } | undefined)?.y;
+    // One word per line, so a misheard one is easy to correct in the file.
+    const next = { ...plan, captionsFor: cutsOf(edl), edl: { ...raw, captions: { ...(y != null ? { y } : {}), words: "WORDS" } } };
+    writeFileSync(pos[0]!, `${JSON.stringify(next, null, 1).replace('"WORDS"', () => `[\n${words.map((w) => `    ${JSON.stringify(w)}`).join(",\n")}\n   ]`)}\n`);
+    return say(`${words.length} words written into ${pos[0]}. Read them, correct what was misheard:\n${words.map((w) => w[0]).join(" ")}`);
+  }
   if (cmd === "status") return say(JSON.stringify(await get(`/edits/${pos[0]}`)));
   const file = pos[0];
-  if (!file || !["check", "render", "submit"].includes(cmd)) throw new Error("editor state|clips|sounds|get|get-sound|look|hear|check|render|submit|status");
+  if (!file || !["check", "render", "submit"].includes(cmd)) throw new Error("editor state|clips|sounds|get|get-sound|look|hear|captions|check|render|submit|status");
   if (cmd === "check") {
     const { edl } = await check(file);
     return say(`ok: ${outputDuration(edl)}s, ${edl.clips.length} cuts, ${edl.texts.length} texts`);

@@ -15,7 +15,7 @@ export function toggleChip(list: readonly FeedbackChipId[], id: FeedbackChipId):
   return REDO_CHIPS.map((c) => c.id).filter((c) => (c === id ? on : list.includes(c)));
 }
 
-/** "120/500" under the box; null until something is typed. */
+/** "120/2000" under the box; null until something is typed. */
 export function charCount(text: string): string | null {
   const n = [...text].length;
   return n ? `${n}/${REDO_MAX_CHARS}` : null;

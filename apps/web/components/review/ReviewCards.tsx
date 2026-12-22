@@ -72,10 +72,12 @@ export function ReviewCardView({ card }: { card: ReviewCard }) {
           {item.template !== "montage" ? <Badge tone="neutral">{typeName(item.videoType)}</Badge> : null}
           {len ? <span className="ds-num text-[14px] text-ds-muted">{len}</span> : null}
           <span className="text-[14px] text-ds-muted">· {item.sourceIds.length === 1 ? "1 clip" : `${item.sourceIds.length} clips`}</span>
+          {card.version ? <Badge tone="neutral">{card.version}</Badge> : null}
           {item.cloud ? <Badge tone="accent">Made by Claude</Badge> : null}
           {state ? <Badge tone={state.tone}>{state.label}</Badge> : null}
         </header>
         {item.cloud?.note ? <p className="text-[14px] text-ds-muted">{item.cloud.note}</p> : null}
+        {card.version ? <p className="text-[14px] text-ds-muted">Same video, different words on screen. Put each version on a different platform, or discard the one you like less.</p> : null}
         {lines.length ? (
           <ul aria-label="What this edit shows" className="flex flex-col gap-0.5 text-[14px] text-ds-muted">
             {lines.map((l, i) => (

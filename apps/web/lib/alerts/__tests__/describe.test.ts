@@ -88,7 +88,9 @@ describe("describeAlert", () => {
     const d = describeAlert(view({ kind: "missed-slot" }), NOW, TZ, { proposedAt: "2099-01-09T09:30:00.000Z" });
     expect(d.title).toBe("A YouTube post missed its time");
     expect(d.body).toBe("Day 10: the long climb was due Thu 8:00 AM");
-    expect(d.why).toBe("Held so late posts don't go out in a burst.");
+    expect(d.why).toBe("It was held so late posts don't go out in a burst.");
+    const said = describeAlert(view({ kind: "missed-slot", message: "post missed its time (youtube, 8:00 AM 2099-01-08): this platform isn't connected on the server right now." }), NOW, TZ);
+    expect(said.why).toBe("Why: this platform isn't connected on the server right now. It was held so late posts don't go out in a burst.");
     expect(d.actions[0]).toEqual({
       kind: "reschedule",
       label: "Auto-schedule at nearest slot (Fri 9:30 AM)",
@@ -101,6 +103,11 @@ describe("describeAlert", () => {
   it("missed-slot without a free slot offers only the calendar", () => {
     const d = describeAlert(view({ kind: "missed-slot" }), NOW, TZ);
     expect(d.actions.map((a) => a.kind)).toEqual(["link"]);
+  });
+
+  it("edit-ready: the video and a link to Review", () => {
+    const d = describeAlert(view({ kind: "edit-ready", source: "all", platform: null, message: "“Slow and heavy” is in Review." }), NOW, TZ);
+    expect([d.title, d.body, d.actions]).toEqual(["A new edit is ready", "“Slow and heavy” is in Review.", [{ kind: "link", label: "Open Review", href: "/review" }]]);
   });
 
   it("ready-for-approval: Approve + calendar", () => {

@@ -10,11 +10,11 @@ const { RedoSheet } = await import("../RedoSheet.js");
 const { LearnedPanel } = await import("../../styles/LearnedPanel.js");
 
 describe("F31 render smoke (server markup)", () => {
-  it("Redo opens a sheet: the question, a 500-character box, the eight chips, Remember on by default", () => {
+  it("Redo opens a sheet: the question, a 2,000-character box, the eight chips, Remember on by default", () => {
     const html = renderToStaticMarkup(h(RedoSheet, { mediaId: "c0000000-0000-4000-8000-000000000001", onDone: () => {} }));
     expect(html).toContain(">Redo</button>");
     expect(html).toContain("What should be different?");
-    expect(html).toContain('maxLength="500"');
+    expect(html).toContain('maxLength="2000"');
     for (const label of ["Show actual reps", "Less walking between machines", "Faster cuts", "Slower cuts", "No text", "Different song", "Shorter", "Longer"]) expect(html).toContain(label);
     expect(html.match(/aria-pressed="false"/g)?.length).toBe(8);
     expect(html).toContain("Remember this for future edits");

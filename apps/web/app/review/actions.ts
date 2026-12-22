@@ -16,6 +16,7 @@ import {
   type AutoPickPreview,
 } from "@autopilot/media/src/auto-edit-store.js";
 import { requestCloudRedo } from "@autopilot/media/src/cloud-edits.js";
+import { closeEditAlerts } from "@autopilot/media/src/edit-alerts.js";
 import { chipLabel, isFeedbackChip } from "@autopilot/media/src/feedback.js";
 import type { EditTemplate } from "@autopilot/media/src/template-settings.js";
 import { blocklistFromEnv, interpretFeedback } from "@autopilot/research";
@@ -48,6 +49,11 @@ const refresh = () => {
   revalidatePath("/library");
   revalidatePath("/", "layout");
 };
+/** After a decision on a video: its "New edit ready" alert is done. Never lets a hiccup there spoil the decision. */
+const decided = async (pool: Pool) => {
+  await closeEditAlerts(pool).catch((err: unknown) => console.error(`review: closing the edit alert failed: ${(err as Error).name}`));
+  refresh();
+};
 
 export async function approveReviewAction(fd: FormData): Promise<Result<{ note: string }>> {
   const session = await requireSession();
@@ -75,7 +81,7 @@ export async function approveReviewAction(fd: FormData): Promise<Result<{ note: 
     });
     // Nothing got onto the calendar: an approved video nobody scheduled would just disappear from here.
     if (r.scheduled === 0 && r.stayed.length === 0 && (await backToReview(pool, input.mediaId))) return { ok: false, error: `${scheduleNote(r, true)}. It's still in Review.` };
-    refresh();
+    await decided(pool);
     return { ok: true, note: scheduleNote(r, true) };
   } catch (err) {
     console.error(`review approve failed: ${(err as Error).name}`);
@@ -103,7 +109,7 @@ export async function redoReviewAction(mediaId: string): Promise<Result<{ id: st
   try {
     const cloud = await requestCloudRedo(getPool(), mediaId, { feedback: "", chips: [], chipLabels: [], remember: false });
     const r = cloud ?? (await redoAutoEdit(getPool(), mediaId));
-    refresh();
+    await decided(getPool());
     return r.ok ? { ok: true, id: r.id } : { ok: false, error: r.error };
   } catch (err) {
     console.error(`review redo failed: ${(err as Error).name}`);
@@ -112,7 +118,7 @@ export async function redoReviewAction(mediaId: string): Promise<Result<{ id: st
 }
 
 /**
- * F31 Redo with feedback: the words (≤ 500 characters) and chips are read (Haiku when ANTHROPIC_API_KEY is set,
+ * F31 Redo with feedback: the words (≤ 2,000 characters) and chips are read (Haiku when ANTHROPIC_API_KEY is set,
  * else keywords; on any AI failure only the chips), then the redo is queued with them. "Remember" (default on) also
  * saves the changes to the type, with the settings audit. The new edit lands in Review like every other.
  */
@@ -126,7 +132,7 @@ export async function redoWithFeedbackAction(mediaId: string, input: { feedback?
     // A video Claude made: the words wait for its next session (no AI reading here, Claude reads them itself).
     const cloud = await requestCloudRedo(pool, mediaId, { feedback: fb.feedback, chips: fb.chips, chipLabels: fb.chips.filter(isFeedbackChip).map(chipLabel), remember: input?.remember !== false });
     if (cloud) {
-      refresh();
+      await decided(pool);
       return cloud.ok ? { ok: true, id: cloud.id, note: cloudRedoNote(cloud) } : { ok: false, error: cloud.error };
     }
     const ctx = await feedbackContext(pool, mediaId);
@@ -139,7 +145,7 @@ export async function redoWithFeedbackAction(mediaId: string, input: { feedback?
           )
         : null;
     const r = await redoWithFeedback(pool, { mediaId, feedback: fb.feedback, chips: fb.chips, interpretation: interp, remember: input?.remember !== false });
-    refresh();
+    await decided(pool);
     if (!r.ok) return { ok: false, error: r.error };
     const notes = [...(interp?.skipped ?? []), ...(interp?.reason ? [interp.reason] : [])];
     return { ok: true, id: r.id, note: redoNote({ existing: r.existing, remembered: r.remembered, summary: r.summary, notes }) };
@@ -154,7 +160,7 @@ export async function discardReviewAction(mediaId: string): Promise<Result> {
   if (!isUuid(mediaId)) return { ok: false, error: "That video wasn't found." };
   try {
     const r = await discardAutoEdit(getPool(), mediaId);
-    refresh();
+    await decided(getPool());
     return r.ok ? { ok: true } : { ok: false, error: r.error };
   } catch (err) {
     console.error(`review discard failed: ${(err as Error).name}`);
