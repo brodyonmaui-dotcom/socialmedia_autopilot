@@ -114,7 +114,20 @@ describe("uploads from disk to S3", () => {
     await expect(storage().upload("library/x.mp4", bigFile("bad.mp4", MULTIPART_FROM_BYTES + MIB), "video/mp4")).rejects.toMatchObject({ name: "AccessDenied" });
     expect(calls.at(-1)).toBe("abort");
     expect(calls.some((c) => c.startsWith("complete"))).toBe(false);
-    expect(calls.filter((c) => c.startsWith("part")).length).toBeLessThan(7); // the lanes stopped
+  });
+
+  it("after a refused part no lane starts another one", async () => {
+    const started: number[] = [];
+    // The refusal comes at once and the others take a moment, so what starts afterwards doesn't hang on the machine's speed.
+    const uploadPart = async (_k: string, _u: string, n: number) => {
+      started.push(n);
+      if (n === 2) throw new Error("refused");
+      await new Promise((r) => setTimeout(r, 200));
+      return `e${n}`;
+    };
+    const s = { createMultipart: async () => "u", uploadPart, completeMultipart: async () => {}, abortMultipart: async () => {} };
+    await expect(uploadFileInParts(s, "k", bigFile("lanes.mp4", FILE_PART_BYTES * 8), "video/mp4")).rejects.toThrow("refused");
+    expect(started.length).toBeLessThanOrEqual(4);
   });
 
   it("a small file is still one PUT", async () => {
