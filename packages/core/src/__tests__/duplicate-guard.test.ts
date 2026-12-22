@@ -147,6 +147,30 @@ describe("editSecondsOf (≥ 3 s of new edits = derived)", () => {
   });
 });
 
+describe("auto edits of one take (the app's and Claude's)", () => {
+  const cut = (mediaId: string, inS: number, outS: number) => ({ mediaId, inS, outS });
+  const ix = buildVideoIndex([
+    row("take", { durationS: 60 }),
+    row("e1", { derivedFrom: "take", newEdits: true, cuts: [cut("take", 2, 12)] }),
+    row("e2", { derivedFrom: "take", newEdits: true, cuts: [cut("take", 30, 40)] }),
+    row("e1-redo", { derivedFrom: "take", newEdits: true, cuts: [cut("take", 3, 11)] }),
+    row("half", { derivedFrom: "take", newEdits: true, cuts: [cut("take", 8, 14), cut("take", 45, 51)] }),
+  ]);
+
+  it("different parts of the take are derived footage; mostly the same part is the same video", () => {
+    expect(videoRelation(ix, "e1", "e2")).toEqual({ relation: "derived", why: "lineage" });
+    expect(videoRelation(ix, "e1", "half")).toEqual({ relation: "derived", why: "lineage" }); // 4 of 10 s shared
+    expect(videoRelation(ix, "e1", "e1-redo")).toEqual({ relation: "same", why: "lineage" });
+    expect(videoRelation(ix, "e1-redo", "e1")).toEqual({ relation: "same", why: "lineage" });
+  });
+
+  it("the EDL's cut seconds count as new edits, like Studio's; a whole clip untouched does not", () => {
+    const edl = (inS: number, outS: number) => ({ clips: [{ mediaId: "take", inS, outS, speed: 1 }], texts: [], sound: null });
+    expect(editSecondsOf({ kind: "auto", params: edl(2, 12), sourceDurationS: 60, outputDurationS: 10 })).toBe(50);
+    expect(editSecondsOf({ kind: "auto", params: edl(0, 60), sourceDurationS: 60, outputDurationS: 60 })).toBe(0);
+  });
+});
+
 describe("classifyVideoUse (the 90-day rule)", () => {
   const NOW = new Date("2026-11-28T12:00:00.000Z");
   const T = { id: "t", mediaId: "m", platform: "instagram" as const, scheduledFor: "2026-12-01T18:00:00.000Z" };

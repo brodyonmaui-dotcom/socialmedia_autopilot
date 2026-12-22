@@ -71,6 +71,11 @@ export function parseTikTokCommentKey(key: string): { postId: string; topId: str
   return replyId ? { postId, topId, replyId } : { postId, topId };
 }
 
+/** What a poll says while Zernio serves no comments for this connection. */
+export const TIKTOK_COMMENTS_UNAVAILABLE = "Zernio can't read comments with this TikTok connection; reconnect TikTok through the Business app in Zernio";
+/** While unavailable, Zernio is asked again this often (so a reconnect is noticed without a restart). */
+const UNAVAILABLE_RECHECK_MS = 3_600_000;
+
 /** Zernio's comment lists are cached up to 10 min, so a late comment can carry an older createdTime. */
 const LAG_MS = 15 * 60_000;
 const PAGE = 50;
@@ -91,7 +96,8 @@ function errText(body: ZernioError): string {
 /**
  * TikTok comments through Zernio's Comments API (docs.zernio.com/products/comments, research.md 2026-11-22).
  * Only Business-app connections are served; otherwise Zernio answers 400 PLATFORM_LIMITATION (or lists the
- * account under meta.accountsSkipped) and the source logs one line and returns nothing from then on.
+ * account under meta.accountsSkipped): the source logs one line, polls come back `unavailable` (never a good poll),
+ * and Zernio is asked again once an hour.
  * Never hides, likes or deletes. reply() runs only through the send gate (live mode or the creator's Approve).
  *
  * Ids (verified 2026-11-25 against docs.zernio.com, research.md "Zernio comment ids"): the postId for
@@ -124,11 +130,12 @@ export function createTikTokCommentSource(cfg?: TikTokCommentsConfig): CommentSo
   const maxPosts = cfg.maxPosts ?? 10;
   const log = cfg.log ?? console.log;
   const acct = encodeURIComponent(cfg.accountId);
-  let unavailable = false;
+  let unavailableAt: number | null = null; // the last check that found it unavailable
 
+  const nothing = (cursor: unknown) => ({ comments: [], cursor, unavailable: TIKTOK_COMMENTS_UNAVAILABLE });
   const markUnavailable = (why: string) => {
-    if (!unavailable) log(`[engage] tiktok comments: source unavailable (${why}); connect TikTok through the Business app in Zernio`);
-    unavailable = true;
+    if (unavailableAt === null) log(`[engage] tiktok comments: source unavailable (${why}); connect TikTok through the Business app in Zernio`);
+    unavailableAt = Date.now();
   };
 
   function fail(what: string, status: number, body: ZernioError): never {
@@ -196,15 +203,16 @@ export function createTikTokCommentSource(cfg?: TikTokCommentsConfig): CommentSo
     return out.length ? out : inline;
   }
 
-  async function fetchRecentInner(cursor: unknown, signal?: AbortSignal): Promise<{ comments: InboundComment[]; cursor: unknown }> {
+  async function fetchRecentInner(cursor: unknown, signal?: AbortSignal): ReturnType<CommentSource["fetchRecent"]> {
     const since = commentCursorSince(cursor);
     const sinceMs = since ? Date.parse(since) - LAG_MS : -Infinity;
     // verified 2026-11-22 docs/research.md "TikTok comments via Zernio": newest posts with comments first.
     const posts = await call<ZernioCommentedPosts>("comments.list", `${base}/inbox/comments?platform=tiktok&accountId=${acct}&limit=${maxPosts}&view=summary`, {}, signal);
     if (JSON.stringify(posts.meta?.accountsSkipped ?? []).includes(cfg!.accountId)) {
       markUnavailable("account skipped: not a Business-app connection");
-      return { comments: [], cursor };
+      return nothing(cursor);
     }
+    unavailableAt = null;
     const comments: InboundComment[] = [];
     let newest = since;
     for (const p of (posts.data ?? []).slice(0, maxPosts)) {
@@ -227,13 +235,13 @@ export function createTikTokCommentSource(cfg?: TikTokCommentsConfig): CommentSo
     platform: "tiktok",
 
     async fetchRecent(cursor, opts = {}) {
-      if (unavailable) return { comments: [], cursor };
+      if (unavailableAt !== null && Date.now() - unavailableAt < UNAVAILABLE_RECHECK_MS) return nothing(cursor);
       try {
         return await fetchRecentInner(cursor, opts.signal);
       } catch (err) {
         if (err instanceof NonRetryableError && /PLATFORM_LIMITATION/.test(err.message)) {
           markUnavailable("PLATFORM_LIMITATION");
-          return { comments: [], cursor };
+          return nothing(cursor);
         }
         throw err;
       }

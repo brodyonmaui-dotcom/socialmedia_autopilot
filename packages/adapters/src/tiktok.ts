@@ -15,6 +15,7 @@ interface ZernioPlatformResult {
   platformPostId?: string;
   platformPostUrl?: string;
   reason?: string;
+  errorMessage?: string;
   error?: string;
 }
 export interface ZernioPostResponse {
@@ -86,7 +87,7 @@ export function createTikTokAdapter(cfg: TikTokAdapterConfig): PlatformAdapter {
 
       const plat = r.body.post?.platforms?.[0] ?? r.body.platforms?.[0];
       if (!plat || plat.status === "failed") {
-        const msg = `tiktok (zernio) platform rejected: ${plat?.reason ?? plat?.error ?? "unknown reason"}`;
+        const msg = `tiktok (zernio) platform rejected: ${plat?.errorMessage ?? plat?.reason ?? plat?.error ?? "unknown reason"}`;
         if (PERMANENT.some((p) => p.test(msg))) throw new NonRetryableError(msg);
         throw new PlatformRequestError("tiktok", r.status, r.body, msg);
       }

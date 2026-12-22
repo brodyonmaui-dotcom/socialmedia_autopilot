@@ -35,7 +35,8 @@ export interface InboundComment {
 
 export interface CommentSource {
   platform: EngagementPlatform;
-  fetchRecent(cursor: unknown, opts?: { signal?: AbortSignal }): Promise<{ comments: InboundComment[]; cursor: unknown }>;
+  /** `unavailable`: nothing could be read and why (plain words). Not a good poll, although it didn't throw. */
+  fetchRecent(cursor: unknown, opts?: { signal?: AbortSignal }): Promise<{ comments: InboundComment[]; cursor: unknown; unavailable?: string }>;
   /** Re-read one comment with its thread (null if gone). Used before any retry. */
   fetchThread(platformCommentId: string, opts?: { signal?: AbortSignal }): Promise<InboundComment | null>;
   reply?(platformCommentId: string, text: string, opts: { signal?: AbortSignal; idempotencyKey: string }): Promise<{ platformReplyId: string }>;

@@ -1,0 +1,101 @@
+{
+  "date": "2026-12-22",
+  "startedAt": "2026-12-22T06:45:00Z",
+  "session": "cloud · socialmedia-editor (his ask: work through the night on what needs no approval)",
+  "goal": "Claude edits, he approves, the app posts. New direction from him: more talking (yaps, long recordings, podcasts with a friend), fewer physique videos.",
+  "plan": [
+    {
+      "id": 1,
+      "what": "Three test edits in Review (push day, bicep finisher, limiting beliefs)",
+      "who": "lead",
+      "status": "done"
+    },
+    {
+      "id": 2,
+      "what": "Loudness bug, dark clips, repeatable renders",
+      "who": "lead",
+      "status": "done"
+    },
+    {
+      "id": 3,
+      "what": "Bench for long recordings: read parts straight from storage, HDR to normal, crop to the speaker, long transcripts",
+      "who": "lead",
+      "status": "done"
+    },
+    {
+      "id": 4,
+      "what": "Server for long recordings: 12 GB uploads, multipart, disk check, many shorts from one recording",
+      "who": "implementer",
+      "status": "done"
+    },
+    {
+      "id": 5,
+      "what": "Prove Approve to Posted end to end; every silent stop gets an alert",
+      "who": "general agent",
+      "status": "done"
+    },
+    {
+      "id": 6,
+      "what": "Hunt for other swallowed failures; fix the proven ones",
+      "who": "explore agent, lead fixes",
+      "status": "done"
+    },
+    {
+      "id": 7,
+      "what": "Direction into the style guide, skill and voice docs",
+      "who": "lead",
+      "status": "done"
+    },
+    {
+      "id": 8,
+      "what": "Tidy his session list",
+      "who": "lead",
+      "status": "done"
+    },
+    {
+      "id": 9,
+      "what": "Merge the parts, full tests, simulate-week, push the branch (no PR without his ask)",
+      "who": "lead",
+      "status": "done"
+    },
+    {
+      "id": 10,
+      "what": "Morning report: where we are, first thing to do, how to work together",
+      "who": "lead",
+      "status": "done"
+    }
+  ],
+  "notTonight": [
+    "approving, scheduling or posting anything",
+    "server changes or deploys",
+    "a nightly schedule before he has judged the three edits",
+    "more edits before his verdict"
+  ],
+  "needsAttention": [
+    "Watch the three edits in Review: approve, or Redo with a few words. Nothing has been scheduled since 2026-11-12, so nothing posts until something is approved",
+    "OK the pull request and the deploy (no migration). A 12 GB file needs about 28 GB free on the server; an hour in 1080p about 8 GB",
+    "Decide: words on screen in talking videos (off since 2026-11-29)",
+    "Decide: phone push for a missed post, a broken server setting and a reached daily cap (page-only today; PUSH_KINDS_DEFAULT in packages/core/src/types.ts)",
+    "Confirm the friend is fine with being in shorts before the first podcast"
+  ],
+  "decisions": [
+    "Length (over 10 min), not the raw/final label, makes a recording a long take",
+    "The stranded 03:30 top-up commit on claude/bold-albattani-qpr26b was left out: it would bring the old in-app editor back",
+    "The 150 'ready' videos are mostly single gym sets, not finished posts: they weren't turned into edits"
+  ],
+  "blocked": [],
+  "endedAt": "2026-12-22T07:15:00Z",
+  "results": [
+    "Long recordings: 12 GB uploads (multipart, disk check first), the bench reads them from storage without downloading, HDR to normal, crop to the speaker per cut, transcript in parts, many shorts from one recording whether filed as raw or final",
+    "Approve to posted proven with a db test: once per platform, no doubles. Five silent stops fixed (branch commits dbca1df, 59cb0ea, cddc6bd)",
+    "TikTok is looked up after its time (up to 49 h); a later refusal alerts. Comments not read for 6 h alert. Storage hiccups no longer mark clips unreadable for good. The review nudge says the real reason",
+    "Style guide and skill: talking first, rules for shorts from long recordings"
+  ],
+  "tests": "typecheck ok; 344 test files ok (one ffmpeg test hit its 5 s limit when three runs shared the machine; passes alone, limit raised); web build ok; simulate-week 0 double posts; leak check ok",
+  "left": [
+    "A comment the AI couldn't triage (API error) stays flagged for good: retrying changes reply behaviour, so it needs his OK (packages/engagement/src/triage-anthropic.ts:137)",
+    "A worker restart in the middle of a big file means uploading it again",
+    "Real storage with a file near 12 GB, and TikTok's look-up against the live account, are untested",
+    "Rebuilding a Claude edit in Studio loses the light, crop and HDR fixes"
+  ]
+}

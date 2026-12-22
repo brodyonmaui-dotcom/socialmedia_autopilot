@@ -257,6 +257,26 @@ describe.skipIf(!HAS_FFMPEG || !HAS_FONT)("runEdl (real ffmpeg)", () => {
     if (r.code !== 0) throw new Error(r.stderr.slice(-300));
   };
 
+  // Until 2026-12-22 the measuring pass had no [a_cat] and always failed, so every edit kept its raw loudness.
+  it("a quiet edit comes out at normal loudness: one clip, several clips, with and without a sound", async () => {
+    const quiet = join(dir, "quiet.mp4");
+    const bed = join(dir, "bed.m4a");
+    await ff(["-f", "lavfi", "-i", "testsrc2=s=180x320:r=30:d=8", "-f", "lavfi", "-i", "anoisesrc=c=pink:a=0.02:d=8:r=48000", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", quiet]);
+    await ff(["-f", "lavfi", "-i", "anoisesrc=c=brown:a=0.03:d=8:r=48000", "-c:a", "aac", bed]);
+    const cut = (inS: number, outS: number) => ({ mediaId: A, inS, outS, speed: 1 });
+    const cases = [{ clips: [cut(0, 6)], sound: null }, { clips: [cut(0, 3), cut(4, 7)], sound: { soundId: S, offsetS: 0, volume: 0.5 } }];
+    for (const [i, c] of cases.entries()) {
+      const edl = ok({ v: 1, fit: "fill", texts: [], originalVolume: 0.5, coverS: 1, ...c });
+      const clipPaths = c.clips.map(() => quiet);
+      const pass1 = await runChecked("ffmpeg", edlLoudnessArgs(edl, { clipPaths, soundPath: bed, fontPath: FONTS.bold }), { timeoutMs: 60_000 });
+      expect(pass1.code).toBe(0);
+      const out = join(dir, `loud-${i}.mp4`);
+      await runEdl(edl, { clipPaths, soundPath: c.sound ? bed : undefined, fontPath: FONTS.bold, outPath: out });
+      const m = await runChecked("ffmpeg", ["-hide_banner", "-i", out, "-vn", "-af", "loudnorm=print_format=json", "-f", "null", "-"], { timeoutMs: 60_000 });
+      expect(Math.abs(Number(/"input_i" : "(-?[\d.]+)"/.exec(m.stderr)![1]) + 14)).toBeLessThan(1.5);
+    }
+  }, 120_000);
+
   it("2 generated 2 s clips (one silent, one location-tagged) + tricky text + a tone → 1080x1920, expected length, no location", async () => {
     const a = join(dir, "a.mp4");
     const b = join(dir, "b.mp4");

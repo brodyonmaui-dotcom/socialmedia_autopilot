@@ -106,8 +106,9 @@ export async function runEdl(edl: Edl, inputs: RunEdlInputs, opts: { timeoutMs?:
 /** Loudness pass 1 + the encode (one decoder per clip, all open at once: small edits only). */
 async function renderSinglePass(edl: Edl, full: EdlInputs, timeoutMs: number): Promise<void> {
   const pass1 = await ffmpeg(edlLoudnessArgs(edl, full), timeoutMs);
-  const m = parseLoudnormMeasurement(pass1.stderr);
-  const measured = m && Number.isFinite(m.inputIntegrated) ? m : null; // silence → loudness left as it is
+  const m = pass1.code === 0 ? parseLoudnormMeasurement(pass1.stderr) : undefined;
+  // Couldn't measure → loudnorm in one pass, never "leave it"; measured silence ("-inf") → loudness left as it is.
+  const measured = !m ? undefined : Number.isFinite(m.inputIntegrated) ? m : null;
   const r = await ffmpeg(edlArgs(edl, full, { measured }), timeoutMs);
   if (r.code !== 0 || !existsSync(full.outPath) || statSync(full.outPath).size === 0) throw new FixError("ffmpeg couldn't make this video.");
 }

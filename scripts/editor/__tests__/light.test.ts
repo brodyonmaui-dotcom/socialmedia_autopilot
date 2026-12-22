@@ -1,0 +1,22 @@
+import { describe, expect, it } from "vitest";
+import { lightFilter, peakOf } from "../light.js";
+
+describe("clip light", () => {
+  it("reads the peak in both ranges", () => {
+    expect(peakOf(235, false)).toBe(1);
+    expect(peakOf(155, false)).toBeCloseTo(0.635, 2);
+    expect(peakOf(255, true)).toBe(1);
+  });
+  it("fixes only clips whose white is far too low, within a limit", () => {
+    expect(lightFilter(1)).toBeNull();
+    expect(lightFilter(0.8)).toBeNull();
+    expect(lightFilter(0)).toBeNull(); // black or unreadable: leave it
+    expect(lightFilter(0.635)).toBe("curves=all='0/0 0.635/0.96 1/1'");
+    expect(lightFilter(0.2)).toContain("0.450/0.96");
+  });
+  it("a hand-set gamma is capped and works on a normal clip", () => {
+    expect(lightFilter(1, 1.3)).toBe("eq=gamma=1.30");
+    expect(lightFilter(1, 9)).toBe("eq=gamma=1.80");
+    expect(lightFilter(1, 0.5)).toBeNull();
+  });
+});

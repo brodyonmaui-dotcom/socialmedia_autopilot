@@ -1,6 +1,10 @@
 # State (read this instead of history; updated 2026-12-22)
 
-**2026-12-22: Claude edits in the cloud (branch `claude/eager-noether-9pn6v7`, migration 0026 pending on the VPS, next 0027): token API `/app/api/editor`, `pnpm editor` bench, hard rules in `cloud-rules.ts`, skill `edit-videos`, `docs/editing-style.md`. Turn on: `docs/runbooks/cloud-editor.md`. Then three real test edits for his OK, then a schedule. Not yet done: any edit on real footage.**
+**2026-12-22 (night, needs a deploy, no migration): talking first. Recordings up to 12 GB, many shorts from one (`docs/editing-style.md`, skill `edit-videos` → Long recordings); Approve→posted proven end to end and five silent stops fixed; new job `tiktok-verify`, new alert `comments-stale`. Three edits wait in Review for the creator's verdict; the nightly editing schedule comes after it. Open points: `docs/night-logs/2026-12-22.json`.**
+
+**2026-12-22: Claude edits in the cloud (branch `claude/eager-noether-9pn6v7`, deployed with migration 0026, next 0027): token API `/app/api/editor`, `pnpm editor` bench, hard rules in `cloud-rules.ts`, skill `edit-videos`, `docs/editing-style.md`. Turn on: `docs/runbooks/cloud-editor.md`. Then three real test edits for his OK, then a schedule. **
+
+**2026-12-22: loudness bug fixed (needs a deploy): the measuring pass in `edl.ts` had no concat, always failed, and the failure was swallowed, so every Studio / auto edit kept its raw volume instead of -14 LUFS. Now measured properly, and an unmeasurable file gets one-pass loudnorm.**
 
 **2026-12-08: migration 0025 (next 0026): a post added for a clip at the very moment its last post goes out (or while it is filed away / marked as a style example) is refused with AP001 instead of sitting pending on a `posted` clip. `batch_items_lifecycle_after` re-runs the guard's check right after the clip's sync, under the clip lock; the lock is deliberately NOT in the BEFORE guard (it would come before the foreign-key checks and deadlock with addItem's `FOR UPDATE` on the week row: ~300 deadlocks per 1,500 writes in a local stress run). Apply after 0024 (`docs/runbooks/migrations.md`). Same PR, app side (no migration): Mark as style example (`markExamplesTx`) locks the clips `FOR NO KEY UPDATE` after their posts and re-reads the posts, so a draft committed between the read and the archive is rejected with the mark instead of staying pending on the archived example. The PR also carries PR #43 (0024) until #43 merges.**
 
@@ -29,7 +33,7 @@ Single-creator tool: phone-first dashboard + always-on worker that posts approve
 - Packages (`packages/*`): core (scheduler, outbox, lifecycle), adapters, db (migrations 0001-0026, next 0027), media, analytics, research, engagement.
 
 ## What's deployed
-VPS runs `main` (DB: migrations 0001-0024 applied, checked 2026-12-08). **Worker is LIVE since 2026-11-19** (`DRY_RUN=false`, `WORKER_LIVE=1`); YouTube/TikTok confirmed posting through the outbox. Check anytime with `./infra/diagnose-posting.sh`.
+VPS runs `main` (DB: migrations 0001-0026 applied, checked 2026-12-22). **Worker is LIVE since 2026-11-19** (`DRY_RUN=false`, `WORKER_LIVE=1`); YouTube/TikTok confirmed posting through the outbox. Check anytime with `./infra/diagnose-posting.sh`.
 
 ## Platform status
 - Instagram: direct (Graph API). First real posts done 2026-11-12; trial reels refused (code 10 / 2207081), so regular reels with a flag.

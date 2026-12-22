@@ -1,4 +1,4 @@
-import { run } from "./exec.js";
+import { run, runChecked } from "./exec.js";
 import { parseBlackSegments, parseFreezeSegments, parseLoudnormMeasurement, parseShowinfoPts, parseSilenceSegments } from "./parse.js";
 import { probe, type ProbeResult } from "./probe.js";
 import type { QaIssue, Segment } from "./qa-types.js";
@@ -335,4 +335,41 @@ export async function runQa(filePath: string, platform: QaPlatform = "reels", op
   const probeResult = opts.probe ?? (await probe(filePath));
   const { stderr } = await run("ffmpeg", qaAnalysisArgs(filePath, probeResult.hasAudio, opts.fast));
   return buildQaResult(parseQaAnalysis(stderr, probeResult), { platform });
+}
+
+// ---- Long raw recordings ------------------------------------------------------------------------------------------
+
+// A long take (isLongTake in core) isn't decoded end to end: an hour of footage would hold the ffmpeg slot for as long.
+
+/** Where the sound of a long recording is measured: 20 s at 10 %, 50 % and 90 %. */
+const RAW_SAMPLE_AT = [0.1, 0.5, 0.9] as const;
+const RAW_SAMPLE_S = 20;
+
+/** One sound-only sample (pure): seeks first and never decodes the picture. */
+export function rawSampleArgs(filePath: string, atS: number): string[] {
+  return ["-hide_banner", "-nostats", "-ss", String(Math.round(atS)), "-t", String(RAW_SAMPLE_S), "-i", filePath, "-map", "0:a:0", "-vn", "-af", `loudnorm=I=${QA_THRESHOLDS.targetLufs}:TP=-1.5:print_format=json`, "-f", "null", "-"];
+}
+
+/**
+ * QA of a long raw recording (pure): the file's own facts plus "is there any sound". Black, frozen and silent stretches,
+ * the level and the length don't matter in footage that gets cut and levelled later, so they aren't judged.
+ * `loudness`: the loudest sample; null = every sample was silent; undefined = the sound wasn't measured.
+ */
+export function buildLongRawQa(p: ProbeResult, loudness: QaLoudness | null | undefined, now?: Date): QaResultV2 {
+  const qa = buildQaResult({ probe: p, blackSegments: [], frozenSegments: [], silenceSegments: [], loudness: loudness ?? undefined }, { now });
+  const unknownSound = p.hasAudio && loudness === undefined;
+  const issues = qa.issues.filter((i) => i.code !== "too-long" && i.code !== "loudness" && !(i.code === "no-sound" && unknownSound));
+  return { ...qa, issues, warnings: fixIssues(issues).map((i) => i.detail) };
+}
+
+/** Three short sound samples (seconds of work, whatever the length), then `buildLongRawQa`. */
+export async function runLongRawQa(filePath: string, p: ProbeResult): Promise<QaResultV2> {
+  let best: QaLoudness | null | undefined;
+  for (const f of p.hasAudio ? RAW_SAMPLE_AT : []) {
+    const m = parseLoudnormMeasurement((await runChecked("ffmpeg", rawSampleArgs(filePath, p.durationS * f), { timeoutMs: 60_000 })).stderr);
+    if (!m) continue;
+    best ??= null;
+    if (Number.isFinite(m.inputIntegrated) && (!best || m.inputIntegrated > best.integratedLufs)) best = { integratedLufs: m.inputIntegrated, truePeakDb: m.inputTruePeak, lra: m.inputLra, thresholdLufs: m.inputThreshold };
+  }
+  return buildLongRawQa(p, best);
 }

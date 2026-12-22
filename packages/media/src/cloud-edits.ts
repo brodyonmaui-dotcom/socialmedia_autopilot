@@ -4,7 +4,7 @@
  * used, hand in a finished edit (it lands in Review) and read what the creator said. Nothing here approves,
  * schedules, publishes or deletes.
  */
-import { NOT_EXAMPLE_SQL } from "@autopilot/core";
+import { LONG_TAKE_S, NOT_EXAMPLE_SQL } from "@autopilot/core";
 import { outputDuration, parseEdl, type Edl } from "./edl.js";
 import { checkCloudEdit, isCloudTemplate, isCloudVideoType, type CloudTemplate, type CloudVideoType } from "./cloud-rules.js";
 import type { AutoEditDb } from "./sessions.js";
@@ -36,6 +36,11 @@ const fileName = (p: unknown): string | null => (typeof p === "string" && p ? p.
 
 // ---------- Clips ----------
 
+/**
+ * `m` is a raw talking take, or any recording over 10 min (the uploader files those as final too), whose first shorts already went out: an hour-long recording gives many, so `used` doesn't
+ * close it for the talking template. Its next short may show nothing any earlier video showed (earlierRanges).
+ */
+const REUSABLE_SQL = `((m.role = 'raw' or m.duration_s > ${LONG_TAKE_S}) and m.lifecycle = 'used' and coalesce(m.video_type, 'yap') in ('yap','trading'))`;
 /** `m` may be used by a cloud edit: the creator's own clip, still in the library, not on the calendar or posted. */
 const SOURCE_SQL = `(m.status <> 'archived' and coalesce(m.r2_key, '') <> '' and ${NOT_EXAMPLE_SQL("m")}
   and not exists (select 1 from media_edits e where e.result_media_id = m.id)
@@ -54,6 +59,9 @@ export interface CloudClip {
   /** new = unsorted; ready = the creator filed it Ready to post; used = already in a posted edit (split breakdowns may recap it). */
   lifecycle: string;
   durationS: number | null;
+  /** Pixels as it plays (a phone's turn flag applied); null = unknown. */
+  width: number | null;
+  height: number | null;
   recordedAt: string;
   /** Parts of it that live edits already show ([in, out] seconds): cut something else. */
   shown: Array<[number, number]>;
@@ -77,17 +85,64 @@ async function shownRanges(db: AutoEditDb, ids: string[], skip: string | null = 
   return out;
 }
 
-/** Clips a session may cut from, newest recording first. Untyped and Ready clips are included on purpose. */
+/** Ranges closer than this (about a frame) touch; they don't share footage. */
+const TOUCH_S = 0.05;
+/** The whole clip: an edit that doesn't say which part it took. */
+const WHOLE: [number, number] = [0, 1e9];
+
+/**
+ * Everything any earlier edit took from these clips, posted ones included: Claude's and the app's edits, Studio and
+ * reel edits, split breakdowns and copies made from the clip. Only failed and discarded ones don't count.
+ */
+async function earlierRanges(db: AutoEditDb, ids: string[], skip: string | null = null): Promise<Map<string, Array<[number, number]>>> {
+  const out = new Map<string, Array<[number, number]>>();
+  if (!ids.length) return out;
+  const { rows } = await db.query(
+    `select a.source_ids as ids, coalesce(a.edl->'clips', '[]'::jsonb) as clips from auto_edits a
+       left join media r on r.id = a.result_media_id
+      where a.source_ids && $1::uuid[] and a.edl is not null and ${LIVE_EDIT_SQL} and a.id is distinct from $2::uuid
+     union all
+     select array[e.source_media_id], e.params->'clips' from media_edits e left join media r on r.id = e.result_media_id
+      where e.status <> 'failed' and coalesce(r.lifecycle, '') <> 'archived'
+        and not exists (select 1 from auto_edits a where a.id = $2::uuid and a.result_media_id = e.result_media_id)
+        and (e.source_media_id = any($1::uuid[]) or exists (
+          select 1 from jsonb_array_elements(case when jsonb_typeof(e.params->'clips') = 'array' then e.params->'clips' else '[]'::jsonb end) c where lower(c->>'mediaId') = any($1::uuid[]::text[])))
+     union all
+     select array[r.derived_from], null from media r
+      where r.derived_from = any($1::uuid[]) and r.lifecycle <> 'archived' and not exists (select 1 from media_edits e where e.result_media_id = r.id)`,
+    [ids, skip],
+  );
+  const add = (id: string, range: [number, number]) => {
+    const have = out.get(id) ?? [];
+    if (!have.some(([a, b]) => a === range[0] && b === range[1])) out.set(id, [...have, range]);
+  };
+  for (const r of rows as Array<{ ids: string[]; clips: unknown }>) {
+    if (!Array.isArray(r.clips)) {
+      for (const id of r.ids) if (ids.includes(id)) add(id, WHOLE);
+      continue;
+    }
+    for (const c of r.clips) {
+      const id = String(c?.mediaId).toLowerCase();
+      if (ids.includes(id)) add(id, Number.isFinite(c.inS) && Number.isFinite(c.outS) ? [c.inS, c.outS] : WHOLE);
+    }
+  }
+  for (const list of out.values()) list.sort((a, b) => a[0] - b[0]);
+  return out;
+}
+
+/** Clips a session may cut from, newest recording first. Untyped and Ready clips are included on purpose, and so are used talking takes. */
 export async function listCloudClips(db: AutoEditDb, opts: { sinceDays?: number; limit?: number; videoType?: string | null; includeUsed?: boolean; onlyIds?: string[] } = {}): Promise<CloudClip[]> {
   const { rows } = await db.query(
-    `select m.id, m.source_path, m.folder, m.video_type, m.topic, m.role, m.lifecycle, m.duration_s, coalesce(m.captured_at, m.created_at) as at
+    `select m.id, m.source_path, m.folder, m.video_type, m.topic, m.role, m.lifecycle, m.duration_s, m.width, m.height,
+            coalesce(m.qa->'probe'->>'rotation', '0') in ('90','270') as turned, ${REUSABLE_SQL} as reusable, coalesce(m.captured_at, m.created_at) as at
        from media m
-      where ${SOURCE_SQL} and m.lifecycle = any($1::text[]) and coalesce(m.captured_at, m.created_at) > now() - make_interval(days => $2::int)
+      where ${SOURCE_SQL} and (m.lifecycle = any($1::text[]) or (${REUSABLE_SQL} and (m.video_type is not null or m.duration_s > ${LONG_TAKE_S}))) and coalesce(m.captured_at, m.created_at) > now() - make_interval(days => $2::int)
         and ($3::text is null or m.video_type = $3) and ($5::uuid[] is null or m.id = any($5::uuid[]))
       order by at desc, m.id limit $4`,
     [opts.includeUsed ? ["new", "ready", "used"] : ["new", "ready"], Math.max(1, Math.min(3650, opts.sinceDays ?? 60)), opts.videoType ?? null, Math.max(1, Math.min(300, opts.limit ?? 150)), opts.onlyIds ?? null],
   );
-  const shown = await shownRanges(db, (rows as Array<{ id: string }>).map((r) => String(r.id)));
+  const idsOf = (reusable: boolean) => (rows as Array<{ id: string; reusable: boolean }>).filter((r) => r.reusable === reusable).map((r) => String(r.id));
+  const shown = new Map([...(await shownRanges(db, idsOf(false))), ...(await earlierRanges(db, idsOf(true)))]);
   return (rows as Array<Record<string, unknown>>).map((r) => ({
     id: String(r.id),
     name: fileName(r.source_path),
@@ -97,6 +152,8 @@ export async function listCloudClips(db: AutoEditDb, opts: { sinceDays?: number;
     role: String(r.role),
     lifecycle: String(r.lifecycle),
     durationS: num(r.duration_s),
+    width: num(r.turned ? r.height : r.width),
+    height: num(r.turned ? r.width : r.height),
     recordedAt: iso(r.at)!,
     shown: shown.get(String(r.id)) ?? [],
   }));
@@ -201,16 +258,21 @@ export async function checkCloudHandIn(db: AutoEditDb, input: CloudEditInput, li
 
   // The clips: his own, still usable, not already in another edit.
   const sourceIds = [...new Set(edl.clips.map((c) => c.mediaId))];
-  const { rows } = await db.query(`select m.id, m.lifecycle, m.duration_s, m.video_type, ${SOURCE_SQL} as usable from media m where m.id = any($1::uuid[])`, [sourceIds]);
+  const { rows } = await db.query(`select m.id, m.lifecycle, m.duration_s, m.video_type, ${SOURCE_SQL} as usable, ${REUSABLE_SQL} as reusable from media m where m.id = any($1::uuid[])`, [sourceIds]);
   const shown = await shownRanges(db, sourceIds, replaces);
   const byId = new Map((rows as Array<Record<string, unknown>>).map((r) => [String(r.id), r]));
   const recap = template === "split-breakdown";
+  // A used raw take may give more talking shorts, from footage nothing has shown yet. Every other template keeps its rule.
+  const more = template === "talking" ? (rows as Array<Record<string, unknown>>).filter((r) => r.reusable === true).map((r) => String(r.id)) : [];
+  const earlier = await earlierRanges(db, more, replaces);
   const durations = new Map<string, number>();
   for (const id of sourceIds) {
     const r = byId.get(id);
     const tag = id.slice(0, 8);
     if (!r || r.usable !== true) errors.push(`Clip ${tag} can't be used (gone, a style example, or a finished edit).`);
-    else if (!(recap ? ["new", "ready", "used"] : ["new", "ready"]).includes(String(r.lifecycle))) errors.push(`Clip ${tag} is ${String(r.lifecycle)}, so it can't be used.`);
+    else if (more.includes(id)) {
+      if (edl.clips.some((c) => (earlier.get(id) ?? []).some(([a, b]) => Math.min(b, c.outS) - Math.max(a, c.inS) > TOUCH_S))) errors.push(`Clip ${tag}: an earlier video already shows part of that. Cut footage nothing has used yet.`);
+    } else if (!(recap ? ["new", "ready", "used"] : ["new", "ready"]).includes(String(r.lifecycle))) errors.push(`Clip ${tag} is ${String(r.lifecycle)}, so it can't be used.`);
     else if (!recap && edl.clips.some((c) => c.mediaId === id && (shown.get(id) ?? []).some(([a, b]) => Math.min(b, c.outS) - Math.max(a, c.inS) > 1))) errors.push(`Clip ${tag}: another edit already shows that part. Cut a different one.`);
     const speaks = videoType === "yap" || videoType === "trading";
     const t = r?.video_type as string | null | undefined;

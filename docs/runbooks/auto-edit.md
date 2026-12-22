@@ -237,7 +237,7 @@ sounds = more variety: with 5 sounds each comes back every 5th edit.
 
 **Review nudge (2026-12-08, `apps/worker/src/jobs/review-nudge.ts`):** daily at 09:41 creator-local, one
 `review-waiting` alert (pushed) when edits wait in Review ("3 edits are waiting in Review…"), or when none wait and
-nothing was made for 2 days. At most one a day; it never approves or makes anything. Needs `TZ_CREATOR` like the top-up.
+nothing was made for 2 days (it says why: the edits failed, Claude's cloud editor is on, or it needs new clips). At most one a day; it never approves or makes anything. Needs `TZ_CREATOR` like the top-up.
 
 AI (Haiku 5.5) is used only with `ANTHROPIC_API_KEY`. It is used for:
 - "Tell it what to change",

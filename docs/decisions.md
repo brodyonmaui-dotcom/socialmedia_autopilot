@@ -81,3 +81,4 @@ The creator picked this over a laptop editor and over improving the in-app one.
 - **"Not an example" now puts the clip back under New.** It used to stay archived, where no editor could see it.
 - **Cost:** no new service. Sessions count against his Claude plan; speech-to-text runs in the session.
 - **A second surface without a login:** `/app/api/editor` skips basic auth and the session, and checks its own token instead. `guarded-pages.test.ts` fails if a route there does anything before that check.
+- **Talking first (creator, 2026-12-22):** more yaps and long recordings, maybe podcasts with a friend; workouts go on, constant physique content doesn't. "The goal isn't just to be a gym influencer." The style guide, the skill and the choice of footage follow this. Long recordings are cut from storage without downloading them (`scripts/editor/source.ts`).

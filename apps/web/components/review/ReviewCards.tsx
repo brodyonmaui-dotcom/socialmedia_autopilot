@@ -36,28 +36,19 @@ export function ReviewCardView({ card }: { card: ReviewCard }) {
     return () => clearTimeout(h);
   }, [caption, card.suggestion, card.judge]);
 
-  const run = (fn: () => Promise<{ ok: boolean; error?: string; note?: string }>, done: (note?: string) => string) =>
+  const approve = () =>
     start(async () => {
       setMsg(null);
-      const r: { ok: boolean; error?: string; note?: string } = await fn().catch(() => ({ ok: false, error: "Something went wrong. Nothing was changed." }));
-      if (r.ok) {
-        setMsg({ tone: "info", text: done(r.note) });
-        router.refresh();
-      } else setMsg({ tone: "danger", text: r.error ?? "Something went wrong." });
+      const fd = new FormData();
+      fd.set("mediaId", item.mediaId);
+      fd.set("caption", caption);
+      fd.set("title", title);
+      for (const p of platforms) fd.append("platform", p);
+      const r = await approveReviewAction(fd).catch(() => ({ ok: false as const, error: "Something went wrong. Check the calendar before trying again." }));
+      // The card leaves Review with the video, so what happened (also a post left as a draft) goes to the top of the page.
+      if (r.ok) router.push(`/review?note=${encodeURIComponent(r.note)}`);
+      else setMsg({ tone: "danger", text: r.error });
     });
-
-  const approve = () =>
-    run(
-      async () => {
-        const fd = new FormData();
-        fd.set("mediaId", item.mediaId);
-        fd.set("caption", caption);
-        fd.set("title", title);
-        for (const p of platforms) fd.append("platform", p);
-        return approveReviewAction(fd);
-      },
-      (n) => n ?? "Approved.",
-    );
 
   const slotLines = REVIEW_PLATFORMS.filter((p) => platforms.includes(p.id));
 

@@ -9,7 +9,7 @@ Code: `apps/web/lib/uploads/` (rules `validate.ts`, data layer `data.ts`, route 
 
 1. The Upload page asks which picked files are **already in** (same file name + size as an upload that
    finished as done/duplicate) and skips those.
-2. Each new file (mp4/mov/m4v, up to **2 GB**, up to **200 per batch**) goes **through our server** in 8 MB
+2. Each new file (mp4/mov/m4v, up to **12 GB**, `MAX_UPLOAD_BYTES` in `packages/core`; up to **200 per batch**) goes **through our server** in 8 MB
    parts into a private R2 multipart upload at `incoming/<uploadId>.<ext>`. No R2 CORS, no keys in the
    browser. A failed part is simply sent again.
 3. **Complete** → status `uploaded`, and the web app sends `select pg_notify('media_ingest', <upload id>)`.
@@ -39,7 +39,17 @@ Code: `apps/web/lib/uploads/` (rules `validate.ts`, data layer `data.ts`, route 
    - Touch-up auto-fix (if on) queues the usual default fix for a newly flagged clip.
 4. The raw `incoming/` object is **deleted** right after done/duplicate, and when an upload is cancelled.
    After a **failure** it's kept 24 h (to look into it), then the worker deletes it. An upload left
-   unfinished for 24 h is closed (`aborted`, "The upload was never finished.") and its parts dropped.
+   untouched for 24 h (no part sent, no part link asked for) is closed (`aborted`, "The upload was never finished.") and its parts dropped.
+
+### Long recordings (podcasts, long talking takes)
+- **Disk:** before downloading, the worker wants free temp space of **2.2x the file**. Too little → that upload
+  fails with "Not enough free space on the server for this 9 GB recording…"; others go on, nothing retries.
+- **Storage:** files over 100 MB go to `library/` in 16 MB parts (one PUT stops at 5 GiB); a failure drops the parts.
+- **Time:** the remux limit grows with the size (15 min, about 29 min for 12 GB); the tick may run 6 h. A running file
+  renews its claim every minute, so it's called interrupted only when its worker has been gone for 2 h.
+- **QA:** a raw take over 10 min isn't decoded end to end: three 20 s sound samples (is the mic dead?) + the file's facts.
+- **Many shorts from one take:** a raw talking take stays usable in the cloud editor after it turns `used`, but only
+  footage no earlier video showed (posted, in Review or made in Studio). Discarded edits give theirs back.
 
 **Nothing is posted.** New clips appear in the Library like any other; posting goes through the calendar /
 Approve & schedule as usual.
@@ -60,8 +70,8 @@ Approve & schedule as usual.
 3. **Deploy** ([deploy.md](deploy.md)). No Caddy change: Caddy has no body-size limit by default, and an
    8 MB part is under Next's 10 MB middleware body buffer (`middlewareClientMaxBodySize`), so
    `next.config.mjs` is unchanged.
-4. **Disk:** the worker needs free temp space of about **2× the largest file** (raw copy + clean copy, the
-   raw copy is removed as soon as the clean one exists).
+4. **Disk:** the worker needs free temp space of **2.2× the largest file** (raw copy + clean copy, the
+   raw copy is removed as soon as the clean one exists): about 28 GB for a 12 GB recording. Check: `df -h /`.
 
 ## If something's off
 
@@ -70,6 +80,7 @@ Approve & schedule as usual.
 | "uploads are off" on the Upload page | R2 env missing on web | Add the four R2 vars, redeploy |
 | "Uploads are waiting: Storage (R2) is not set up in the worker" | R2 env missing on the worker | Add the R2 vars, redeploy; waiting uploads continue by themselves |
 | "Uploads are waiting: ffmpeg is not installed" | Worker image without ffmpeg | Rebuild the worker image |
+| Failed "Not enough free space on the server…" | Temp disk under 2.2x the file | Free space (`df -h /`, old Docker images), then upload it again |
 | Failed "Location details survived the clean-up" | A tag the strip couldn't drop | Export the clip again without location (or screen-record it), re-upload |
 | Failed "Processing was interrupted" | Worker restarted mid-file (after 2 h it's marked failed) | Upload it again |
 | Failed "Processing failed (storage error or a damaged file)" | R2 hiccup or an unreadable file | Upload it again; if it repeats, check the file plays on the laptop |

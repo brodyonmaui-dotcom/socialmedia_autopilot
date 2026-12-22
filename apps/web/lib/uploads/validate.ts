@@ -1,12 +1,10 @@
 // Browser upload (F23) rules, pure: which files may be uploaded, the part arithmetic, and the two things kept
 // from the laptop's path: the file's BASENAME (media.source_path) and its parent directory NAME (the library
 // folder label, validated by packages/core/src/folder.ts). Never the rest of the path (location boundary).
-import { checkFolderLabel } from "@autopilot/core";
+import { checkFolderLabel, MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL } from "@autopilot/core";
 import { isExampleFor, type ExampleFor } from "@autopilot/media/src/auto-edit-store.js";
 
 export const VIDEO_EXTS = ["mp4", "mov", "m4v"] as const;
-/** 2 GiB per file. */
-export const MAX_UPLOAD_BYTES = 2 * 1024 ** 3;
 export const MAX_BATCH_FILES = 200;
 /** Browser chunk = one S3 part when it goes THROUGH this server. 8 MiB stays under Next's 10 MB middleware body buffer. */
 export const PART_SIZE = 8 * 1024 ** 2;
@@ -52,7 +50,7 @@ export function folderFromRelPath(relPath: string | undefined | null): string | 
 
 export type UploadFileCheck = { ok: true; name: string; ext: string; contentType: string | null } | { ok: false; error: string };
 
-/** One picked file: a video basename (mp4/mov/m4v), video/* (or unknown) type, 1 byte to 2 GiB. */
+/** One picked file: a video basename (mp4/mov/m4v), video/* (or unknown) type, 1 byte to MAX_UPLOAD_BYTES. */
 export function checkUploadFile(f: { name: unknown; size: unknown; type?: unknown }): UploadFileCheck {
   if (typeof f.name !== "string") return { ok: false, error: "The file has no name." };
   const name = baseName(f.name);
@@ -65,7 +63,7 @@ export function checkUploadFile(f: { name: unknown; size: unknown; type?: unknow
   if (type && !type.startsWith("video/") && type !== "application/octet-stream") return { ok: false, error: "That file isn't a video." };
   const size = f.size;
   if (typeof size !== "number" || !Number.isSafeInteger(size) || size <= 0) return { ok: false, error: "The file is empty." };
-  if (size > MAX_UPLOAD_BYTES) return { ok: false, error: "The file is bigger than 2 GB." };
+  if (size > MAX_UPLOAD_BYTES) return { ok: false, error: `The file is bigger than ${MAX_UPLOAD_LABEL}.` };
   return { ok: true, name, ext, contentType: type.startsWith("video/") ? type : null };
 }
 

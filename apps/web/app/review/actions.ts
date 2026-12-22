@@ -19,6 +19,7 @@ import { requestCloudRedo } from "@autopilot/media/src/cloud-edits.js";
 import { chipLabel, isFeedbackChip } from "@autopilot/media/src/feedback.js";
 import type { EditTemplate } from "@autopilot/media/src/template-settings.js";
 import { blocklistFromEnv, interpretFeedback } from "@autopilot/research";
+import type { Pool } from "pg";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireSession } from "../../lib/auth/require.js";
@@ -53,12 +54,14 @@ export async function approveReviewAction(fd: FormData): Promise<Result<{ note: 
   const input = parseApproveInput(fd);
   if (!isUuid(input.mediaId)) return { ok: false, error: "That video wasn't found." };
   if (input.platforms.length === 0) return { ok: false, error: "Pick at least one platform." };
+  let approved = false;
   try {
     const pool = getPool();
     const [item] = await listReviewItems(pool, { mediaIds: [input.mediaId], limit: 1 });
     if (!item) return { ok: false, error: "That video isn't waiting in Review any more." };
     const moved = (await applyCreatorLifecycle(pool, [input.mediaId], { kind: "approve" }))[0];
     if (!moved?.ok) return { ok: false, error: moved?.reason ?? "It couldn't be approved." };
+    approved = true;
     const overrides: Record<string, ClipText> = { [input.mediaId]: { caption: input.caption, title: input.title } };
     const r = await approveAndSchedule(pool, {
       mediaIds: [input.mediaId],
@@ -70,12 +73,28 @@ export async function approveReviewAction(fd: FormData): Promise<Result<{ note: 
       approve: true,
       tiktokInbox: item.tiktokAsDraft ? [input.mediaId] : [],
     });
+    // Nothing got onto the calendar: an approved video nobody scheduled would just disappear from here.
+    if (r.scheduled === 0 && r.stayed.length === 0 && (await backToReview(pool, input.mediaId))) return { ok: false, error: `${scheduleNote(r, true)}. It's still in Review.` };
     refresh();
     return { ok: true, note: scheduleNote(r, true) };
   } catch (err) {
     console.error(`review approve failed: ${(err as Error).name}`);
-    return { ok: false, error: FAILED };
+    if (!approved) return { ok: false, error: FAILED };
+    const back = await backToReview(getPool(), input.mediaId).catch(() => null);
+    if (back) return { ok: false, error: "Something went wrong. Nothing was scheduled and the video is still in Review. Try again." };
+    if (back === false) return { ok: false, error: "Something went wrong halfway. The posts are in the calendar, some still as drafts: approve them there." };
+    return { ok: false, error: "Something went wrong. Check the calendar and Library before trying again." };
   }
+}
+
+/** Undoes Approve's review → ready when no post was made of the video. False = it has posts (or moved on). */
+async function backToReview(pool: Pool, mediaId: string): Promise<boolean> {
+  const { rows } = await pool.query(
+    `update media set lifecycle = 'review', lifecycle_at = now(), updated_at = now()
+      where id = $1 and lifecycle = 'ready' and not exists (select 1 from batch_items bi where bi.media_id = media.id and bi.status <> 'rejected') returning id`,
+    [mediaId],
+  );
+  return rows.length === 1;
 }
 
 export async function redoReviewAction(mediaId: string): Promise<Result<{ id: string }>> {

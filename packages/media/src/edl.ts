@@ -531,12 +531,16 @@ const loudnormApply = (m: EdlLoudness) => {
 /** Loudnorm pass 1 (pure): measures the final mixed audio; video is not decoded. */
 export function edlLoudnessArgs(edl: Edl, inputs: Omit<EdlInputs, "outPath">): string[] {
   const { audio } = edlGraph(edl, inputs);
+  // The encode joins picture and sound in one concat (in `video`); without the picture the sound needs its own,
+  // or [a_cat] doesn't exist, ffmpeg fails and the video keeps whatever loudness it had (every edit up to 2026-12-22).
+  const n = edl.clips.length;
+  const join = `${edl.clips.map((_, i) => `[a${i}]`).join("")}concat=n=${n}:v=0:a=1[a_cat]`;
   return [
     "-hide_banner",
     "-nostats",
     ...inputArgs(edl, inputs),
     "-filter_complex",
-    [...audio, `[a_mix]loudnorm=I=${LUFS.I}:TP=${LUFS.TP}:LRA=${LUFS.LRA}:print_format=json[a_m]`].join(";"),
+    [...audio.slice(0, n), join, ...audio.slice(n), `[a_mix]loudnorm=I=${LUFS.I}:TP=${LUFS.TP}:LRA=${LUFS.LRA}:print_format=json[a_m]`].join(";"),
     "-map",
     "[a_m]",
     "-f",

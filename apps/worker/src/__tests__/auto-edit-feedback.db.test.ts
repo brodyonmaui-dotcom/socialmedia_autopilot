@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pg from "pg";
@@ -9,6 +9,7 @@ import {
   DEFAULT_STYLES,
   editorRulesKey,
   feedbackContext,
+  FixError,
   getEditorRules,
   getStyle,
   listReviewItems,
@@ -261,5 +262,44 @@ describe.skipIf(!url)("auto-edit Redo with feedback (db, fake storage and runner
     const more = [await clip("v2"), await clip("v3")];
     expect(await labelPoolVisionOnce({ ...d, onlyIds: more }, 5)).toBe(2);
     expect(calls).toBe(6);
+  });
+
+  it("vision labels: a storage error or time-out is not remembered as unreadable; that clip rests and is tried again, a broken file is remembered", async () => {
+    let calls = 0;
+    const client = { messages: { create: async () => { calls++; return { stop_reason: "end_turn", usage: { input_tokens: 10, output_tokens: 1 }, content: [{ type: "text", text: JSON.stringify({ frames: [1, 2, 3, 4, 5, 6].map((frame) => ({ frame, activity: "rep", exercise: "" })) }) }] }; } } } as never;
+    await setAutoEditMinQueue(db, 4); // the top-up makes templates: the workout pool gets labels
+    const down = await clip("t-down");
+    const slow = await clip("t-slow");
+    const bad = await clip("t-bad");
+    const key = (tag: string) => `library/dbt-f31-${tag}-${run}.mp4`;
+    let broken = true;
+    const got: string[] = [];
+    const flaky: MediaStorage = {
+      download: async (k, to) => {
+        got.push(k);
+        if (broken && k === key("t-down")) throw new Error("storage: 503");
+        writeFileSync(to, k);
+      },
+      upload: async () => {},
+    };
+    const frames: AutoEditRunner["frames"] = async (p, d, dir2) => {
+      const k = readFileSync(p, "utf8");
+      if (broken && k === key("t-slow")) throw new FixError("too slow", "timeout");
+      if (k === key("t-bad")) throw new FixError("The clip's frames couldn't be read.");
+      return runner.frames!(p, d, dir2);
+    };
+    const tick = (min: number) =>
+      labelPoolVisionOnce({ ...deps([down, slow, bad], { anthropicKey: "test-key", aiClient: client, storage: flaky, runner: { ...runner, frames } }), now: () => new Date(Date.parse("2031-04-04T12:00:00Z") + min * 60_000) }, 5);
+    const model = async (id: string) => (await db.query(`select summary->'vision'->>'model' as m from media_analysis where media_id = $1 and summary ? 'vision'`, [id])).rows[0]?.m ?? null;
+
+    expect(await tick(0)).toBe(1); // the broken file: remembered
+    expect([await model(down), await model(slow), await model(bad)]).toEqual([null, null, "frames-unreadable"]);
+    expect(got).toHaveLength(3);
+    expect(await tick(1)).toBe(0); // resting: not every tick
+    expect(got).toHaveLength(3);
+    broken = false;
+    expect(await tick(6)).toBe(2);
+    expect([await model(down), await model(slow)]).toEqual(["claude-haiku-5-5", "claude-haiku-5-5"]);
+    expect(calls).toBe(2);
   });
 });

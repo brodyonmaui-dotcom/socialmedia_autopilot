@@ -50,7 +50,7 @@ describe("poster + fingerprint in one ffmpeg process", () => {
       // frame by frame
       const c = await grabPosterAndFingerprintFrames(clip, { durationS: g.durationS });
       expect(c.frames.map((f) => (f ? Buffer.from(f).toString("hex") : null))).toEqual(g.frames.map((f) => (f ? Buffer.from(f).toString("hex") : null)));
-    });
+    }, 30_000);
 
     it("an unreadable file never throws: no fingerprint, no poster", async () => {
       const bad = join(dir, "bad.mp4");

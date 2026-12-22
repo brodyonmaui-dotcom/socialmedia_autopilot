@@ -258,7 +258,8 @@ async function openDirect(db: Queryable, direct: DirectStorage | null, id: strin
 
 /**
  * Presigned PUT URLs for these part numbers of one open upload (S1.3). Each is valid PRESIGN_TTL_S and only for that
- * object, that multipart upload and that part number; the browser asks again for the next batch as it goes.
+ * object, that multipart upload and that part number; the browser asks again for the next batch as it goes. Asking is
+ * the only sign of life of a direct upload, so it counts as activity (the worker closes uploads untouched for 24 h).
  */
 export async function signParts(
   db: Queryable,
@@ -273,6 +274,8 @@ export async function signParts(
   const ns = [...new Set(partNumbers)];
   if (ns.length === 0 || ns.length > MAX_SIGN_PARTS) return refuse(400, `Ask for 1 to ${MAX_SIGN_PARTS} parts at a time.`);
   if (!ns.every((n): n is number => Number.isInteger(n) && (n as number) >= 1 && (n as number) <= count)) return refuse(400, "Bad part number.");
+  const alive = await db.query(`update uploads set updated_at = now() where id = $1 and status = 'uploading' returning id`, [id]);
+  if (!alive.rows[0]) return refuse(409, "This upload was closed, so it takes no more parts.");
   try {
     const urls = await Promise.all(ns.map(async (n) => ({ n, url: await direct!.presignPart(open.row.r2_key, open.row.s3_upload_id, n, PRESIGN_TTL_S) })));
     return { ok: true, urls: urls.sort((a, b) => a.n - b.n), ttlS: PRESIGN_TTL_S };

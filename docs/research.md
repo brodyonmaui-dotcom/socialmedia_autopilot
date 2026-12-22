@@ -141,3 +141,12 @@ Instagram's own text styles (Stories/Edits editor: Classic, Modern, Neon, Typewr
 - classic: Poppins Regular + Bold, OFL, `ofl/poppins/`. modern: Bebas Neue Regular, OFL, `ofl/bebasneue/`. strong: Anton Regular, OFL, `ofl/anton/`.
 - typewriter: Courier Prime Regular + Bold, OFL, `ofl/courierprime/`. neon: Pacifico Regular, OFL, `ofl/pacifico/`. serif: DM Serif Display Regular, OFL, `ofl/dmserifdisplay/`.
 - Montserrat/Open Sans/Roboto are variable-only in that repo and ffmpeg drawtext can't pick a weight from a variable TTF, so they were not used.
+
+### Zernio post statuses, from their official package (2026-12-22)
+Source: type definitions of `@zernio/node` 0.4.305 on npm (repository zernio-dev/zernio-node); their docs site isn't reachable from the cloud environment. Read only, not exercised live.
+- Post `status`: draft, pending_approval, scheduled, publishing, published, partial, failed, cancelled. Per platform: pending, processing, uploading, published, failed, cancelled.
+- **On TikTok, `uploading` = TikTok still processes the post; it can last up to 48 hours**, then settles on its own.
+- Why something failed or waits: `platforms[].errorMessage` (+ `errorCategory`), also in `GET /v1/posts` summary rows. Not `reason`.
+- A post held by the daily cap or the hourly limit stays `pending` and `scheduledFor` moves; it isn't failed. An unpaid bill holds posts too and fails them 24 h after their time.
+- `removedFromPlatformAt`: set when a published post later disappears from the platform (a few hours' lag). Not used yet.
+- Code: `packages/adapters/src/zernio-status.ts`, `apps/worker/src/jobs/tiktok-verify.ts`.

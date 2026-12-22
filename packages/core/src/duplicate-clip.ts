@@ -9,8 +9,10 @@ import { fingerprintsMatch, parseFingerprint, type Fingerprint } from "./video-f
  *     with no new edits on the way: touch-up fixes, reel-maker and Studio outputs without ≥ 3 s of new edits;
  *  2. fingerprint: media.fingerprint matches (see video-fingerprint.ts): a re-upload with a new content_hash;
  *  3. name: the same basename of source_path and durations within 0.5 s.
- * A reel/Studio output with ≥ 3 s of new edits (text, a different trim, a new sound) relates to its source as
+ * A reel/Studio/auto-edit output with ≥ 3 s of new edits (text, a different trim, a new sound) relates to its source as
  * "derived": warn only ("Uses footage you posted on …"); on Instagram also flagged as not fit for a trial reel.
+ *
+ * Two auto edits of one take are "derived" too, unless at least half of the shorter one is footage the other shows.
  *
  * Rule (same platform): a same-video item scheduled or published within 90 days of this one → block; older → warn.
  * Items rejected as "already posted" count as published at their scheduled time; failed and plain-rejected items
@@ -32,8 +34,10 @@ export interface VideoIdentity {
   fingerprint: string | null;
   sourcePath: string | null;
   durationS: number | null;
-  /** This row is an edit output (reel / Studio) with ≥ 3 s of new edits over its parents. */
+  /** This row is an edit output (reel / Studio / auto edit) with ≥ 3 s of new edits over its parents. */
   newEdits: boolean;
+  /** Auto edits (the app's and Claude's): the source seconds on screen, so two edits of one take can be told apart. */
+  cuts?: ReadonlyArray<{ mediaId: string; inS: number; outS: number }>;
 }
 
 export interface VideoIndex {
@@ -128,6 +132,15 @@ function ancestors(ix: VideoIndex, id: string, seen: Set<string> = new Set()): M
   return out;
 }
 
+/** At least half of the shorter edit is footage the other one shows too. */
+function sameFootage(a: VideoIdentity["cuts"], b: VideoIdentity["cuts"]): boolean {
+  if (!a?.length || !b?.length) return false;
+  const total = (cuts: NonNullable<VideoIdentity["cuts"]>) => cuts.reduce((s, c) => s + c.outS - c.inS, 0);
+  let shared = 0;
+  for (const x of a) for (const y of b) if (x.mediaId === y.mediaId) shared += Math.max(0, Math.min(x.outS, y.outS) - Math.max(x.inS, y.inS));
+  return shared >= Math.min(total(a), total(b)) / 2;
+}
+
 /** How `a` relates to `b`, or null when they are different videos. Symmetric. */
 export function videoRelation(ix: VideoIndex, a: string, b: string): { relation: VideoRelation; why: VideoMatchWhy } | null {
   if (a === b) return { relation: "same", why: "same-clip" };
@@ -143,6 +156,7 @@ export function videoRelation(ix: VideoIndex, a: string, b: string): { relation:
     }
     lineage = "derived";
   }
+  if (lineage === "derived" && sameFootage(ix.byId.get(a)?.cuts, ix.byId.get(b)?.cuts)) lineage = "same";
   // Known lineage wins: an edit with new footage is "derived" even if the frames still look alike.
   if (lineage) return { relation: lineage, why: "lineage" };
   const ra = ix.byId.get(a);
@@ -190,14 +204,14 @@ export function videoFamily(ix: VideoIndex, id: string): Map<string, { relation:
  * Seconds of new edits an edit output adds over its source (pure, from the media_edits row; params are the stored
  * jsonb, read defensively). Reel: a new/mixed sound counts the whole output; a trim counts the seconds cut. Studio:
  * text on screen (summed), a sound (whole output), pieces from other clips, the first clip's cut seconds and any
- * speed change. Anything unreadable counts as 0 (= the same video: the strict side).
+ * speed change; an auto edit (the same EDL) counts like Studio. Anything unreadable counts as 0 (= the same video: the strict side).
  */
 export function editSecondsOf(e: { kind: string; params: unknown; soundId?: string | null; sourceDurationS: number | null; outputDurationS: number | null }): number {
   const p = (e.params ?? {}) as Record<string, unknown>;
   const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
   const out = num(e.outputDurationS) ?? 0;
   const src = num(e.sourceDurationS);
-  if (e.kind === "studio") {
+  if (e.kind === "studio" || e.kind === "auto") {
     let s = 0;
     const texts = Array.isArray(p.texts) ? (p.texts as Array<Record<string, unknown>>) : [];
     for (const t of texts) {

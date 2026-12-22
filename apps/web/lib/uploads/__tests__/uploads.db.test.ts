@@ -55,10 +55,10 @@ describe.skipIf(!url)("uploads data layer + routes (db, fake storage)", () => {
     expect((await row((noFolder as { uploadId: string }).uploadId)).folder).toBeNull();
   });
 
-  it("start refuses non-videos, > 2 GiB, and no storage (no row)", async () => {
+  it("start refuses non-videos, > 12 GiB, and no storage (no row)", async () => {
     const before = (await db.query("select count(*)::int n from uploads")).rows[0].n;
     expect(await startUpload(db, storage, { name: "a.mp3", size: 10, type: "audio/mpeg" })).toMatchObject({ ok: false });
-    expect(await startUpload(db, storage, { name: "a.mp4", size: 2 * 1024 ** 3 + 1, type: "video/mp4" })).toMatchObject({ ok: false });
+    expect(await startUpload(db, storage, { name: "a.mp4", size: 12 * 1024 ** 3 + 1, type: "video/mp4" })).toMatchObject({ ok: false });
     expect(await startUpload(db, null, { name: "a.mp4", size: 10, type: "video/mp4" })).toMatchObject({ ok: false, error: expect.stringMatching(/Storage/) });
     expect((await db.query("select count(*)::int n from uploads")).rows[0].n).toBe(before);
   });

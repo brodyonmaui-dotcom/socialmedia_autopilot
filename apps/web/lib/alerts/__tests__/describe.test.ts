@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ALERT_KINDS, type AlertKind } from "@autopilot/core";
+import { ALERT_KINDS, TIKTOK_REFUSED_LATER, type AlertKind } from "@autopilot/core";
 import type { AlertView } from "../queries.js";
 import { previewTitle } from "../queries.js";
 import { describeAlert, handleSummary } from "../view.js";
@@ -51,6 +51,12 @@ describe("describeAlert", () => {
     expect(d.body).toContain("3 edits are waiting in Review");
     expect(d.why).toMatch(/only post after you approve/);
     expect(d.actions).toEqual([{ kind: "link", label: "Open Review", href: "/review" }]);
+  });
+
+  it("review-waiting with nothing in Review doesn't claim edits are waiting", () => {
+    const d = describeAlert(view({ kind: "review-waiting", source: "all", platform: null, batchId: null, batchItemId: null, message: "No new edits in 2 days: the 3 that were started failed. Open Review → Make edits to try again." }), NOW, TZ);
+    expect(d.title).toBe("No new edits to review");
+    expect(d.why).not.toMatch(/approve/);
   });
 
   it("drafts-rolled (F30): says they are still drafts and opens the drafts in the calendar", () => {
@@ -109,6 +115,12 @@ describe("describeAlert", () => {
       expect(d.title).toContain("YouTube");
       expect(d.actions).toEqual([{ kind: "link", label: "Open in calendar", href: "/calendar?view=week&d=2099-01-05" }]);
     }
+  });
+
+  it("a TikTok refused after the hand-off isn't worded as a failed send (there is nothing to retry)", () => {
+    const d = describeAlert(view({ kind: "final-failure", source: "tiktok", platform: "tiktok", message: `${TIKTOK_REFUSED_LATER}: "x". It won't be sent again.` }), NOW, TZ);
+    expect(d.title).toBe("A TikTok post didn't go live");
+    expect(d.why).not.toMatch(/Retry/);
   });
 
   it("token-health names the connection and the runbook", () => {
