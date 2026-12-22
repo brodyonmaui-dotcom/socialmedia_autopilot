@@ -51,10 +51,10 @@ describe.skipIf(!HAS_FFMPEG)("cutting a piece (real ffmpeg)", () => {
   let dir = "";
   beforeAll(() => {
     dir = mkdtempSync(join(tmpdir(), "bench-piece-"));
-    // Left half red, right half blue, tagged HLG in a second file.
+    // Left half red, right half blue, tagged HLG in a second file (in the stream itself: older ffmpeg versions drop the -color_* options here).
     const src = ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=red:s=320x360:r=30:d=4", "-f", "lavfi", "-i", "color=blue:s=320x360:r=30:d=4", "-f", "lavfi", "-i", "sine=d=4", "-filter_complex", "[0][1]hstack[v]", "-map", "[v]", "-map", "2:a", "-c:v", "libx264", "-pix_fmt", "yuv420p"];
     execFileSync("ffmpeg", [...src, join(dir, "wide.mp4")]);
-    execFileSync("ffmpeg", [...src, "-color_primaries", "bt2020", "-color_trc", "arib-std-b67", "-colorspace", "bt2020nc", join(dir, "hdr.mp4")]);
+    execFileSync("ffmpeg", [...src, "-x264-params", "colorprim=bt2020:transfer=arib-std-b67:colormatrix=bt2020nc", join(dir, "hdr.mp4")]);
   });
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
   const middle = (f: string) => [...execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-i", f, "-frames:v", "1", "-vf", "scale=1:1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])];
