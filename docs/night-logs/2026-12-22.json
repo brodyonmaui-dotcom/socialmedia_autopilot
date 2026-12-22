@@ -1,0 +1,22 @@
+{
+  "date": "2026-12-22",
+  "startedAt": "2026-12-22T06:45:00Z",
+  "session": "cloud · socialmedia-editor (his ask: work through the night on what needs no approval)",
+  "goal": "Claude edits, he approves, the app posts. New direction from him: more talking (yaps, long recordings, podcasts with a friend), fewer physique videos.",
+  "plan": [
+    { "id": 1, "what": "Three test edits in Review (push day, bicep finisher, limiting beliefs)", "who": "lead", "status": "done" },
+    { "id": 2, "what": "Loudness bug, dark clips, repeatable renders", "who": "lead", "status": "done" },
+    { "id": 3, "what": "Bench for long recordings: read parts straight from storage, HDR to normal, crop to the speaker, long transcripts", "who": "lead", "status": "in-progress" },
+    { "id": 4, "what": "Server for long recordings: 12 GB uploads, multipart, disk check, many shorts from one recording", "who": "implementer", "status": "in-progress" },
+    { "id": 5, "what": "Prove Approve to Posted end to end; every silent stop gets an alert", "who": "general agent", "status": "in-progress" },
+    { "id": 6, "what": "Hunt for other swallowed failures; fix the proven ones", "who": "explore agent, lead fixes", "status": "in-progress" },
+    { "id": 7, "what": "Direction into the style guide, skill and voice docs", "who": "lead", "status": "todo" },
+    { "id": 8, "what": "Tidy his session list", "who": "lead", "status": "done" },
+    { "id": 9, "what": "Merge the parts, full tests, simulate-week, push the branch (no PR without his ask)", "who": "lead", "status": "todo" },
+    { "id": 10, "what": "Morning report: where we are, first thing to do, how to work together", "who": "lead", "status": "todo" }
+  ],
+  "notTonight": ["approving, scheduling or posting anything", "server changes or deploys", "a nightly schedule before he has judged the three edits", "more edits before his verdict"],
+  "needsAttention": [],
+  "decisions": [],
+  "blocked": []
+}
