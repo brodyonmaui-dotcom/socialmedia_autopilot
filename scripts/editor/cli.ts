@@ -4,14 +4,15 @@
 //   pnpm -s editor state | clips [--days 60] [--type workout] [--used] | sounds
 //   pnpm -s editor get <id…> | get-sound <id…>
 //   pnpm -s editor look <id|file> [--from 0] [--to 20] [--every 1]     contact sheet with times
-//   pnpm -s editor hear <id>                                           speech with times (talking takes)
+//   pnpm -s editor hear <id> [--from 600 --to 690]                     speech; a long take: phrases, then words of a part
 //   pnpm -s editor check|render|submit <plan.json> · status <editId>
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { checkCloudEdit, CLOUD_FORMATS, isCloudTemplate, isCloudVideoType, measureSilences, outputDuration, parseEdl, probe, runEdl, runQa, studioFontFor, studioFonts, type Edl } from "../../packages/media/src/index.js";
+import { checkCloudEdit, CLOUD_FORMATS, isCloudTemplate, isCloudVideoType, outputDuration, parseEdl, parseSilenceSegments, runEdl, runQa, SILENCE_DB, SILENCE_MIN_S, studioFontFor, studioFonts, type Edl } from "../../packages/media/src/index.js";
 import { api, download, get, uploadEdit } from "./api.js";
-import { lightFilter, peakOf } from "./light.js";
+import { formatWords, phrases, type Words } from "./speech.js";
+import { cutPiece, DOWNLOAD_MAX_BYTES, localSource, LONG_S, measurePeak, pictureFilter, pool, remoteSize, remoteSource, sceneTimes, sh, sourceInfo, type Source, type SourceInfo } from "./source.js";
 
 const ROOT = resolve("logs/editor");
 const dir = (d: string) => {
@@ -45,6 +46,8 @@ export interface Plan {
   redoId?: string;
   /** Clip id → 1..1.8: lifts a dark scene. Washed-down whites are fixed without asking (light.ts). */
   gamma?: Record<string, number>;
+  /** Wide footage: where the speaker is, 0 (left) to 1 (right). One number, or one per cut (null = the middle). */
+  focus?: number | Array<number | null>;
   edl: unknown;
 }
 function readPlan(file: string): { plan: Plan; edl: Edl } {
@@ -60,36 +63,30 @@ function ffmpeg(args: string[]) {
   if (r.status !== 0) throw new Error(`ffmpeg: ${(r.stderr || "failed").trim().split("\n").pop()}`);
 }
 
-/** The clip to render from: itself, or a copy with its light fixed. */
-async function litClip(id: string, gamma: number | undefined): Promise<string> {
-  const src = clipPath(id);
-  const probeArgs = ["-hide_banner", "-loglevel", "error", "-i", src, "-an", "-vf", "fps=1,scale=360:-2,signalstats,metadata=print:key=lavfi.signalstats.YMAX:file=-", "-f", "null", "-"];
-  const stats = spawnSync("ffmpeg", probeArgs, { encoding: "utf8", maxBuffer: 1 << 26 });
-  const full = spawnSync("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=color_range", "-of", "csv=p=0", src], { encoding: "utf8" }).stdout.includes("pc");
-  const peak = peakOf(Math.max(0, ...[...stats.stdout.matchAll(/YMAX=(\d+)/g)].map((m) => Number(m[1]))), full);
-  const filter = lightFilter(peak, gamma);
-  if (!filter) return src;
-  const out = join(dir("lit"), `${id.toLowerCase()}-${peak.toFixed(2)}-${(gamma ?? 1).toFixed(2)}.mp4`);
-  if (!existsSync(out)) {
-    ffmpeg(["-i", src, "-map", "0:v:0", "-map", "0:a:0?", "-vf", filter, "-c:v", "libx264", "-preset", "veryfast", "-crf", "14", "-c:a", "copy", `${out}.part.mp4`]);
-    renameSync(`${out}.part.mp4`, out);
-  }
-  say(`light fixed: ${id.slice(0, 8)} (white was at ${Math.round(peak * 100)}%${gamma && gamma > 1 ? `, gamma ${gamma}` : ""})`);
-  return out;
-}
-
 /** Frames with their times in one picture, at most 30 to a sheet. */
-async function sheet(file: string, out: string, o: { from?: number; to?: number; every?: number }): Promise<{ frames: number; every: number }> {
-  const d = (await probe(file)).durationS;
+async function sheet(src: Source, info: SourceInfo, out: string, o: { from?: number; to?: number; every?: number }): Promise<{ frames: number; every: number }> {
   const from = Math.max(0, o.from ?? 0);
-  const to = Math.min(d, o.to ?? d);
+  const to = Math.min(info.durationS, o.to ?? info.durationS);
   if (to <= from) throw new Error("Nothing to look at between those times.");
   const every = Math.max(o.every ?? 0, (to - from) / 30, 0.1);
-  const n = Math.max(1, Math.min(30, Math.floor((to - from) / every + 1e-6)));
-  const cols = Math.min(6, n);
-  const font = studioFonts().bold;
-  ffmpeg(["-ss", String(from), "-t", String(to - from), "-i", file, "-an", "-vf", `fps=1/${every}:round=up,scale=240:-2,drawtext=fontfile=${font}:text='%{pts\\:flt\\:${from}}':x=6:y=6:fontsize=20:fontcolor=white:box=1:boxcolor=black@0.6,tile=${cols}x${Math.ceil(n / cols)}`, "-frames:v", "1", "-q:v", "4", out]);
-  return { frames: n, every };
+  const cols = info.width > info.height ? 4 : 6;
+  const stamp = (t: string) => `scale=${info.width > info.height ? 360 : 240}:-2,drawtext=fontfile=${studioFonts().bold}:text='${t}':x=6:y=6:fontsize=20:fontcolor=white:box=1:boxcolor=black@0.6`;
+  const tile = (n: number) => `tile=${Math.min(cols, n)}x${Math.ceil(n / Math.min(cols, n))}`;
+  if (!src.remote && to - from <= LONG_S) {
+    const n = Math.max(1, Math.min(30, Math.floor((to - from) / every + 1e-6)));
+    ffmpeg(["-ss", String(from), "-t", String(to - from), "-i", src.input, "-an", "-vf", `fps=1/${every}:round=up,${stamp(`%{pts\\:flt\\:${from}}`)},${tile(n)}`, "-frames:v", "1", "-q:v", "4", out]);
+    return { frames: n, every };
+  }
+  // Far apart or far away: jump to each frame instead of reading everything in between.
+  const times = sceneTimes(from, to, every);
+  const tmp = mkdtempSync(join(dir("sheets"), ".frames-"));
+  try {
+    await pool(times, 4, (t, i) => sh("ffmpeg", ["-hide_banner", "-nostdin", "-loglevel", "error", "-y", ...src.pre, "-ss", String(t), "-i", src.input, "-an", "-frames:v", "1", "-vf", stamp(`${t}`), "-q:v", "4", join(tmp, `${i}.jpg`)]));
+    ffmpeg(["-start_number", "0", "-i", join(tmp, "%d.jpg"), "-vf", tile(times.length), "-frames:v", "1", "-q:v", "4", out]);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true }); // this sheet's own frames
+  }
+  return { frames: times.length, every };
 }
 
 async function fetchFile(kind: "clip" | "sound", id: string): Promise<string> {
@@ -102,18 +99,71 @@ async function fetchFile(kind: "clip" | "sound", id: string): Promise<string> {
   return cached;
 }
 
+/** A clip to look at or cut: the downloaded file, or (a long recording) its link. */
+const sources = new Map<string, Promise<{ src: Source; info: SourceInfo }>>();
+function openClip(id: string): Promise<{ src: Source; info: SourceInfo }> {
+  if (!UUID.test(id)) return Promise.reject(new Error(`${id} isn't an id.`));
+  const key = id.toLowerCase();
+  if (!sources.has(key))
+    sources.set(
+      key,
+      (async () => {
+        let src: Source;
+        if (existsSync(clipPath(key))) src = localSource(clipPath(key));
+        else {
+          const { url } = await get<{ url: string }>(`/file?kind=clip&id=${key}`);
+          src = (await remoteSize(url)) > num(process.env.EDITOR_DOWNLOAD_MAX_BYTES, DOWNLOAD_MAX_BYTES) ? remoteSource(url) : localSource(await fetchFile("clip", key));
+        }
+        return { src, info: await sourceInfo(src) };
+      })(),
+    );
+  return sources.get(key)!;
+}
+
+/** What was said, with word times. Listened to once per clip, then kept in logs/editor/words. */
+async function hear(id: string): Promise<Words> {
+  const kept = join(dir("words"), `${id.toLowerCase()}.json`);
+  if (existsSync(kept)) return JSON.parse(readFileSync(kept, "utf8")) as Words;
+  const { src, info } = await openClip(id);
+  if (!info.hasAudio) throw new Error("This clip has no sound.");
+  const wav = join(dir("audio"), `${id.toLowerCase()}.wav`);
+  if (!existsSync(wav)) {
+    await sh("ffmpeg", ["-hide_banner", "-nostdin", "-loglevel", "error", "-y", ...src.pre, "-i", src.input, "-vn", "-ac", "1", "-ar", "16000", `${wav}.part.wav`]);
+    renameSync(`${wav}.part.wav`, wav);
+  }
+  await sh("python3", [join("scripts", "editor", "hear.py"), wav, `${kept}.part`]);
+  renameSync(`${kept}.part`, kept);
+  return JSON.parse(readFileSync(kept, "utf8")) as Words;
+}
+
+/** Pauses in a stretch of a take, from the sound `hear` kept. */
+async function pauses(id: string, from: number, to: number): Promise<Array<{ start: number; end: number }>> {
+  const wav = join(dir("audio"), `${id.toLowerCase()}.wav`);
+  const r = spawnSync("ffmpeg", ["-hide_banner", "-nostats", "-ss", String(from), "-t", String(to - from), "-i", wav, "-af", `silencedetect=n=${SILENCE_DB}dB:d=${SILENCE_MIN_S}`, "-f", "null", "-"], { encoding: "utf8" });
+  if (r.status !== 0) throw new Error("The pauses couldn't be measured.");
+  return parseSilenceSegments(r.stderr, to - from).map((x) => ({ start: from + x.start, end: from + x.end }));
+}
+
+const focusOf = (plan: Plan, i: number) => (Array.isArray(plan.focus) ? plan.focus[i] : plan.focus) ?? null;
+/** Bench-only fields never leave this machine. */
+const forServer = (plan: Plan) => ({ ...plan, gamma: undefined, focus: undefined });
+
 async function localReport(plan: Plan, edl: Edl) {
   if (!isCloudTemplate(plan.template) || !isCloudVideoType(plan.videoType)) throw new Error(`template: ${Object.keys(CLOUD_FORMATS).join(", ")} · videoType: workout, physique, yap, trading`);
   const durations = new Map<string, number>();
-  for (const id of new Set(edl.clips.map((c) => c.mediaId))) if (existsSync(clipPath(id))) durations.set(id, (await probe(clipPath(id))).durationS);
-  return checkCloudEdit({ template: plan.template, videoType: plan.videoType, edl }, durations);
+  for (const id of new Set(edl.clips.map((c) => c.mediaId))) durations.set(id, (await openClip(id)).info.durationS);
+  const r = checkCloudEdit({ template: plan.template, videoType: plan.videoType, edl }, durations);
+  if (Array.isArray(plan.focus) && plan.focus.length !== edl.clips.length) r.errors.push(`focus needs one value per cut: ${edl.clips.length}, not ${plan.focus.length}.`);
+  const f = plan.focus == null ? [] : [plan.focus].flat();
+  if (f.some((x) => x != null && !(x >= 0 && x <= 1))) r.errors.push("focus goes from 0 (left) to 1 (right).");
+  return r;
 }
 
 /** Local rules, then the server's (clips, captions, repeats). Throws with every problem listed. */
 async function check(file: string): Promise<{ plan: Plan; edl: Edl }> {
   const { plan, edl } = readPlan(file);
   const local = await localReport(plan, edl);
-  const remote = await api<{ errors?: string[]; warnings?: string[] }>("POST", "/edits", { ...plan, gamma: undefined, edl, checkOnly: true });
+  const remote = await api<{ errors?: string[]; warnings?: string[] }>("POST", "/edits", { ...forServer(plan), edl, checkOnly: true });
   const errors = [...new Set([...local.errors, ...(remote.body.errors ?? (remote.status === 200 ? [] : [`The app answered ${remote.status}.`]))])];
   for (const w of new Set([...local.warnings, ...(remote.body.warnings ?? [])])) say(`note: ${w}`);
   if (errors.length) throw new Error(`${errors.length} rule${errors.length === 1 ? "" : "s"} broken:\n- ${errors.join("\n- ")}`);
@@ -136,29 +186,35 @@ export async function main(argv: string[]): Promise<void> {
     for (let i = 0; i < pos.length; i += 3)
       await Promise.all(
         pos.slice(i, i + 3).map(async (id) => {
-          const f = await fetchFile(cmd === "get" ? "clip" : "sound", id);
-          if (cmd === "get-sound") return say(`${id} ok ${f}`);
-          const p = await probe(f);
-          say(`${id} ${p.durationS.toFixed(1)}s ${p.width}x${p.height} ${p.hasAudio ? "sound" : "silent"} ${Math.round(statSync(f).size / 1e6)}MB`);
+          if (cmd === "get-sound") return say(`${id} ok ${await fetchFile("sound", id)}`);
+          const { src, info: p } = await openClip(id);
+          const size = src.remote ? "long: stays in storage, look/hear/render read what they need" : `${Math.round(statSync(src.input).size / 1e6)}MB`;
+          say(`${id} ${p.durationS.toFixed(1)}s ${p.width}x${p.height} ${p.hasAudio ? "sound" : "silent"}${p.hdr ? " HDR" : ""} ${size}`);
         }),
       );
     return;
   }
   if (cmd === "look") {
-    const src = pos[0] && UUID.test(pos[0]) ? await fetchFile("clip", pos[0]) : pos[0];
-    if (!src || !existsSync(src)) throw new Error("look <clip id | file>");
+    const isId = !!pos[0] && UUID.test(pos[0]);
+    if (!pos[0] || (!isId && !existsSync(pos[0]))) throw new Error("look <clip id | file>");
+    const file = localSource(pos[0]);
+    const { src, info } = isId ? await openClip(pos[0]) : { src: file, info: await sourceInfo(file) };
     const o = { from: num(opt.from, 0), to: opt.to ? num(opt.to, 0) : undefined, every: opt.every ? num(opt.every, 1) : undefined };
-    const out = join(dir("sheets"), `${basename(src).replace(/\.\w+$/, "")}-${o.from}-${o.to ?? "end"}.jpg`);
-    const s = await sheet(src, out, o);
+    const out = join(dir("sheets"), `${basename(pos[0]).replace(/\.\w+$/, "")}-${o.from}-${o.to ?? "end"}.jpg`);
+    const s = await sheet(src, info, out, o);
     return say(`${out} (${s.frames} frames, one every ${s.every.toFixed(2)}s)`);
   }
   if (cmd === "hear") {
-    const src = await fetchFile("clip", pos[0] ?? "");
-    const r = spawnSync("python3", [join("scripts", "editor", "hear.py"), src], { encoding: "utf8", maxBuffer: 1 << 26 });
-    if (r.status === 0) say(r.stdout.trim());
-    else say(`no transcript (${(r.stderr || "").trim().split("\n").pop()?.slice(0, 160)}). Silences only:`);
-    const sil = await measureSilences(src);
-    return say(`silences: ${sil.silences.map((x) => `${x.start.toFixed(2)}-${x.end.toFixed(2)}`).join(" ") || "none"} of ${sil.durationS.toFixed(1)}s`);
+    const id = pos[0] ?? "";
+    const words = await hear(id);
+    const { info } = await openClip(id);
+    const from = num(opt.from, 0);
+    const to = num(opt.to, info.durationS);
+    // A short take, or a chosen part: every word with its time, and the pauses. A whole long take: one line per phrase.
+    const close = to - from <= LONG_S || opt.from != null || opt.to != null;
+    for (const l of close ? formatWords(words, from, to) : phrases(words)) say(l);
+    if (!close) return say(`${words.length} phrases of ${Math.round(info.durationS / 60)} min. Times of the words: hear ${id} --from <s> --to <s>`);
+    return say(`silences: ${(await pauses(id, from, to)).map((x) => `${x.start.toFixed(2)}-${x.end.toFixed(2)}`).join(" ") || "none"}`);
   }
   if (cmd === "status") return say(JSON.stringify(await get(`/edits/${pos[0]}`)));
   const file = pos[0];
@@ -170,27 +226,39 @@ export async function main(argv: string[]): Promise<void> {
   const out = outFor(file);
   if (cmd === "render") {
     const { plan, edl } = readPlan(file);
-    const ids = [...new Set(edl.clips.map((c) => c.mediaId))];
-    for (const id of ids) await fetchFile("clip", id);
     const r0 = await localReport(plan, edl);
     if (r0.errors.length) throw new Error(`rules broken:\n- ${r0.errors.join("\n- ")}`);
     const fonts = studioFonts();
     const soundPath = edl.sound ? await fetchFile("sound", edl.sound.soundId) : undefined;
-    const lit = new Map<string, string>();
-    for (const id of ids) lit.set(id, await litClip(id, plan.gamma?.[id]));
+    const peaks = new Map<string, number>();
+    for (const id of new Set(edl.clips.map((c) => c.mediaId))) {
+      const { src, info } = await openClip(id);
+      const peak = info.hdr ? 1 : await measurePeak(src, info);
+      peaks.set(id, peak);
+      const g = plan.gamma?.[id];
+      const done = [info.hdr ? "HDR to normal" : "", pictureFilter({ ...info, hdr: false }, { peak }) ? `white was at ${Math.round(peak * 100)}%` : "", g && g > 1 ? `gamma ${g}` : ""].filter(Boolean);
+      if (done.length) say(`light fixed: ${id.slice(0, 8)} (${done.join(", ")})`);
+    }
+    // A cut that needs its picture changed, or comes out of a long recording, is made once as its own small file.
+    const cuts = await pool(edl.clips, 2, async (c, i) => {
+      const { src, info } = await openClip(c.mediaId);
+      const filter = pictureFilter(info, { peak: peaks.get(c.mediaId)!, gamma: plan.gamma?.[c.mediaId], focus: focusOf(plan, i) });
+      if (!filter && !src.remote && info.durationS <= LONG_S) return { path: src.input, clip: c };
+      return { path: await cutPiece(src, info, { id: c.mediaId, inS: c.inS, outS: c.outS, filter, dir: dir("pieces") }), clip: { ...c, inS: 0, outS: Math.round((c.outS - c.inS) * 1000) / 1000 } };
+    });
     const draft = `${out.slice(0, -4)}.${process.pid}.part.mp4`; // runEdl never overwrites a file
-    const r = await runEdl(edl, { clipPaths: edl.clips.map((c) => lit.get(c.mediaId)!), soundPath, fontPath: fonts.bold, plainFontPath: fonts.plain, fontFor: studioFontFor(), outPath: draft });
+    const r = await runEdl({ ...edl, clips: cuts.map((c) => c.clip) }, { clipPaths: cuts.map((c) => c.path), soundPath, fontPath: fonts.bold, plainFontPath: fonts.plain, fontFor: studioFontFor(), outPath: draft });
     renameSync(draft, out); // replaces this plan's earlier try, only once the new one is complete
     const qa = await runQa(out);
     const s = join(dir("sheets"), `${basename(out, ".mp4")}-out.jpg`);
-    await sheet(out, s, {});
+    await sheet(localSource(out), await sourceInfo(localSource(out)), s, {});
     return say(`${out} ${r.durationS.toFixed(1)}s ${Math.round(statSync(out).size / 1e6)}MB · qa: ${[...qa.issues, ...qa.warnings].map((i: any) => i.message ?? i.code ?? String(i)).join("; ") || "clean"} · frames: ${s}`);
   }
   // submit
   if (!existsSync(out)) throw new Error("Render it first, then look at it.");
   if (statSync(out).mtimeMs < statSync(file).mtimeMs) throw new Error("The plan changed after the last render. Render it again.");
   const { plan, edl } = await check(file);
-  const open = await api<{ id?: string; partSize?: number; errors?: string[] }>("POST", "/edits", { ...plan, gamma: undefined, edl, sizeBytes: statSync(out).size });
+  const open = await api<{ id?: string; partSize?: number; errors?: string[] }>("POST", "/edits", { ...forServer(plan), edl, sizeBytes: statSync(out).size });
   if (!open.body.id) throw new Error((open.body.errors ?? ["The app didn't take it."]).join("\n"));
   const id = open.body.id;
   try {

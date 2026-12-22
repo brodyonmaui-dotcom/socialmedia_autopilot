@@ -4,6 +4,9 @@ Read this before every edit, together with [voice.md](voice.md) and his notes (`
 
 **Version 1: a starting point.** It becomes his by what he approves, redoes and says. Don't call it settled until he has approved real edits.
 
+## What the page is about
+Not a gym page. He wants an audience and to talk about many things (2026-12-22): **talking comes first** (yaps, parts of long recordings, podcasts with a friend, trading days), training is the second thread, physique for its own sake is rare. When there's a choice, make the talking video.
+
 ## The idea
 Honest training, shown calmly. The set is the show; the words are one dry line next to it. Someone should know it's his video with the sound off and his face out of frame.
 
@@ -37,6 +40,13 @@ Formats that work are a skeleton: how long, what comes first, how often it chang
 - **Day breakdown:** 3 to 4 s of the best set under the title, then one 4 to 8 s piece per exercise in the order he trained. Label = exercise, then sets × reps **only if he gave them** (his split, the clip's topic, or he says it). Never guess a weight, a rep count or an exercise; leave it off.
 - **Split breakdown:** 3 to 6 days from his saved split. Clips from posted videos may come back here.
 - **Talking:** cut silence, false starts and repeats; keep his order ✔ and his meaning. Never join two half-sentences into something he didn't say.
+- **Shorts from a long recording** (a long yap, a podcast): the talking rules, plus:
+  - One short = one idea, 20 to 60 s, that makes sense to someone who saw nothing else. No "like I said", no answer without its question.
+  - Start on the sentence that makes someone stop: the claim, the number, the odd admission. End on the line that lands, not on the wind-down after it.
+  - Keep his order ✔ and his meaning. If the honest version needs the sentence before or after, take it along or pick another part.
+  - Few and strong: at most 3 from one recording in a session, each about something different. Weak hour = no shorts.
+  - Two people: show who's talking; change sides only when the speaker changes, and stay at least 2 s. The friend's face and words only after he has said his friend is fine with it.
+  - Leave out: other people's private business, names of people who aren't there, where they are or live, plans with a time and place, anything he'd regret in a year. In doubt, leave it out and say so in `note`.
 - **No burned-in captions** (his decision, 2026-11-29). Ask again after the first talking video; don't add them on your own.
 
 ## Words on screen
