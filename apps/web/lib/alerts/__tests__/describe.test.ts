@@ -53,6 +53,12 @@ describe("describeAlert", () => {
     expect(d.actions).toEqual([{ kind: "link", label: "Open Review", href: "/review" }]);
   });
 
+  it("review-waiting with nothing in Review doesn't claim edits are waiting", () => {
+    const d = describeAlert(view({ kind: "review-waiting", source: "all", platform: null, batchId: null, batchItemId: null, message: "No new edits in 2 days: the 3 that were started failed. Open Review → Make edits to try again." }), NOW, TZ);
+    expect(d.title).toBe("No new edits to review");
+    expect(d.why).not.toMatch(/approve/);
+  });
+
   it("drafts-rolled (F30): says they are still drafts and opens the drafts in the calendar", () => {
     const d = describeAlert(view({ kind: "drafts-rolled", source: "all", platform: null, batchId: null, batchItemId: null, message: "Moved 6 drafts you hadn't approved to the next open slots." }), NOW, TZ);
     expect(d.title).toBe("Drafts you hadn't approved moved to the next open slots");

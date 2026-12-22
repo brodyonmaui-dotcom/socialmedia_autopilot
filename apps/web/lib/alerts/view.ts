@@ -236,13 +236,15 @@ export function describeAlert(a: AlertView, _now: Date, timeZone: string, extra:
       return { title: "An approved render was scheduled", body: msg, actions: calendar };
     case "batch-ready":
       return { title: "Next week's drafts are ready for captions", body: msg, actions: calendar };
-    case "review-waiting":
+    case "review-waiting": {
+      const none = /^No new edits/.test(a.message); // the worker's review-nudge.ts writes both cases under this kind
       return {
-        title: "Your edits are waiting in Review",
+        title: none ? "No new edits to review" : "Your edits are waiting in Review",
         body: msg,
-        why: "Edits only post after you approve them. This reminder comes at most once a day.",
+        why: none ? "This reminder comes at most once a day." : "Edits only post after you approve them. This reminder comes at most once a day.",
         actions: [{ kind: "link", label: "Open Review", href: "/review" }],
       };
+    }
     case "drafts-rolled":
       return {
         title: "Drafts you hadn't approved moved to the next open slots",

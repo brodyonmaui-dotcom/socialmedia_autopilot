@@ -184,7 +184,7 @@ const KIND_LABEL: Record<AlertKind, string> = {
   "reply-ready": "Reply ready",
   "auto-scheduled": "Scheduled",
   "batch-ready": "Next week drafted",
-  "review-waiting": "Edits waiting in Review",
+  "review-waiting": "Review reminder",
   "report-ready": "Weekly report",
   "missed-slot": "Missed post",
   "trial-reels-ready": "Trial reels",
