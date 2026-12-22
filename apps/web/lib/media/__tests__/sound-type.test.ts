@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { soundContentType } from "../sound-type.js";
 
 describe("soundContentType", () => {
-  it("maps audio extensions so Safari plays the Studio sound", () => {
+  it("maps audio extensions so Safari plays the sound", () => {
     expect(soundContentType("sounds/abc.MP3")).toBe("audio/mpeg");
     expect(soundContentType("sounds/abc.m4a")).toBe("audio/mp4");
     expect(soundContentType("sounds/abc.wav")).toBe("audio/wav");

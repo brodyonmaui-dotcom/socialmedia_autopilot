@@ -5,9 +5,9 @@ import { describe, expect, it } from "vitest";
 
 /**
  * The web bundle must never pull in @autopilot/media's ffmpeg side (exec.ts/probe.ts use node:child_process
- * and node:fs). Only these may be imported from the web app: the import-free `qa-types`, `reel-plan` and `edl` (Studio, F24), and
+ * and node:fs). Only these may be imported from the web app: the import-free `qa-types`, `reel-plan` and `edl` (F24), and
  * `storage` (the R2 client for sound uploads: aws-sdk + node:fs streams, no ffmpeg / child_process), and
- * F27's `auto-edit-store` + `style` (SQL and zod only, no node:* imports: /review, /styles, Studio's EDL), and F33's
+ * F27's `auto-edit-store` + `style` (SQL and zod only, no node:* imports: /review and /styles), and F33's
  * `template-settings` (zod + core only: template ids, options, split, talking style; client components may import it),
  * and `split-import` (2026-12-07: core + template-settings only; "Paste your program" reads the text in the browser),
  * and `cloud-edits`, `cloud-memory`, `cloud-clips` (2026-12-22: SQL + cloud-rules + edl only; Claude's cloud editor, what it

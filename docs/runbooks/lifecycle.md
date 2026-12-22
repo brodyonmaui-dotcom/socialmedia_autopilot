@@ -2,7 +2,7 @@
 
 Every clip in the library now knows two things the app used to guess:
 
-- **Role:** `final` (a finished video, posted as is) or `raw` (a take to auto-edit or cut in Studio first). Chosen at upload; everything that existed before 0019 is `final`.
+- **Role:** `final` (a finished video, posted as is) or `raw` (a take to edit first). Chosen at upload; everything that existed before 0019 is `final`.
 - **Lifecycle:** where the clip is in its life.
 
 | Lifecycle | Means | Who moves it there |

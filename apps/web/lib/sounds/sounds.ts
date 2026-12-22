@@ -1,5 +1,5 @@
 /**
- * Studio sounds data layer (server only). List, add (bytes go to R2 `sounds/<sha256>.<ext>` through an injected
+ * Sounds data layer (server only). List, add (bytes go to R2 `sounds/<sha256>.<ext>` through an injected
  * put, so tests need no storage), archive (sets archived_at; nothing is ever deleted). Nothing here publishes.
  */
 import { createHash } from "node:crypto";

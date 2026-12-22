@@ -1,10 +1,10 @@
-import { AppFrame } from "../../../components/AppFrame.js";
-import { loadFrameCounts } from "../../../components/frame-counts.js";
-import { Badge, Button, ButtonLink, Card, DataList, DataRow, EmptyState, InlineNotice, Input, PageHeader } from "../../../components/ui/index.js";
-import { requireSession } from "../../../lib/auth/require.js";
-import { getPool } from "../../../lib/db.js";
-import { creatorZone } from "../../../lib/calendar/load.js";
-import { listSounds, SOUND_RIGHTS_NOTE } from "../../../lib/studio/sounds.js";
+import { AppFrame } from "../../components/AppFrame.js";
+import { loadFrameCounts } from "../../components/frame-counts.js";
+import { Badge, Button, Card, DataList, DataRow, EmptyState, InlineNotice, Input, PageHeader } from "../../components/ui/index.js";
+import { requireSession } from "../../lib/auth/require.js";
+import { getPool } from "../../lib/db.js";
+import { creatorZone } from "../../lib/calendar/load.js";
+import { listSounds, SOUND_RIGHTS_NOTE } from "../../lib/sounds/sounds.js";
 import { localClock12 } from "@autopilot/core";
 import { archiveSoundForm, uploadSoundForm } from "./actions.js";
 
@@ -20,7 +20,7 @@ const DONE: Record<string, string> = {
   archived: "Sound archived. Videos already made keep it.",
 };
 
-/** The sounds Studio can use (upload mp3/m4a/wav ≤ 15 MB to private storage; archive hides one). */
+/** The songs and sounds edits can use (upload mp3/m4a/wav ≤ 15 MB to private storage; archive hides one). */
 export default async function SoundsPage({ searchParams }: { searchParams: SearchParams }) {
   await requireSession();
   const sp = await searchParams;
@@ -35,16 +35,8 @@ export default async function SoundsPage({ searchParams }: { searchParams: Searc
   };
 
   return (
-    <AppFrame active="studio" counts={counts}>
-      <PageHeader
-        title="Sounds"
-        subtitle="Audio for your Studio videos."
-        action={
-          <ButtonLink href="/studio" variant="outline">
-            Studio
-          </ButtonLink>
-        }
-      />
+    <AppFrame active="sounds" counts={counts}>
+      <PageHeader title="Sounds" subtitle="Songs and sounds your edits can use." back={{ href: "/styles", label: "Edit styles" }} />
       {done ? (
         <InlineNotice tone="info" live className="mb-3 lg:mb-4">
           {done}
@@ -69,10 +61,10 @@ export default async function SoundsPage({ searchParams }: { searchParams: Searc
 
       {sounds.length === 0 ? (
         <div className="rounded-ds-lg border border-ds-line bg-ds-card">
-          <EmptyState icon="play" title="No sounds yet" body="Upload a track you own or that's royalty-free, then use it in Studio." />
+          <EmptyState icon="play" title="No sounds yet" body="Upload a track you own or that's royalty-free. New edits can use it right away." />
         </div>
       ) : (
-        <div className="rounded-ds-lg border border-ds-line bg-ds-card px-3">
+        <div className="rounded-ds-lg border border-ds-line bg-ds-card p-4">
           <DataList label="Sounds">
             {sounds.map((s) => (
               <DataRow
@@ -88,7 +80,9 @@ export default async function SoundsPage({ searchParams }: { searchParams: Searc
                     </Button>
                   </form>
                 }
-              />
+              >
+                <audio controls preload="none" src={`/app/media/sound/${encodeURIComponent(s.id)}`} aria-label={`Play ${s.name}`} className="h-11 w-full sm:max-w-[420px]" />
+              </DataRow>
             ))}
           </DataList>
         </div>

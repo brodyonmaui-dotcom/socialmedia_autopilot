@@ -97,3 +97,11 @@ After his first five verdicts (one talking video posted, one version discarded, 
 - **Talking:** every word as he says it is the default; two versions only on a real choice.
 - **Discard asks why** and works without an answer.
 
+## Addendum (2026-12-22, third part): Studio removed
+**Decision (the creator's):** the in-app editor goes; Sounds, Edit styles and the render engine stay.
+- **What only it could do:** a quick fix by hand on the phone. That job moved to Redo (say it) and, for real hand work, to a proper editor: "Save video" in Review gets the file out, Library → Upload → Ready to post brings it back.
+- **It made Claude's edits worse:** opening one there lost the word-by-word captions, the light and crop fixes, texts past the tenth and everything over 90 s.
+- **What it cost:** next to no storage or computing while unused (one small database query a minute). The real cost was upkeep: about 2,900 lines of code and 1,000 of tests that every new editing feature had to be matched in (a new font alone touched four of its files), and one more place in the app to understand.
+- **What stays from it:** `edl.ts` / `edl-run.ts` (every edit renders with them), `assets/fonts`, the history rows in `media_edits` (kind `studio`: the duplicate guard and "used" clips still count them), and videos already made with it.
+- On its first start the worker stops the old export schedule and closes exports still waiting (`apps/worker/src/jobs/retired.ts`). No migration.
+

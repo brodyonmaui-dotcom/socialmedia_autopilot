@@ -29,7 +29,7 @@ Code: `apps/web/lib/uploads/` (rules `validate.ts`, data layer `data.ts`, route 
      (failures: `failed ab12cd34 · ... · step <name> · <plain reason>`). Before: about 7 ffmpeg/ffprobe passes
      and 5-9 min for 300 MB; now 2 ffmpeg + 2 ffprobe before done.
    - **`FFMPEG_CONCURRENCY`** (worker env, default **1**, clamped 1..4): how many heavy ffmpeg jobs the worker runs
-     at once (ingest remux, poster+fingerprint, background QA, fingerprint backfill; the Studio render can use
+     at once (ingest remux, poster+fingerprint, background QA, fingerprint backfill; the app's own edits use
      the same gate). Waiting ingest work always starts before waiting background work. Raise it only if the VPS
      has spare cores; it never interrupts a running job.
    - Only the **file name** is kept (never the laptop path). A folder pick labels the clip with the file's

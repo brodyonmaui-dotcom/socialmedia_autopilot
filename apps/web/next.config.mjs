@@ -6,6 +6,13 @@ const nextConfig = {
   basePath: "/app",
   // F20 E: a sound upload (mp3/m4a/wav up to 15 MB) is a server action; the default 1 MB body limit would refuse it.
   experimental: { serverActions: { bodySizeLimit: "16mb" } },
+  // The Studio editor is gone (2026-12-22): old bookmarks land where its work is done now.
+  async redirects() {
+    return [
+      { source: "/studio/sounds", destination: "/sounds", permanent: false },
+      { source: "/studio", destination: "/review", permanent: false },
+    ];
+  },
   transpilePackages: ["@autopilot/core", "@autopilot/adapters", "@autopilot/db", "@autopilot/research", "@autopilot/analytics", "@autopilot/engagement", "@autopilot/media"],
   // @autopilot/core ships TS source with NodeNext-style ".js" import specifiers (for tsc/tsx);
   // webpack needs to know those resolve to .ts files too.

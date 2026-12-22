@@ -133,7 +133,7 @@ export function applyLifecycleEvent(c: ClipFacts, e: LifecycleEvent): LifecycleS
     if (l === "posted") return no("It's posted, so it stays in the Posted folder.");
     return step(l, "archived");
   }
-  if (c.role !== "final") return no("A raw take is edited first (auto-edit or Studio), then posted.");
+  if (c.role !== "final") return no("A raw take is edited first, then posted.");
   if (e.to === "posted") return step(l, "posted");
   // ready
   if (l === "posted" && c.wentOut) return no("It went out on a platform, so it stays posted.");

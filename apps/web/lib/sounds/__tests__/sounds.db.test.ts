@@ -23,7 +23,7 @@ describe("sniffSound (pure)", () => {
   });
 });
 
-describe.skipIf(!url)("studio sounds data layer (db)", () => {
+describe.skipIf(!url)("sounds data layer (db)", () => {
   let pool: pg.Pool;
   let db: pg.PoolClient;
   const run = randomUUID().slice(0, 8);

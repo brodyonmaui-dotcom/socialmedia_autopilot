@@ -1,4 +1,4 @@
-// GET /app/media/sound/<soundId>: a sound's audio for the Studio preview, streamed same-origin with Range
+// GET /app/media/sound/<soundId>: a sound's audio for the Sounds page, streamed same-origin with Range
 // support (same proxy as the clip route; R2 is never exposed). Session-guarded.
 import { requireSession } from "../../../../lib/auth/require.js";
 import { getPool } from "../../../../lib/db.js";

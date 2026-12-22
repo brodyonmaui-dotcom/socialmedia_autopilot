@@ -42,13 +42,13 @@ Per edit, the worker:
 2. Measures each clip's motion profile. This is one ffmpeg pass at 160 px / 10 fps, cached in `media_analysis.summary.motion`.
 3. Reads the sound's beat grid, cached in `sounds.beats` / `sounds.bpm`.
 4. Plans an EDL, with a hook line from the bank.
-5. Renders it with Studio's `runEdl`. All metadata is dropped, and the output is refused if a location tag survived.
+5. Renders it with `runEdl` (`docs/runbooks/renderer.md`). All metadata is dropped, and the output is refused if a location tag survived.
 6. Runs QA, then makes the poster at the cover frame and the fingerprint.
-7. Adds the media row plus a `media_edits` row (kind `auto`, the EDL), so **Edit in Studio** opens it.
+7. Adds the media row plus a `media_edits` row (kind `auto`, the EDL): what a Redo starts from, and what marks its clips used once posted.
 
 Load on the server:
 - All ffmpeg work runs under the shared ffmpeg gate, one heavy job at a time. Uploads being ingested go first.
-- Edits with more than 4 pieces render **piecewise**: each piece is cut on its own, then the pieces are joined and finished in one pass. Peak memory stays at one decoder plus one encoder, whatever the piece count. Studio exports with more than 4 clips use the same path.
+- Edits with more than 4 pieces render **piecewise**: each piece is cut on its own, then the pieces are joined and finished in one pass. Peak memory stays at one decoder plus one encoder, whatever the piece count.
 
 ## Redo with feedback, and what the editor learns (F31)
 **Redo** on a Review card opens "What should be different?":
@@ -95,7 +95,7 @@ The chips the creator tapped always hold, whatever the AI says.
 
 ## Templates (F33)
 The old beat montage ("Beat montage (old)") stays available; the templates are what the top-up makes now. Each one
-plans a normal EDL, so Review, Redo, Discard and Studio keep working. Results land in Review only.
+plans a normal EDL, so Review, Redo and Discard keep working. Results land in Review only.
 
 | Template | What it makes |
 |---|---|
@@ -127,8 +127,7 @@ Full Body, Abs, or a pair like "Back & Biceps").
 finished workout log with a voiceover) keeps the whole video and its sound: head and tail trimmed, the title from
 frame 0 (until the first cut, at most 5 s), an exercise label over each segment (a vision label per segment; S × R
 when the rhythm gives R). These may run **up to 180 s** (EDL `long`; every other edit stays ≤ 90 s). Instagram Reels
-and YouTube Shorts take up to 3 minutes and TikTok more, so a log over 3 minutes fails: trim it in Studio first.
-Studio's own editor still stops at 90 s.
+and YouTube Shorts take up to 3 minutes and TikTok more, so a log over 3 minutes fails: make it shorter first.
 
 **Recency:** every auto-pick prefers the newest footage, and Review lists the newest footage first (`footageAt`).
 
@@ -154,9 +153,8 @@ The creator uploaded example videos as normal library clips. They are **never po
 - **Migration 0023's guard** refuses any pending post of an example (SQLSTATE AP001, "clip-locked: … is a style
   example"), on insert and on update; only the outcome of a post already going out (publishing / unknown) can still be
   recorded. The outbox holds an example's post (a "duplicate-held" alert, never claimed), so the rest of the tick
-  goes out. Every picker (weekly, daily, catch-up, Sort, Ready to post, add to calendar, past drafts, Studio, auto-edit
-  pools and the job's re-check) excludes `example_for` with the shared `NOT_EXAMPLE_SQL`; Studio also skips clips the
-  creator archived.
+  goes out. Every picker (weekly, daily, catch-up, Sort, Ready to post, add to calendar, past drafts, auto-edit
+  pools and the job's re-check) excludes `example_for` with the shared `NOT_EXAMPLE_SQL`.
 - **Learn from examples** (style or template) marks its examples the same way. Examples stay usable as learning input
   while archived. "Not an example" (`unmarkExample`) clears the mark; the clip stays archived.
 - To find them: `select id, example_for, lifecycle from media where example_for is not null;`.
@@ -282,17 +280,15 @@ With `auto_edit_min_queue` = 4 the top-up runs every night. Until clips are type
 | "The sets in these clips are too short for a gym edit…" (2026-12-08) | Every set is under ~8 s once cut on rep boundaries (e.g. 4 quick hyperextensions). Film a longer set, or use the clip in a day breakdown. |
 | "A day breakdown needs at least 4 different exercises…" / "Couldn't tell which exercises these clips show…" (F33) | Too few recognised exercises. With the AI key the labels come in the background; without it, name clips after the exercise. |
 | "A split breakdown needs at least 3 training days…" (F33) | Fewer than 3 sessions with 2+ recognised exercises in the clips. |
-| "This take runs m:ss, longer than the 3 minutes…" (F33 talking / overlay) | Trim it in Studio first. |
+| "This take runs m:ss, longer than the 3 minutes…" (F33 talking / overlay) | Make it shorter first. |
 | "This video has no cuts between exercises…" (F33 overlay) | Make a day breakdown from the separate clips instead. |
 | "A clip you picked is a style example (another creator's video), never footage." (F33) | Pick your own clips. |
 
 ## Known limits (v1)
 - (F33) Rep counts come from the motion rhythm. A frame-difference signal can read one rep as two (the bar moves up and
-  down), and rhythms over ~2.7 s aren't measured: check the "S × R" labels on the first edits and fix them in Studio.
+  down), and rhythms over ~2.7 s aren't measured: check the "S × R" labels on the first edits; say it in Redo if one is wrong.
   In overlay mode R often reads low (the segment edges cost a rep or two).
 - (F33) Day and split breakdowns need exercise names: without `ANTHROPIC_API_KEY` only clip/folder names give them.
-- (F33) Studio's editor still allows 10 texts and 90 s: a split breakdown opened there loses texts past the tenth, and
-  a 90–180 s take can't be re-exported from Studio.
 - Sessions group by capture time (`captured_at`, else `created_at`) per creator-local day, with a gap over 3 h starting a new session. A clip's folder wins over its day.
 - Older library clips are only used once they're typed (see above). The pillar is never used as a guess.
 - Music vs voice in "Learn from examples" is a heuristic: voice-band pauses. Check the proposed numbers before tapping Use these.

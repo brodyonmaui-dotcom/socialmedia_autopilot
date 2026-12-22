@@ -57,13 +57,13 @@ export function sidebarNav(counts: FrameCounts = {}): NavEntry[] {
     },
     { id: "review", label: "Review", href: "/review", icon: "check", badge: badgeOf(counts.review) },
     {
-      id: "studio",
-      label: "Studio",
-      href: "/studio",
+      id: "styles",
+      label: "Edit styles",
+      href: "/styles",
       icon: "film",
       children: [
-        { id: "studio", label: "Studio", href: "/studio" },
-        { id: "styles", label: "Edit styles", href: "/styles" },
+        { id: "styles", label: "Styles and rules", href: "/styles" },
+        { id: "sounds", label: "Sounds", href: "/sounds" },
       ],
     },
     { id: "platforms", label: "Platforms", href: "/platforms/instagram", icon: "platforms", children: PLATFORM_LINKS("/platforms", "platforms") },

@@ -91,3 +91,6 @@ export function parseApproveInput(fd: { get(k: string): unknown; getAll(k: strin
     title: String(fd.get("title") ?? "").slice(0, 100),
   };
 }
+
+/** A saved video's name: "Rows until the lights went out" → "rows-until-the-lights-went-out.mp4". */
+export const videoFileName = (title: string): string => `${title.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").slice(0, 60).replace(/^-+|-+$/g, "") || "video"}.mp4`;

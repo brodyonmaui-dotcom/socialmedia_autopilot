@@ -45,7 +45,7 @@ export const TEMPLATE_TOGGLES: Record<GymTemplate, readonly OptionToggle[]> = {
     TIKTOK,
   ],
   "day-breakdown": [
-    { key: "setsReps", label: "Sets × reps under each exercise", description: "Shown only when both are known. You can edit any label in Studio." },
+    { key: "setsReps", label: "Sets × reps under each exercise", description: "Shown only when both are known." },
     { key: "outro", label: "Closing pose", description: "A 3 to 5 second pose at the end, with no text." },
     { key: "subtitle", label: "“Full Workout” under the title", description: "A small second line under the day name." },
     GRADE,

@@ -47,7 +47,6 @@ import pg from "pg";
 import { QUEUES } from "../queue.js";
 import { inTransaction, raiseMediaConfigAlert, type Queryable } from "./media-common.js";
 import { posterAndFingerprintFile, type Fingerprinter } from "./media-fingerprint.js";
-import type { ReelBoss } from "./studio-render.js";
 
 export const INGEST_STORAGE_MISSING = "Storage (R2) is not set up in the worker, so uploads can't be processed";
 export const INGEST_STORAGE_ALERT = `Uploads are waiting: ${INGEST_STORAGE_MISSING}. Set the R2_* env names (docs/runbooks/uploads.md).`;
@@ -637,8 +636,15 @@ export interface MediaIngestRegisterDeps extends MediaIngestDeps {
   connectionString?: string;
 }
 
+/** The pg-boss surface this job uses. */
+export interface MediaIngestBoss {
+  createQueue(name: string): Promise<unknown>;
+  work(name: string, options: { batchSize: number }, handler: (jobs: unknown) => Promise<unknown>): Promise<unknown>;
+  schedule(name: string, cron: string, data?: object, options?: Record<string, unknown>): Promise<unknown>;
+}
+
 /** Every minute (the fallback) and on every notify: one drain at a time per process (skip locked keeps two workers apart). */
-export async function registerMediaIngestJob(boss: ReelBoss, deps: MediaIngestRegisterDeps): Promise<void> {
+export async function registerMediaIngestJob(boss: MediaIngestBoss, deps: MediaIngestRegisterDeps): Promise<void> {
   const { connectionString, ...ingest } = deps;
   const log = ingest.log ?? ((l: string) => console.log(l));
   const drainer = createMediaIngestDrainer(

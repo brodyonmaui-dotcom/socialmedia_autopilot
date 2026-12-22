@@ -1,8 +1,7 @@
-# Studio text fonts (F32)
+# Text fonts (F32)
 
 Open-licensed lookalikes of Instagram's text styles. All SIL OFL 1.1 (license text in `OFL-*.txt`). Downloaded 2026-12-03
-from https://github.com/google/fonts (raw `main`, the path below). The same TTFs are copied to `apps/web/public/fonts/`
-for the Studio preview (a test checks they are identical).
+from https://github.com/google/fonts (raw `main`, the path below).
 
 | id | font | files | source path |
 |---|---|---|---|

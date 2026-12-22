@@ -73,7 +73,7 @@ describe("parseEdl", () => {
     expect(bad(base({ coverS: 8 }))).toMatch(/cover frame/);
   });
 
-  it("limits: 3..90 s, ≤ 40 clips (F27: Studio and auto edits alike), ≤ 60 texts (F33 tallies), text ≤ 80 characters", () => {
+  it("limits: 3..90 s, ≤ 40 clips (F27), ≤ 60 texts (F33 tallies), text ≤ 80 characters", () => {
     expect(bad(base({ clips: [{ mediaId: A, inS: 0, outS: 2.9, speed: 1 }], texts: [], coverS: null }))).toMatch(/at least 3 seconds/);
     expect(ok(base({ clips: [{ mediaId: A, inS: 0, outS: 3, speed: 1 }], texts: [], coverS: null }))).toBeTruthy();
     expect(bad(base({ clips: [{ mediaId: A, inS: 0, outS: 90.5, speed: 1 }] }))).toMatch(/at most 90/);
@@ -247,7 +247,7 @@ describe("studioFonts", () => {
 
 const FONTS = studioFonts(process.env);
 const HAS_FONT = existsSync(FONTS.bold) && existsSync(FONTS.plain);
-if (HAS_FFMPEG && !HAS_FONT) console.log("[media tests] no DejaVu font found: skipping the Studio real render (set STUDIO_FONT_PATH)");
+if (HAS_FFMPEG && !HAS_FONT) console.log("[media tests] no DejaVu font found: skipping the real render (set STUDIO_FONT_PATH)");
 
 describe.skipIf(!HAS_FFMPEG || !HAS_FONT)("runEdl (real ffmpeg)", () => {
   const dir = mkdtempSync(join(tmpdir(), "autopilot-edl-"));

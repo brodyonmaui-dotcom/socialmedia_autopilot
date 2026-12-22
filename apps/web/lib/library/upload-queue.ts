@@ -195,7 +195,7 @@ export const DEFAULT_CHOICES: UploadChoices = { videoType: null, role: "final", 
 export const EXAMPLE_HELPER = "Another creator's video that shows the look you want. It is never posted or used as footage: it's archived and only used to learn.";
 export const CHOICES_KEY = "ap.upload.choices";
 export const PICK_TYPE_HINT = "Pick a type first";
-export const RAW_HELPER = "Kept as a raw take for auto-edit and Studio. It won't be scheduled as is.";
+export const RAW_HELPER = "Kept as footage for your edits. It won't be scheduled as is.";
 export const KEEP_OPEN_HINT = "Keep this screen open until it says Done";
 export const PROXY_NOTICE = "Direct upload isn't set up yet, so this goes through the server (slower)";
 

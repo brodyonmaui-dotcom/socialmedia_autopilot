@@ -1,6 +1,6 @@
 // Clips whose brightest white sits far below white were darkened by an old HDR conversion (seen on the 10/2026 to
 // 11/2026 clips: peak ~0.63 in every one). They're brought back to a normal white before the edit is rendered.
-// The clip in the library isn't touched; Studio renders from that one, so an edit rebuilt there is darker again.
+// The clip in the library isn't touched.
 
 /** Peaks from this up are a normal picture, including a real night scene with one bright lamp. */
 export const NORMAL_PEAK = 0.8;

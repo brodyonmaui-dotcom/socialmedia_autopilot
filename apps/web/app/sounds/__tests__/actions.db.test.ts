@@ -3,7 +3,7 @@ import pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
- * The Studio sounds server actions: every one checks the session first; archive runs on the real dev DB
+ * The Sounds page's server actions: every one checks the session first; archive runs on the real dev DB
  * (DATABASE_URL) inside ONE rolled-back transaction.
  */
 const url = process.env.DATABASE_URL;
@@ -13,8 +13,8 @@ const auth = vi.hoisted(() => ({ requireSession: vi.fn() }));
 const dbm = vi.hoisted(() => ({ getPool: vi.fn() }));
 const nav = vi.hoisted(() => ({ redirect: vi.fn(), revalidatePath: vi.fn() }));
 
-vi.mock("../../../../lib/auth/require.js", () => auth);
-vi.mock("../../../../lib/db.js", () => dbm);
+vi.mock("../../../lib/auth/require.js", () => auth);
+vi.mock("../../../lib/db.js", () => dbm);
 vi.mock("next/navigation", () => ({ redirect: nav.redirect, notFound: vi.fn() }));
 vi.mock("next/cache", () => ({ revalidatePath: nav.revalidatePath }));
 
@@ -71,7 +71,7 @@ describe.skipIf(!url)("sounds actions (db)", () => {
   it("archive redirects with a note", async () => {
     const fd = new FormData();
     fd.set("soundId", sound);
-    await expect(actions.archiveSoundForm(fd)).rejects.toMatchObject({ url: "/studio/sounds?done=archived" });
+    await expect(actions.archiveSoundForm(fd)).rejects.toMatchObject({ url: "/sounds?done=archived" });
     expect((await db.query(`select archived_at from sounds where id = $1`, [sound])).rows[0].archived_at).not.toBeNull();
   });
 });

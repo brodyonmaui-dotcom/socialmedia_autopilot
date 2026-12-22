@@ -470,7 +470,7 @@ export interface ReviewItem {
   tiktokAsDraft: boolean;
   soundId: string | null;
   sourceIds: string[];
-  /** The EDL (Edit in Studio opens it). */
+  /** The EDL (what a Redo starts from). */
   edl: Edl | null;
   createdAt: string;
   /** Sent back with Redo, new version not here yet (null = it's the creator's turn). */
@@ -634,7 +634,7 @@ export async function redoAutoEdit(db: AutoEditDb, mediaId: string, rng: () => n
     [mediaId],
   );
   const a = rows[0] as { id: string; video_type: StyleType; source_ids: string[]; seed: number; lifecycle: string; template: unknown } | undefined;
-  if (!a) return { ok: false, error: "Only auto edits can be redone. Open it in Studio instead." };
+  if (!a) return { ok: false, error: "Only edits made by Claude or the app can be redone." };
   if (a.lifecycle !== "review") return { ok: false, error: `This video is ${a.lifecycle} now, so it can't be redone.` };
   const pending = await db.query(`select id from auto_edits where replaces = $1 and status in ('queued','running') order by requested_at limit 1`, [a.id]);
   if (pending.rows[0]) return { ok: true, id: String(pending.rows[0].id), existing: true };
@@ -751,7 +751,7 @@ export async function feedbackContext(db: AutoEditDb, mediaId: string): Promise<
     [mediaId],
   );
   const a = rows[0] as { id: string; video_type: StyleType; lifecycle: string; duration_s: unknown; edl: unknown } | undefined;
-  if (!a) return { ok: false, error: "Only auto edits can be redone. Open it in Studio instead." };
+  if (!a) return { ok: false, error: "Only edits made by Claude or the app can be redone." };
   if (!isStyleType(a.video_type)) return { ok: false, error: "Talking edits keep the whole take, so there's nothing to tell the editor yet. Tap Redo, or change the Yap / Trading style." };
   if (a.lifecycle !== "review") return { ok: false, error: `This video is ${a.lifecycle} now, so it can't be redone.` };
   const parsed = a.edl == null ? null : parseEdl(a.edl);
@@ -805,7 +805,7 @@ export async function redoWithFeedback(db: AutoEditDb, input: RedoFeedbackInput)
       [input.mediaId],
     );
     const a = rows[0] as { id: string; video_type: StyleType; source_ids: string[]; seed: number; lifecycle: string; template: unknown } | undefined;
-    if (!a) return { ok: false as const, error: "Only auto edits can be redone. Open it in Studio instead." };
+    if (!a) return { ok: false as const, error: "Only edits made by Claude or the app can be redone." };
     if (!isStyleType(a.video_type)) return { ok: false as const, error: "Talking edits keep the whole take, so there's nothing to tell the editor yet. Tap Redo, or change the Yap / Trading style." };
     if (a.lifecycle !== "review") return { ok: false as const, error: `This video is ${a.lifecycle} now, so it can't be redone.` };
     const pending = await q.query(`select id from auto_edits where replaces = $1 and status in ('queued','running') order by requested_at limit 1`, [a.id]);

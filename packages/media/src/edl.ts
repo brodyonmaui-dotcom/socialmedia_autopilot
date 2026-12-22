@@ -1,7 +1,7 @@
 /**
- * Studio edit decision list (F24, docs/design/F24.md). Pure and import-free on purpose, like reel-plan.ts: the web
- * app (server action AND the browser editor) deep-imports `@autopilot/media/src/edl.js` to validate with the exact
- * rules the worker applies. The ffmpeg runner (`runEdl`) lives in edl-run.ts so this file never pulls in node:*.
+ * Edit decision list (F24, docs/design/F24.md): what Claude and the app's own editor hand to the renderer. Pure and
+ * import-free on purpose, like reel-plan.ts: the web app deep-imports `@autopilot/media/src/edl.js` to validate with
+ * the exact rules the worker applies. The ffmpeg runner (`runEdl`) lives in edl-run.ts so this file never pulls in node:*.
  *
  * `edlArgs` builds the whole ffmpeg encode as an argv array (never a shell string): user text only ever reaches
  * ffmpeg as one escaped drawtext option value, with `expansion=none` so `%` sequences are not expanded.
@@ -120,9 +120,9 @@ export const EDL_CAPTIONS = { y: 0.72, size: 0.076, maxWords: 600, maxWordChars:
 export const EDL_LIMITS = {
   minDurationS: 3,
   maxDurationS: 90,
-  /** F33: an EDL marked `long` (one kept take: overlay mode, talking). Studio's own limits stay 90 s. */
+  /** F33: an EDL marked `long` (one kept take: overlay mode, talking). Any other edit stops at 90 s. */
   maxLongDurationS: 180,
-  /** Pieces on the timeline (Studio and auto edits alike, F27: a beat-cut edit has one per shot). */
+  /** Pieces on the timeline (F27: a beat-cut edit has one per shot). */
   maxClips: 40,
   /** F33: a split breakdown's running tally needs up to ~45 (titles, day headers, pills, one per tally line). */
   maxTexts: 60,
@@ -174,10 +174,10 @@ export function parseEdl(raw: unknown): { ok: true; edl: Edl } | { ok: false; er
     try {
       v = JSON.parse(raw);
     } catch {
-      return no("The edit couldn't be read. Reload Studio and try again.");
+      return no("The edit couldn't be read.");
     }
   }
-  if (!isObj(v) || v.v !== 1) return no("The edit couldn't be read. Reload Studio and try again.");
+  if (!isObj(v) || v.v !== 1) return no("The edit couldn't be read.");
   if (v.fit !== "fill" && v.fit !== "fit") return no("Pick Fit or Fill.");
 
   if (!Array.isArray(v.clips) || v.clips.length === 0) return no("Add at least one clip.");

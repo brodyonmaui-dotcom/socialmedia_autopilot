@@ -22,7 +22,7 @@ import { GYM_TEMPLATES, type AutoEditDaily, type GymSplit, type GymTemplate, typ
 import type { EditStyle, StyleType } from "@autopilot/media/src/style.js";
 import type { Pool } from "pg";
 import { mediaLabel } from "../batches/pg-store.js";
-import { listSounds } from "../studio/sounds.js";
+import { listSounds } from "../sounds/sounds.js";
 
 export interface ExampleCandidate {
   mediaId: string;

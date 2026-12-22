@@ -1,4 +1,4 @@
-// Small helpers shared by the worker's media jobs (media-ingest, media-fingerprint, studio-render).
+// Small helpers shared by the worker's media jobs (media-ingest, media-fingerprint, auto-edit).
 export interface Queryable {
   query(sql: string, params?: unknown[]): Promise<{ rows: any[]; rowCount?: number | null }>;
 }

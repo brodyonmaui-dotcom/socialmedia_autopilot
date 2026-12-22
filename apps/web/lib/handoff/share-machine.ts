@@ -43,13 +43,17 @@ export function fmtMb(bytes: number): string {
 
 /** Tap 1: fetch the clip through the same-origin proxy and wrap it as a File. */
 export async function prepare(fetchFn: FetchLike, itemId: string, blocks: readonly string[]): Promise<ShareState> {
-  if (blocks.length > 0) return { kind: "blocked" };
+  return blocks.length > 0 ? { kind: "blocked" } : fetchVideo(fetchFn, mediaPath(itemId), "spotlight.mp4", "Clip not available (not due, or no clean file). Reload.");
+}
+
+/** A same-origin video as a File, ready for the share sheet. */
+export async function fetchVideo(fetchFn: FetchLike, path: string, fileName: string, gone = "The video isn't there any more. Reload."): Promise<ShareState> {
   try {
-    const res = await fetchFn(mediaPath(itemId), { credentials: "same-origin", cache: "no-store" });
-    if (!res.ok) return { kind: "error", message: res.status === 404 ? "Clip not available (not due, or no clean file). Reload." : `Couldn't load the clip (HTTP ${res.status}).` };
+    const res = await fetchFn(path, { credentials: "same-origin", cache: "no-store" });
+    if (!res.ok) return { kind: "error", message: res.status === 404 ? gone : `Couldn't load the clip (HTTP ${res.status}).` };
     const blob = await res.blob();
     if (blob.size === 0) return { kind: "error", message: "The clip came back empty." };
-    const file = new File([blob], "spotlight.mp4", { type: "video/mp4" });
+    const file = new File([blob], fileName, { type: "video/mp4" });
     return { kind: "ready", file, sizeMb: fmtMb(file.size) };
   } catch {
     return { kind: "error", message: "Couldn't load the clip (network)." };
@@ -58,7 +62,7 @@ export async function prepare(fetchFn: FetchLike, itemId: string, blocks: readon
 
 /** Tap 2: hand the file + caption to the share sheet. AbortError (sheet closed) is not an error. */
 export async function share(nav: ShareNavigator | undefined, file: File, sizeMb: string, caption: string): Promise<ShareState> {
-  const data = { files: [file], text: caption };
+  const data = caption ? { files: [file], text: caption } : { files: [file] };
   let can = false;
   try {
     can = typeof nav?.canShare === "function" && typeof nav.share === "function" && nav.canShare({ files: [file] }) === true;

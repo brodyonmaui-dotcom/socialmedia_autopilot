@@ -250,7 +250,7 @@ describe.skipIf(!url)("cloud edits (db, fake R2)", () => {
     expect((await db.query(`select 1 from batch_items where media_id = $1`, [mediaId])).rows).toHaveLength(0);
     const [item] = await listReviewItems(db, { mediaIds: [mediaId] });
     expect(item).toMatchObject({ autoEditId: id, template: "gym-edit", sourceIds: [src], cloud: { caption: plan.caption, title: plan.title, note: "One uncut set." }, tiktokAsDraft: true });
-    expect(item!.edl!.clips[0]!.mediaId).toBe(src); // Studio can open it
+    expect(item!.edl!.clips[0]!.mediaId).toBe(src); // what a Redo starts from
     expect((await json(await editorEditStatus(d, id))).body).toMatchObject({ status: "done", outcome: "waiting" });
 
     // The same part of the clip, or the same words, can't go out twice; another part can.

@@ -5,10 +5,11 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import { approveReviewAction, judgeCaptionAction } from "../../app/review/actions.js";
 import type { ReviewCard } from "../../lib/review/load.js";
 import { cardTemplateLines } from "../../lib/review/make.js";
-import { fmtLength, REVIEW_PLATFORMS, toggleIn, typeName, WRITE_CAPTION_NOTE, type ReviewPlatform } from "../../lib/review/view.js";
-import { Badge, ButtonLink, Chip, ChipButton, ConfirmSheet, Icon, InlineNotice, Input, PlatformLogo, Textarea } from "../ui/index.js";
+import { fmtLength, REVIEW_PLATFORMS, toggleIn, typeName, videoFileName, WRITE_CAPTION_NOTE, type ReviewPlatform } from "../../lib/review/view.js";
+import { Badge, Chip, ChipButton, ConfirmSheet, Icon, InlineNotice, Input, PlatformLogo, Textarea } from "../ui/index.js";
 import { DiscardSheet } from "./DiscardSheet.js";
 import { RedoSheet } from "./RedoSheet.js";
+import { SaveVideo } from "./SaveVideo.js";
 
 /** One card per edit waiting in Review: player, caption, platforms with their next open times, judge chip, the four buttons. */
 export function ReviewCardView({ card }: { card: ReviewCard }) {
@@ -165,10 +166,8 @@ export function ReviewCardView({ card }: { card: ReviewCard }) {
               </div>
             }
           />
-          <ButtonLink href={`/studio?from=${encodeURIComponent(item.mediaId)}`} variant="outline" className="flex-1 sm:flex-none">
-            Edit in Studio
-          </ButtonLink>
           <RedoSheet mediaId={item.mediaId} disabled={busy} className="flex-1 sm:flex-none" />
+          <SaveVideo src={item.clipUrl} fileName={videoFileName(card.title)} className="flex-1 sm:flex-none" />
           <DiscardSheet mediaId={item.mediaId} disabled={busy} />
         </div>
       </div>

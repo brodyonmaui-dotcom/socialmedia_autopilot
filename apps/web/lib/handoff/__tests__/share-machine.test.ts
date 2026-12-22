@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { buttonFor, CANT_SHARE, initialState, mediaPath, prepare, share, type FetchLike, type ShareNavigator } from "../share-machine.js";
+import { buttonFor, CANT_SHARE, fetchVideo, initialState, mediaPath, prepare, share, type FetchLike, type ShareNavigator } from "../share-machine.js";
 
 const ITEM = "0b5e1a2c-0000-4000-8000-000000000001";
 const okFetch = (bytes = 2_500_000) =>
@@ -26,6 +26,19 @@ describe("share machine", () => {
     expect(done.kind).toBe("shared");
     expect(nav.canShare).toHaveBeenCalledWith({ files: [ready.file] });
     expect(nav.share).toHaveBeenCalledWith({ files: [ready.file], text: "Back day check-in #gym" });
+  });
+
+  it("Save video (Review): the clip under its own name, shared without a text", async () => {
+    const f = okFetch(1_000_000);
+    const ready = await fetchVideo(f, `/app/media/clip/${ITEM}`, "leg-day.mp4");
+    expect(f).toHaveBeenCalledWith(`/app/media/clip/${ITEM}`, expect.objectContaining({ credentials: "same-origin" }));
+    if (ready.kind !== "ready") throw new Error("not ready");
+    expect(ready.file.name).toBe("leg-day.mp4");
+    const nav = fakeNav();
+    expect((await share(nav, ready.file, ready.sizeMb, "")).kind).toBe("shared");
+    expect(nav.share).toHaveBeenCalledWith({ files: [ready.file] });
+    const gone = vi.fn<FetchLike>(async () => ({ ok: false, status: 404, blob: async () => new Blob([]) }));
+    expect(await fetchVideo(gone, "/x", "x.mp4")).toEqual({ kind: "error", message: "The video isn't there any more. Reload." });
   });
 
   it("canShare false → the 'open on the iPhone' message, share() never called", async () => {

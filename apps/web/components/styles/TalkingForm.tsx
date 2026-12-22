@@ -41,7 +41,7 @@ export function TalkingForm({ type, name, style, sounds }: { type: TalkingType; 
       <p className="text-[14px] text-ds-muted">Your whole take is kept: no cuts. The voice is cleaned up and levelled, and TikTok posts go out as normal posts (no inbox step).</p>
       <fieldset className="flex flex-col gap-3">
         <legend className="ds-label mb-1 text-ds-muted">Ambient sound</legend>
-        <Select label="Sound under your voice" value={bed} onChange={(e) => setBed(e.target.value)} helper={sounds.length ? "Pick a calm, steady sound. None keeps just your voice." : "No sounds yet: add one in Studio. None keeps just your voice."}>
+        <Select label="Sound under your voice" value={bed} onChange={(e) => setBed(e.target.value)} helper={sounds.length ? "Pick a calm, steady sound. None keeps just your voice." : "No sounds yet: add one under Sounds. None keeps just your voice."}>
           <option value={NONE}>None</option>
           <option value={ANY}>Any of my sounds</option>
           {sounds.map((s) => (
