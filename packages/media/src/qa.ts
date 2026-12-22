@@ -339,9 +339,7 @@ export async function runQa(filePath: string, platform: QaPlatform = "reels", op
 
 // ---- Long raw recordings ------------------------------------------------------------------------------------------
 
-/** A raw take longer than this isn't decoded end to end: an hour of footage would hold the ffmpeg slot for as long. */
-export const LONG_RAW_S = 10 * 60;
-export const isLongRaw = (role: string | null | undefined, durationS: number | null | undefined): boolean => role === "raw" && Number(durationS) > LONG_RAW_S;
+// A long take (isLongTake in core) isn't decoded end to end: an hour of footage would hold the ffmpeg slot for as long.
 
 /** Where the sound of a long recording is measured: 20 s at 10 %, 50 % and 90 %. */
 const RAW_SAMPLE_AT = [0.1, 0.5, 0.9] as const;

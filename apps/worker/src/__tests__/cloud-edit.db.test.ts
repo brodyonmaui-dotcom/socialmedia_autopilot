@@ -182,8 +182,9 @@ describe.skipIf(!url)("cloud edits (db, fake R2)", () => {
     expect((await media(mediaId)).lifecycle).toBe("posted");
   };
 
-  it("a long talking take gives short after short: used after the first post, still free where nothing was shown", async () => {
-    const pod = await clip({ type: "yap", durationS: 3600 });
+  // The uploader files most things as "final": an hour of podcast must work the same either way.
+  it.each(["raw", "final"] as const)("a long talking take (%s) gives short after short: used after the first post, still free where nothing was shown", async (role) => {
+    const pod = await clip({ type: "yap", durationS: 3600, role });
     await db.query(`update media set width = 1920, height = 1080, qa = '{"probe":{"rotation":90}}' where id = $1`, [pod]);
     const talk = (ranges: Array<[number, number]>, over: Record<string, unknown> = {}) => gym(pod, { template: "talking", videoType: "yap", ...over }, { clips: ranges.map(([inS, outS]) => ({ mediaId: pod, inS, outS, speed: 1 as const })), audio: "voice", coverS: 1 } as Partial<Edl>);
     const errors = async (p: object) => ((await json(await editorHandIn(d, post({ ...p, checkOnly: true })))).body.errors ?? []).join("\n") as string;
@@ -232,7 +233,7 @@ describe.skipIf(!url)("cloud edits (db, fake R2)", () => {
     expect(await errors(talk([[2000, 2020]]))).toMatch(/earlier video already shows/);
   });
 
-  it("only raw talking takes: a used gym clip or a used finished video stays closed", async () => {
+  it("a used gym clip or a used short finished video stays closed", async () => {
     const used = await clip({ lifecycle: "used", type: "workout" });
     const finalYap = await clip({ lifecycle: "used", type: "yap", role: "final" });
     expect(await listCloudClips(db, { onlyIds: [used, finalYap] })).toEqual([]);

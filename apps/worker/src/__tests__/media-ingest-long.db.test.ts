@@ -180,8 +180,8 @@ describe.skipIf(!url)("ingest of long recordings (db, fake storage + runner)", (
     expect((await media(mediaId)).qa.pending).toBeUndefined();
   });
 
-  it("a finished video (any length) and a short raw take keep the full check", async () => {
-    for (const [role, durationS] of [["final", 3600], ["raw", 300]] as const) {
+  it("a take of 10 minutes or less keeps the full check, whatever it was filed as", async () => {
+    for (const [role, durationS] of [["final", 600], ["raw", 300]] as const) {
       const r = runner(durationS);
       const out = (await runMediaIngestOnce(deps(r, [await uploaded({ role })]))) as { mediaId: string };
       expect(r.calls).toEqual(["strip"]);

@@ -4,7 +4,7 @@
  * used, hand in a finished edit (it lands in Review) and read what the creator said. Nothing here approves,
  * schedules, publishes or deletes.
  */
-import { NOT_EXAMPLE_SQL } from "@autopilot/core";
+import { LONG_TAKE_S, NOT_EXAMPLE_SQL } from "@autopilot/core";
 import { outputDuration, parseEdl, type Edl } from "./edl.js";
 import { checkCloudEdit, isCloudTemplate, isCloudVideoType, type CloudTemplate, type CloudVideoType } from "./cloud-rules.js";
 import type { AutoEditDb } from "./sessions.js";
@@ -37,10 +37,10 @@ const fileName = (p: unknown): string | null => (typeof p === "string" && p ? p.
 // ---------- Clips ----------
 
 /**
- * `m` is a raw talking take whose first shorts already went out: an hour-long recording gives many, so `used` doesn't
+ * `m` is a raw talking take, or any recording over 10 min (the uploader files those as final too), whose first shorts already went out: an hour-long recording gives many, so `used` doesn't
  * close it for the talking template. Its next short may show nothing any earlier video showed (earlierRanges).
  */
-const REUSABLE_SQL = `(m.role = 'raw' and m.lifecycle = 'used' and coalesce(m.video_type, 'yap') in ('yap','trading'))`;
+const REUSABLE_SQL = `((m.role = 'raw' or m.duration_s > ${LONG_TAKE_S}) and m.lifecycle = 'used' and coalesce(m.video_type, 'yap') in ('yap','trading'))`;
 /** `m` may be used by a cloud edit: the creator's own clip, still in the library, not on the calendar or posted. */
 const SOURCE_SQL = `(m.status <> 'archived' and coalesce(m.r2_key, '') <> '' and ${NOT_EXAMPLE_SQL("m")}
   and not exists (select 1 from media_edits e where e.result_media_id = m.id)
@@ -136,7 +136,7 @@ export async function listCloudClips(db: AutoEditDb, opts: { sinceDays?: number;
     `select m.id, m.source_path, m.folder, m.video_type, m.topic, m.role, m.lifecycle, m.duration_s, m.width, m.height,
             coalesce(m.qa->'probe'->>'rotation', '0') in ('90','270') as turned, ${REUSABLE_SQL} as reusable, coalesce(m.captured_at, m.created_at) as at
        from media m
-      where ${SOURCE_SQL} and (m.lifecycle = any($1::text[]) or (${REUSABLE_SQL} and m.video_type is not null)) and coalesce(m.captured_at, m.created_at) > now() - make_interval(days => $2::int)
+      where ${SOURCE_SQL} and (m.lifecycle = any($1::text[]) or (${REUSABLE_SQL} and (m.video_type is not null or m.duration_s > ${LONG_TAKE_S}))) and coalesce(m.captured_at, m.created_at) > now() - make_interval(days => $2::int)
         and ($3::text is null or m.video_type = $3) and ($5::uuid[] is null or m.id = any($5::uuid[]))
       order by at desc, m.id limit $4`,
     [opts.includeUsed ? ["new", "ready", "used"] : ["new", "ready"], Math.max(1, Math.min(3650, opts.sinceDays ?? 60)), opts.videoType ?? null, Math.max(1, Math.min(300, opts.limit ?? 150)), opts.onlyIds ?? null],

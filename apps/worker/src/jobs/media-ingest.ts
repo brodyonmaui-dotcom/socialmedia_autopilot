@@ -11,6 +11,7 @@ import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { statfs } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { isLongTake } from "@autopilot/core";
 import { storeFingerprint } from "@autopilot/db";
 import {
   buildLongRawQa,
@@ -20,7 +21,6 @@ import {
   FixError,
   hasBinary,
   insertMediaRow,
-  isLongRaw,
   pendingQaResult,
   probeWithTags,
   QA_FAST,
@@ -385,7 +385,7 @@ export async function runMediaIngestOnce(d: MediaIngestDeps): Promise<MediaInges
     await cleanupIncoming({ db: d.db, storage: d.storage, log, onlyUploadIds: [job.id] });
     log(summary(status));
     // A long recording is checked now, while the clean copy is still here: fetching it again would cost as much as the ingest.
-    if (inserted && !cloud && runner.longRawQa && isLongRaw(job.example_for ? "final" : job.role, clean.probe.durationS)) {
+    if (inserted && !cloud && runner.longRawQa && isLongTake(clean.probe.durationS)) {
       try {
         const qa = await withFfmpeg("ingest", () => runner.longRawQa!(out, clean.probe));
         await d.db.query("update media set qa = $2::jsonb, qa_checked_at = now(), updated_at = now() where id = $1", [mediaId, JSON.stringify(qa)]);
@@ -423,16 +423,16 @@ export async function runMediaQaOnce(d: Pick<MediaIngestDeps, "db" | "storage" |
   const runner = d.runner ?? ffmpegIngestRunner;
   if (!d.storage) return { kind: "paused" };
   const { rows } = await d.db.query(
-    `select id, r2_key, qa, role, duration_s from media
+    `select id, r2_key, qa, duration_s from media
       where qa_checked_at is null and qa->>'pending' = 'true' and r2_key like 'library/%'
         and ($1::uuid[] is null or id = any($1))
       order by created_at limit 1`,
     [d.onlyMediaIds ?? null],
   );
-  const row = rows[0] as { id: string; r2_key: string; qa: QaResult; role: string; duration_s: string | null } | undefined;
+  const row = rows[0] as { id: string; r2_key: string; qa: QaResult; duration_s: string | null } | undefined;
   if (!row) return { kind: "idle" };
   // A long recording is never fetched and decoded again: ingest samples it; if that didn't happen, the file's facts do.
-  if (isLongRaw(row.role, Number(row.duration_s)) && row.qa?.probe) {
+  if (isLongTake(Number(row.duration_s)) && row.qa?.probe) {
     await d.db.query("update media set qa = $2::jsonb, qa_checked_at = now(), updated_at = now() where id = $1", [row.id, JSON.stringify(buildLongRawQa(row.qa.probe, undefined))]);
     return { kind: "checked", mediaId: String(row.id) };
   }

@@ -1,18 +1,19 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { isLongTake } from "@autopilot/core";
 import { afterAll, describe, expect, it } from "vitest";
 import { runChecked } from "../exec.js";
 import { probe, type ProbeResult } from "../probe.js";
-import { buildLongRawQa, isLongRaw, rawSampleArgs, runLongRawQa } from "../qa.js";
+import { buildLongRawQa, rawSampleArgs, runLongRawQa } from "../qa.js";
 import { HAS_FFMPEG } from "./ffmpeg-available.js";
 
 const facts = (over: Partial<ProbeResult> = {}): ProbeResult => ({ width: 1080, height: 1920, fps: 30, durationS: 3600, hasAudio: true, hasLocationTags: false, videoCodec: "h264", audioCodec: "aac", ...over });
 const codes = (q: { issues: Array<{ code: string }> }) => q.issues.map((i) => i.code);
 
 describe("QA of a long raw recording", () => {
-  it("only raw takes over 10 minutes", () => {
-    expect([isLongRaw("raw", 601), isLongRaw("raw", 600), isLongRaw("final", 5400), isLongRaw("raw", null)]).toEqual([true, false, false, false]);
+  it("only recordings over 10 minutes", () => {
+    expect([isLongTake(601), isLongTake(600), isLongTake(null)]).toEqual([true, false, false]);
   });
 
   it("the file's facts and 'no sound' count; length and level don't; unmeasured sound isn't called silent", () => {
