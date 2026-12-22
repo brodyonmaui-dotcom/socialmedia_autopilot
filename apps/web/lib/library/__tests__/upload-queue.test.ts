@@ -1,3 +1,4 @@
+import { MAX_UPLOAD_BYTES } from "@autopilot/core";
 import { describe, expect, it } from "vitest";
 import { scheduleNote } from "../approve-and-schedule.js";
 import {
@@ -15,7 +16,6 @@ import {
   folderLabel,
   formatBytes,
   isHidden,
-  MAX_FILE_BYTES,
   needsPolling,
   progressOf,
   rowStatusFromServer,
@@ -128,10 +128,11 @@ describe("folders and ignore rules", () => {
       { name: ".DS_Store", size: 10, type: "" },
       { name: "._a.mp4", size: 10, type: "video/mp4" },
       { name: "empty.mp4", size: 0, type: "video/mp4" },
-      { name: "huge.mp4", size: MAX_FILE_BYTES + 1, type: "video/mp4" },
+      { name: "huge.mp4", size: MAX_UPLOAD_BYTES + 1, type: "video/mp4" },
+      { name: "podcast.mov", size: MAX_UPLOAD_BYTES, type: "video/quicktime" },
       { name: "thumb.jpg", size: 10, type: "image/jpeg" },
     ]);
-    expect(out.accepted.map((f) => f.name)).toEqual(["a.mp4", "b.MOV", "c.m4v"]);
+    expect(out.accepted.map((f) => f.name)).toEqual(["a.mp4", "b.MOV", "c.m4v", "podcast.mov"]);
     expect(out.ignored).toBe(6);
     expect(out.overLimit).toBe(0);
   });

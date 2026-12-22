@@ -172,6 +172,75 @@ describe.skipIf(!url)("cloud edits (db, fake R2)", () => {
     expect((await media(src)).lifecycle).toBe("used");
   });
 
+  /** Approve → post, as the calendar does. */
+  const postIt = async (mediaId: string) => {
+    await db.query(`update media set lifecycle = 'ready' where id = $1 and lifecycle = 'review'`, [mediaId]);
+    const batch = (await db.query(`insert into batches (week_start) values ('2031-02-03') returning id`)).rows[0].id;
+    const item = (await db.query(`insert into batch_items (batch_id, media_id, platform, status) values ($1, $2, 'youtube', 'approved') returning id`, [batch, mediaId])).rows[0].id;
+    expect((await media(mediaId)).lifecycle).toBe("scheduled");
+    await db.query(`update batch_items set status = 'published' where id = $1`, [item]);
+    expect((await media(mediaId)).lifecycle).toBe("posted");
+  };
+
+  it("a long talking take gives short after short: used after the first post, still free where nothing was shown", async () => {
+    const pod = await clip({ type: "yap", durationS: 3600 });
+    await db.query(`update media set width = 1920, height = 1080, qa = '{"probe":{"rotation":90}}' where id = $1`, [pod]);
+    const talk = (ranges: Array<[number, number]>, over: Record<string, unknown> = {}) => gym(pod, { template: "talking", videoType: "yap", ...over }, { clips: ranges.map(([inS, outS]) => ({ mediaId: pod, inS, outS, speed: 1 as const })), audio: "voice", coverS: 1 } as Partial<Edl>);
+    const errors = async (p: object) => ((await json(await editorHandIn(d, post({ ...p, checkOnly: true })))).body.errors ?? []).join("\n") as string;
+    const listed = async () => (await listCloudClips(db, { onlyIds: [pod] }))[0];
+    const mediaOf = (h: { r: unknown }) => (h.r as { mediaId: string }).mediaId;
+
+    const first = await handIn(talk([[100, 120], [130, 140]]));
+    await postIt(mediaOf(first));
+    expect((await media(pod)).lifecycle).toBe("used");
+    // Listed without --used, with what is gone and the size it plays at.
+    expect(await listed()).toMatchObject({ lifecycle: "used", shown: [[100, 120], [130, 140]], width: 1080, height: 1920 });
+
+    // Nothing the posted short showed, not even a second of it; right up to its edge is fine.
+    expect(await errors(talk([[119.5, 135]]))).toMatch(/earlier video already shows/);
+    expect(await errors(talk([[139.8, 150]]))).toMatch(/earlier video already shows/);
+    expect(await errors(talk([[120, 130]]))).toBe("");
+    const second = await handIn(talk([[120, 130]]));
+    expect(second.r.kind).toBe("done");
+
+    // Waiting in Review counts; a discarded one gives its footage back; its own Redo may reuse it.
+    expect(await errors(talk([[121, 131]]))).toMatch(/earlier video already shows/);
+    const redo = (await requestCloudRedo(db, mediaOf(second), { feedback: "shorter", chips: [], chipLabels: [], remember: false })) as { id: string };
+    const third = await handIn(talk([[120, 129]], { redoId: redo.id }));
+    expect(third.r.kind).toBe("done");
+    expect((await listed())!.shown).toEqual([[100, 120], [120, 129], [130, 140]]);
+    const spare = await handIn(talk([[500, 520]]));
+    expect(await discardAutoEdit(db, mediaOf(spare))).toEqual({ ok: true });
+    expect(await errors(talk([[500, 520]]))).toBe("");
+
+    // The next short is approved and posted like any other; the raw take just stays used.
+    await postIt(mediaOf(third));
+    expect((await media(pod)).lifecycle).toBe("used");
+
+    // A Studio video of it counts too, posted or not; so does a copy that doesn't say which part it took.
+    const studio = async (params: object, lifecycle: string) => {
+      const m = await clip({ role: "final", lifecycle });
+      await db.query(`insert into media_edits (kind, source_media_id, params, status, result_media_id) values ('studio', $1, $2::jsonb, 'done', $3)`, [pod, JSON.stringify(params), m]);
+      return m;
+    };
+    await studio({ clips: [{ mediaId: pod, inS: 700, outS: 720 }] }, "posted");
+    const dropped = await studio({ clips: [{ mediaId: pod, inS: 800, outS: 820 }] }, "archived");
+    expect(dropped).toBeTruthy();
+    expect(await errors(talk([[710, 730]]))).toMatch(/earlier video already shows/);
+    expect(await errors(talk([[800, 820]]))).toBe("");
+    await studio({ trimStartS: 5 }, "posted");
+    expect(await errors(talk([[2000, 2020]]))).toMatch(/earlier video already shows/);
+  });
+
+  it("only raw talking takes: a used gym clip or a used finished video stays closed", async () => {
+    const used = await clip({ lifecycle: "used", type: "workout" });
+    const finalYap = await clip({ lifecycle: "used", type: "yap", role: "final" });
+    expect(await listCloudClips(db, { onlyIds: [used, finalYap] })).toEqual([]);
+    const errors = async (p: object) => ((await json(await editorHandIn(d, post({ ...p, checkOnly: true })))).body.errors ?? []).join("\n") as string;
+    expect(await errors(gym(used))).toMatch(/is used, so it can't be used/);
+    expect(await errors(gym(finalYap, { template: "talking", videoType: "yap" }, { audio: "voice" } as Partial<Edl>))).toMatch(/is used, so it can't be used/);
+  });
+
   it("Redo waits for Claude (never the app's own editor), carries his words, and replaces the old video", async () => {
     const src = await clip();
     const first = await handIn(gym(src));
