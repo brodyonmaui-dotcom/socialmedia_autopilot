@@ -37,6 +37,7 @@ Notes:
 - **Trending sounds:** always finished in the app (draft route).
 
 ## If something fails
+- Zernio accepting a scheduled post isn't TikTok publishing it. The worker (`tiktok-verify`) reads Zernio's post list 10 min, 1 h and 4 h after a post's time; a refusal raises a `final-failure` alert ("TikTok didn't publish this video…"). It only reads: nothing is resent, and the post stays `published` in the calendar. Drafts are skipped. A status other than `published`/`failed` raises nothing.
 - "Too many posts in the last 24 hours via the API" → wait for the rolling window or post that one in the app; lower the daily count.
 - "TikTok allows only 5 pending drafts" → finish or discard drafts in the TikTok app.
 - Upload timeout → treat it as **unknown** and check the profile before retrying (`docs/runbooks/failed-or-unknown-post.md`).

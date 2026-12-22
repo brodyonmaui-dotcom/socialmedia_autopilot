@@ -8,3 +8,4 @@ export * from "./registry.js";
 export * from "./comments/index.js";
 export * from "./instagram-media.js";
 export * from "./zernio-history.js";
+export * from "./zernio-status.js";

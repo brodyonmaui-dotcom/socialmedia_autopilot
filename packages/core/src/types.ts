@@ -105,6 +105,9 @@ export const ALERT_KINDS = [
   "review-waiting", // 2026-12-08: the morning review nudge: edits wait in Review, or nothing was made in 2 days (pushed, at most one a day)
 ] as const;
 
+/** How the worker's tiktok-verify alert ('final-failure') starts; the alerts page words this case differently from a failed send. */
+export const TIKTOK_REFUSED_LATER = "TikTok didn't publish this video when its time came";
+
 /** F20-F: Instagram trial reels by default. Setting keys + defaults shared by the worker and Settings. */
 export const IG_TRIAL_REELS_KEY = "ig_trial_reels"; // jsonb boolean, default off
 export const TRIAL_REELS_MIN_FOLLOWERS_KEY = "trial_reels_min_followers"; // jsonb number

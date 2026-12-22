@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ALERT_KINDS, type AlertKind } from "@autopilot/core";
+import { ALERT_KINDS, TIKTOK_REFUSED_LATER, type AlertKind } from "@autopilot/core";
 import type { AlertView } from "../queries.js";
 import { previewTitle } from "../queries.js";
 import { describeAlert, handleSummary } from "../view.js";
@@ -115,6 +115,12 @@ describe("describeAlert", () => {
       expect(d.title).toContain("YouTube");
       expect(d.actions).toEqual([{ kind: "link", label: "Open in calendar", href: "/calendar?view=week&d=2099-01-05" }]);
     }
+  });
+
+  it("a TikTok refused after the hand-off isn't worded as a failed send (there is nothing to retry)", () => {
+    const d = describeAlert(view({ kind: "final-failure", source: "tiktok", platform: "tiktok", message: `${TIKTOK_REFUSED_LATER}: "x". It won't be sent again.` }), NOW, TZ);
+    expect(d.title).toBe("A TikTok post didn't go live");
+    expect(d.why).not.toMatch(/Retry/);
   });
 
   it("token-health names the connection and the runbook", () => {
