@@ -1,7 +1,7 @@
 // Pure view logic for the /alerts page (app/alerts). No DB, no React. Tested in __tests__/view.test.ts.
 // Labels come from queries.ts (read only); this module only arranges them.
 import { KIND_ORDER, kindLabel, sourceLabel, type AlertState } from "./queries.js";
-import { PUSH_KINDS_DEFAULT, localClock12, type AlertKind } from "@autopilot/core";
+import { PUSH_KINDS_DEFAULT, TIKTOK_REFUSED_LATER, localClock12, type AlertKind } from "@autopilot/core";
 import { batchRedirect } from "../calendar/model.js";
 import type { AlertView } from "./queries.js";
 
@@ -198,6 +198,8 @@ export function describeAlert(a: AlertView, _now: Date, timeZone: string, extra:
         ],
       };
     case "final-failure":
+      if (a.message.startsWith(TIKTOK_REFUSED_LATER))
+        return { title: "A TikTok post didn't go live", body: msg, why: "The calendar still says published: it was handed over fine, and TikTok refused it later.", actions: calendar };
       return { title: `A ${post} failed to send`, body: msg, why: "Retry it, or record it as published if it went out.", actions: calendar };
     case "unknown-outcome":
       return { title: `A ${post} may or may not have gone out`, body: msg, why: "Check the platform before retrying, so it can't post twice.", actions: calendar };
@@ -224,6 +226,13 @@ export function describeAlert(a: AlertView, _now: Date, timeZone: string, extra:
       return { title: `A reply${where ? ` on ${where}` : ""} failed to send`, body: msg, actions: [{ kind: "link", label: "Open Inbox", href: "/inbox" }] };
     case "engagement-unknown":
       return { title: `A reply${where ? ` on ${where}` : ""} may or may not have gone out`, body: msg, actions: [{ kind: "link", label: "Open Inbox", href: "/inbox" }] };
+    case "comments-stale":
+      return {
+        title: `${where ? `${where} comments` : "Comments"} aren't being read`,
+        body: msg,
+        why: "New comments don't reach your Inbox meanwhile. This alert closes by itself once they are read again.",
+        actions: [{ kind: "link", label: "Open Platforms", href: `/platforms/${a.source === "youtube" || a.source === "tiktok" ? a.source : "instagram"}` }],
+      };
     case "metrics-health":
       return { title: "Some numbers could not be fetched", body: msg, actions: [{ kind: "link", label: "Open Platforms", href: "/platforms/instagram" }] };
     case "trial-reels-ready":
@@ -236,13 +245,15 @@ export function describeAlert(a: AlertView, _now: Date, timeZone: string, extra:
       return { title: "An approved render was scheduled", body: msg, actions: calendar };
     case "batch-ready":
       return { title: "Next week's drafts are ready for captions", body: msg, actions: calendar };
-    case "review-waiting":
+    case "review-waiting": {
+      const none = /^No new edits/.test(a.message); // the worker's review-nudge.ts writes both cases under this kind
       return {
-        title: "Your edits are waiting in Review",
+        title: none ? "No new edits to review" : "Your edits are waiting in Review",
         body: msg,
-        why: "Edits only post after you approve them. This reminder comes at most once a day.",
+        why: none ? "This reminder comes at most once a day." : "Edits only post after you approve them. This reminder comes at most once a day.",
         actions: [{ kind: "link", label: "Open Review", href: "/review" }],
       };
+    }
     case "drafts-rolled":
       return {
         title: "Drafts you hadn't approved moved to the next open slots",

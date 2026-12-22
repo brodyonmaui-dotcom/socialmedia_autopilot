@@ -5,6 +5,8 @@ export const QUEUES = {
   health: "health-check",
   outboxTick: "outbox-tick",
   tokenHealth: "token-health",
+  /** Every 10 min: TikTok posts past their time are looked up at Zernio (read-only, at most 3 times each); a refusal raises an alert. */
+  tiktokVerify: "tiktok-verify",
   engagementPoll: "engagement-poll",
   engagementTriage: "engagement-triage",
   engagementSend: "engagement-send",

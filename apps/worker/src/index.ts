@@ -6,6 +6,7 @@ import { registerHealthJob } from "./jobs/health.js";
 import { registerOutboxJob } from "./jobs/register-outbox.js";
 import { startupStatus, writeWorkerStatus, type HeartbeatInfo } from "./jobs/heartbeat.js";
 import { registerTokenHealthJob, tokenHealthConfigFromEnv } from "./jobs/token-health.js";
+import { registerTikTokVerifyJob } from "./jobs/tiktok-verify.js";
 import { registerAlertPushJob } from "./jobs/alert-push.js";
 import { accountStartupLine, analyticsSourcesFromEnv, registerAccountIngestJob } from "./jobs/account-ingest.js";
 import { registerResearchRefreshJob, researchEnvFromEnv, researchStartupLine } from "./jobs/research-refresh.js";
@@ -75,6 +76,8 @@ await registerOutboxJob(
   heartbeat,
 );
 await registerTokenHealthJob(boss, pool, tokenHealthConfigFromEnv(process.env));
+// Zernio accepting a scheduled TikTok isn't TikTok publishing it: read back what became of it (read-only, never resends).
+await registerTikTokVerifyJob(boss, pool, credentials.tiktok ?? null);
 const analyticsCfg = analyticsSourcesFromEnv(process.env);
 // Account-wide analytics (all recent IG/YT posts, incl. ones posted by hand): read-only, every 6 h.
 await registerAccountIngestJob(boss, pool, analyticsCfg, timeZone);

@@ -135,6 +135,28 @@ describe("engagement poll", () => {
   });
 });
 
+describe("engagement poll: no good poll for 6 h", () => {
+  it("raises only then, never for a platform that isn't connected or is off, and a good poll resolves", async () => {
+    const store = Object.assign(new JobStore(), {
+      seen: [] as string[],
+      async raiseCommentsStale(p: string) { this.seen.push(`raise ${p}`); return true; },
+      async resolveCommentsStale(p: string) { this.seen.push(`resolve ${p}`); },
+    });
+    store.settings = normalizeEngagement({ mode: { instagram: "off", youtube: "shadow", tiktok: "shadow" } });
+    let down = true;
+    const broken = (platform: EngagementPlatform): CommentSource => ({ platform, async fetchRecent(cursor) { if (down) throw new Error("x"); return { comments: [], cursor }; }, async fetchThread() { return null; } });
+    const sources = new Map<EngagementPlatform, CommentSource>([["instagram", broken("instagram")], ["youtube", broken("youtube")], ["tiktok", { ...broken("tiktok"), placeholder: true }]]);
+    const poll = (h: number) => runEngagementPollWith(store, sources, quiet, new Date(NOW.getTime() + h * 3_600_000), NOW);
+    await poll(5.9);
+    expect(store.seen).toEqual([]);
+    await poll(6);
+    expect(store.seen).toEqual(["raise youtube"]);
+    down = false;
+    await poll(6.1);
+    expect(store.seen).toContain("resolve youtube");
+  });
+});
+
 describe("engagement triage", () => {
   it("a pre-rule hit never calls the model and stores a rules verdict", async () => {
     const store = new JobStore();

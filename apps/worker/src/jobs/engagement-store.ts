@@ -68,6 +68,14 @@ export interface EngagementJobStore extends EngagementStore {
   insertDmDraft(threadId: string, forPlatformMessageId: string | null, text: string, bucket: string | null): Promise<void>;
 }
 
+/** A platform whose comments haven't been read for hours (engagement-poll.ts). Optional there so older fakes keep working. */
+export interface StalePollStore {
+  /** One 'comments-stale' alert per outage: none while one is open, nor again (once acknowledged) until a good poll. True when raised. */
+  raiseCommentsStale(platform: EngagementPlatform, message: string, lastGoodPoll: Date | null, now: Date): Promise<boolean>;
+  /** After a good poll: closes the open one (a timestamp; rows are never deleted). */
+  resolveCommentsStale(platform: EngagementPlatform, now: Date): Promise<void>;
+}
+
 /** Run 4 (0012): promo list, ignored DM threads, reply-ready pings. Optional on the job stores so older fakes keep working. */
 export interface InboxJobStore {
   loadPromoAccounts(): Promise<PromoAccount[]>;
@@ -121,7 +129,7 @@ function toActionRow(r: ActionDbRow): EngagementActionRow {
 const SENT_AT = "coalesce(a.sent_at, a.updated_at)";
 const FROM_ACTIONS = "from engagement_actions a join comments c on c.id = a.comment_id";
 
-export class PgEngagementStore implements EngagementJobStore, InboxJobStore {
+export class PgEngagementStore implements EngagementJobStore, InboxJobStore, StalePollStore {
   constructor(private readonly pool: OutboxPool) {}
 
   // ---- settings ----
@@ -449,6 +457,22 @@ export class PgEngagementStore implements EngagementJobStore, InboxJobStore {
        on conflict (platform) do update set cursor = excluded.cursor, polled_at = excluded.polled_at`,
       [platform, JSON.stringify(cursor ?? null), now],
     );
+  }
+
+  async raiseCommentsStale(platform: EngagementPlatform, message: string, lastGoodPoll: Date | null, now: Date): Promise<boolean> {
+    const { rows } = await this.pool.query(
+      `insert into alerts (kind, batch_item_id, platform, message, created_at)
+       select 'comments-stale', null, $1, $2, $3
+        where not exists (select 1 from alerts where kind = 'comments-stale' and platform = $1
+                            and (acknowledged_at is null or created_at > coalesce($4::timestamptz, '-infinity')))
+       returning id`,
+      [platform, message, now, lastGoodPoll],
+    );
+    return rows.length === 1;
+  }
+
+  async resolveCommentsStale(platform: EngagementPlatform, now: Date): Promise<void> {
+    await this.pool.query(`update alerts set acknowledged_at = $2 where kind = 'comments-stale' and platform = $1 and acknowledged_at is null`, [platform, now]);
   }
 
   // ---- DMs (read + draft only) ----

@@ -1,7 +1,7 @@
 import { NonRetryableError } from "@autopilot/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { PlatformRequestError } from "../http.js";
-import { createTikTokCommentSource, parseTikTokCommentKey, tiktokCommentKey, TIKTOK_NOT_CONNECTED } from "../comments/tiktok.js";
+import { createTikTokCommentSource, TIKTOK_COMMENTS_UNAVAILABLE, parseTikTokCommentKey, tiktokCommentKey, TIKTOK_NOT_CONNECTED } from "../comments/tiktok.js";
 import { fixture, hasLocationKey, json, router, type Route } from "./helpers.js";
 
 const BASE = "https://zernio.com/api/v1";
@@ -63,21 +63,30 @@ describe("createTikTokCommentSource (Zernio Comments API)", () => {
     expect(none.cursor).toEqual({ since: "2026-11-22T11:00:00.000Z" });
   });
 
-  it("400 PLATFORM_LIMITATION → source unavailable: one log line, empty polls, no more calls", async () => {
+  it("400 PLATFORM_LIMITATION → source unavailable: one log line, polls say so (never a good empty poll), asked again after an hour", async () => {
     const lines: string[] = [];
     const r = router([[(u) => u.startsWith(`${BASE}/inbox/comments?`), () => json(fixture("zernio-tt-platform-limitation"), 400)]]);
     const src = createTikTokCommentSource({ ...cfgBase, fetch: r.fetch, log: (l) => lines.push(l) });
-    expect(await src.fetchRecent({ since: "x" })).toEqual({ comments: [], cursor: { since: "x" } });
-    expect(await src.fetchRecent({ since: "x" })).toEqual({ comments: [], cursor: { since: "x" } });
+    const none = { comments: [], cursor: { since: "x" }, unavailable: TIKTOK_COMMENTS_UNAVAILABLE };
+    expect(await src.fetchRecent({ since: "x" })).toEqual(none);
+    expect(await src.fetchRecent({ since: "x" })).toEqual(none);
     expect(lines).toEqual(["[engage] tiktok comments: source unavailable (PLATFORM_LIMITATION); connect TikTok through the Business app in Zernio"]);
     expect(r.calls).toHaveLength(1);
+    vi.useFakeTimers({ now: Date.now() + 61 * 60_000 });
+    try {
+      expect(await src.fetchRecent({ since: "x" })).toEqual(none);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(r.calls).toHaveLength(2);
+    expect(lines).toHaveLength(1);
   });
 
   it("a developer-app account under meta.accountsSkipped is unavailable too", async () => {
     const lines: string[] = [];
     const r = router([[(u) => u.startsWith(`${BASE}/inbox/comments?`), () => json({ data: [], meta: { accountsSkipped: ["acct_tt_fake"] } })]]);
     const src = createTikTokCommentSource({ ...cfgBase, fetch: r.fetch, log: (l) => lines.push(l) });
-    expect((await src.fetchRecent(undefined)).comments).toEqual([]);
+    expect(await src.fetchRecent(undefined)).toMatchObject({ comments: [], unavailable: TIKTOK_COMMENTS_UNAVAILABLE });
     expect(lines).toHaveLength(1);
   });
 

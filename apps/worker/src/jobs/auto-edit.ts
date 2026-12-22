@@ -119,6 +119,7 @@ import { describeLearnedStyle, labelVisionFrames, lintText, readFrameTexts, type
 import { QUEUES } from "../queue.js";
 import { inTransaction, raiseMediaConfigAlert, type Queryable } from "./media-common.js";
 import { fingerprintNewMedia, type Fingerprinter } from "./media-fingerprint.js";
+import { RetryLater } from "./retry-later.js";
 
 export const AUTO_EDIT_STORAGE_MISSING = "Storage (R2) is not set up in the worker, so auto edits can't be made";
 export const AUTO_EDIT_STORAGE_ALERT = `Auto edits are paused: ${AUTO_EDIT_STORAGE_MISSING}. Set the R2_* env names.`;
@@ -265,7 +266,8 @@ async function storeVision(db: Queryable, mediaId: string, v: VisionLabels): Pro
  * A clip's vision labels (F31): the cache for this file, else (with ANTHROPIC_API_KEY) six frames grabbed under the
  * ffmpeg gate from the library file (already stripped of metadata) and labelled by Haiku, then cached, also when the
  * reply was unusable (empty frames), so the same file is never asked about twice. null = no key, over the monthly
- * cap, or the frames couldn't be read: the planner then goes by the motion rhythm alone.
+ * cap, or the clip couldn't be fetched or read right now (retried later, see visionRetry): the planner then goes by
+ * the motion rhythm alone.
  */
 export async function ensureVisionLabels(
   d: AutoEditDeps,
@@ -286,11 +288,17 @@ export async function ensureVisionLabels(
     images = await withFfmpeg("background", () => grab(p, clip.durationS, dir));
   } catch (err) {
     if (err instanceof FixError && err.code === "ffmpeg-missing") return null;
-    // An unreadable file stays unreadable: remembered (no AI was asked), so the background never loops on it.
     (d.log ?? console.log)(`[auto-edit] vision frames skipped for ${clip.id.slice(0, 8)}: ${err instanceof FixError ? err.message : "error"}`);
+    // Storage, network, a time-out: nothing is remembered in the database, the background tries again later.
+    if (!(err instanceof FixError && err.code === "ffmpeg-failed")) {
+      visionRetry.fail(clip.r2Key, now.getTime());
+      return null;
+    }
+    // An unreadable file stays unreadable: remembered (no AI was asked), so the background never loops on it.
     await storeVision(d.db, clip.id, empty("frames-unreadable", 0));
     return [];
   }
+  visionRetry.ok(clip.r2Key);
   const r = await labelVisionFrames(images, { apiKey: d.anthropicKey, db: d.db as never, now, client: d.aiClient, blocklist: d.blocklist, log: d.log });
   // No key, over the cap, or no answer at all: nothing cached, asked again later.
   if (!r.ok && r.reason !== "invalid") return null;
@@ -303,6 +311,8 @@ export async function ensureVisionLabels(
 /** After a failed background call, background labelling rests this long (edits still ask when they need labels). */
 const VISION_PAUSE_MS = 30 * 60_000;
 let visionPausedUntil = 0;
+/** Files (r2 keys) whose frames couldn't be fetched or read in time: the background leaves them alone for a while. */
+const visionRetry = new RetryLater();
 
 /**
  * Background labelling (F31): while a type's rules need windows and AI is set up, label up to `max` auto-pick pool
@@ -323,10 +333,10 @@ export async function labelPoolVisionOnce(d: AutoEditDeps, max = d.visionPerTick
   if (!pool.length) return 0;
   const { rows } = await d.db.query(
     `select m.id, m.r2_key, m.duration_s from media m
-      where m.id = any($1::uuid[]) and coalesce(m.duration_s, 0) > 0
+      where m.id = any($1::uuid[]) and coalesce(m.duration_s, 0) > 0 and m.r2_key <> all($4::text[])
         and not exists (select 1 from media_analysis x where x.media_id = m.id and x.summary->'vision'->>'key' = m.r2_key and x.summary->'vision'->>'v' = $2)
       order by m.created_at desc limit $3`,
-    [pool.map((c) => c.mediaId), String(VISION_VERSION), max],
+    [pool.map((c) => c.mediaId), String(VISION_VERSION), max, visionRetry.resting(nowMs)],
   );
   let n = 0;
   for (const r of rows as Array<{ id: string; r2_key: string; duration_s: string | number }>) {
@@ -338,6 +348,7 @@ export async function labelPoolVisionOnce(d: AutoEditDeps, max = d.visionPerTick
         return local;
       }, tmp);
       if (frames === null) {
+        if (visionRetry.resting(nowMs).includes(r.r2_key)) continue; // only this file: on to the next one
         visionPausedUntil = nowMs + VISION_PAUSE_MS; // over the cap or no answer: rest, then try again
         break;
       }
