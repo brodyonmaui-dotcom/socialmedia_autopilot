@@ -33,13 +33,17 @@ export function silenceArgs(input: string, maxS = 600): string[] {
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
-/** The take's silent stretches (seconds). A clip without audio is one long silence. */
-export async function measureSilences(input: string, opts: { timeoutMs?: number } = {}): Promise<{ durationS: number; silences: Array<{ start: number; end: number }> }> {
+/**
+ * The take's silent stretches (seconds). A clip without audio is one long silence. `maxS` = read only this much
+ * (default 600). Throws when ffmpeg fails: "couldn't listen" must never read (or be cached) as "no pauses".
+ */
+export async function measureSilences(input: string, opts: { timeoutMs?: number; maxS?: number } = {}): Promise<{ durationS: number; silences: Array<{ start: number; end: number }> }> {
   const p = await probe(input);
   if (!p.hasAudio) return { durationS: p.durationS, silences: [{ start: 0, end: p.durationS }] };
-  const r = await runChecked("ffmpeg", silenceArgs(input), { timeoutMs: opts.timeoutMs ?? 5 * 60_000 });
+  const r = await runChecked("ffmpeg", silenceArgs(input, opts.maxS), { timeoutMs: opts.timeoutMs ?? 5 * 60_000 });
   if (r.missing) throw new FixError(FFMPEG_MISSING_MESSAGE, "ffmpeg-missing");
   if (r.timedOut) throw new FixError("Reading the take's sound took too long and was stopped.", "timeout");
+  if (r.code !== 0) throw new FixError("The take's sound couldn't be read.");
   return { durationS: p.durationS, silences: parseSilenceSegments(r.stderr, p.durationS).map((s) => ({ start: r2(s.start), end: r2(s.end) })) };
 }
 
