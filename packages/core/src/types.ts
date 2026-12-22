@@ -101,6 +101,7 @@ export const ALERT_KINDS = [
   "trial-reels-ready", // F20-F: Instagram reached the follower minimum for trial reels; the toggle is in Settings (pushed, once)
   "duplicate-held", // F26 A: the outbox held an approved post because the same video already went out on that platform (pushed)
   "drafts-rolled", // F30: the hourly roll-past-drafts job moved unapproved drafts past their time to the next open slots; still drafts (page-only)
+  "comments-stale", // 2026-12-22: a connected platform's comments haven't been read for 6 h; resolves itself after a good poll (page-only)
   "review-waiting", // 2026-12-08: the morning review nudge: edits wait in Review, or nothing was made in 2 days (pushed, at most one a day)
 ] as const;
 

@@ -41,6 +41,7 @@ const KIND_LABELS = {
   "trial-reels-ready": "Trial reels",
   "duplicate-held": "Duplicate held",
   "drafts-rolled": "Drafts moved",
+  "comments-stale": "Comments not read",
   "review-waiting": "Review reminder",
 };
 

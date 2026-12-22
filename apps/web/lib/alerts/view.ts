@@ -224,6 +224,13 @@ export function describeAlert(a: AlertView, _now: Date, timeZone: string, extra:
       return { title: `A reply${where ? ` on ${where}` : ""} failed to send`, body: msg, actions: [{ kind: "link", label: "Open Inbox", href: "/inbox" }] };
     case "engagement-unknown":
       return { title: `A reply${where ? ` on ${where}` : ""} may or may not have gone out`, body: msg, actions: [{ kind: "link", label: "Open Inbox", href: "/inbox" }] };
+    case "comments-stale":
+      return {
+        title: `${where ? `${where} comments` : "Comments"} aren't being read`,
+        body: msg,
+        why: "New comments don't reach your Inbox meanwhile. This alert closes by itself once they are read again.",
+        actions: [{ kind: "link", label: "Open Platforms", href: `/platforms/${a.source === "youtube" || a.source === "tiktok" ? a.source : "instagram"}` }],
+      };
     case "metrics-health":
       return { title: "Some numbers could not be fetched", body: msg, actions: [{ kind: "link", label: "Open Platforms", href: "/platforms/instagram" }] };
     case "trial-reels-ready":
