@@ -22,3 +22,6 @@ apps/web/tsconfig.tsbuildinfo
 
 # Agent worktrees (each is its own checkout)
 .claude/worktrees/
+
+# Python bytecode (apps/speech, scripts/editor)
+__pycache__/
