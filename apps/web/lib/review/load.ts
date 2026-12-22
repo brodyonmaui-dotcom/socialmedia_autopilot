@@ -44,8 +44,9 @@ export async function loadReview(pool: Pool, now: Date, timeZone: string): Promi
   const picker = items.length ? await createSlotPicker(pool, now, timeZone) : null;
   const cards: ReviewCard[] = items.map((item) => {
     const g = captionGroupForClip(item.videoType); // trading / unknown → no suggestion
-    const suggestion =
-      g === null
+    const suggestion = item.cloud
+      ? item.cloud.caption // Claude wrote one for this very video
+      : g === null
         ? ""
         : (composeTemplateCaption({ group: g, platform: "instagram", clipContext: item.hook ?? "", template: item.captionTemplate, recentCaptions: used, recentHashtagSets: hashtagSetsOf([...used].slice(-5).reverse()), seed: `review:${item.mediaId}` }) ?? "");
     if (suggestion) used.add(suggestion);
@@ -54,7 +55,7 @@ export async function loadReview(pool: Pool, now: Date, timeZone: string): Promi
       const at = picker?.pick(p.id as Platform) ?? null;
       slots[p.id] = at ? whenText(at, timeZone) : null;
     }
-    return { item, suggestion, title: (item.hook ?? "").slice(0, 100), slots, judge: judgeCaption(suggestion) };
+    return { item, suggestion, title: item.cloud ? item.cloud.title : (item.hook ?? "").slice(0, 100), slots, judge: judgeCaption(suggestion) };
   });
   return { cards, jobs };
 }

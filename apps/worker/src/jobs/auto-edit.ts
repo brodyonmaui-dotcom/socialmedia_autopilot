@@ -117,7 +117,7 @@ import {
 } from "@autopilot/media";
 import { describeLearnedStyle, labelVisionFrames, lintText, readFrameTexts, type StyleAiDeps } from "@autopilot/research";
 import { QUEUES } from "../queue.js";
-import { raiseMediaConfigAlert, type Queryable } from "./media-common.js";
+import { inTransaction, raiseMediaConfigAlert, type Queryable } from "./media-common.js";
 import { fingerprintNewMedia, type Fingerprinter } from "./media-fingerprint.js";
 
 export const AUTO_EDIT_STORAGE_MISSING = "Storage (R2) is not set up in the worker, so auto edits can't be made";
@@ -538,39 +538,6 @@ export async function resolveSound(
   return all.find((r) => String(r.id) === id) ?? null;
 }
 
-type TxDb = Queryable & { connect?: () => Promise<Queryable & { release(): void }>; release?: () => void };
-
-/**
- * Runs `fn` in one transaction: on a pool, a checked-out client with begin/commit; on a client that's already
- * checked out (the db tests' outer transaction), a savepoint. Rolls back and rethrows on any error.
- */
-export async function inTransaction<T>(db: Queryable, fn: (q: Queryable) => Promise<T>): Promise<T> {
-  const d = db as TxDb;
-  if (typeof d.release === "function" || typeof d.connect !== "function") {
-    await db.query("savepoint auto_edit_tx");
-    try {
-      const r = await fn(db);
-      await db.query("release savepoint auto_edit_tx");
-      return r;
-    } catch (err) {
-      await db.query("rollback to savepoint auto_edit_tx").catch(() => {});
-      throw err;
-    }
-  }
-  const c = await d.connect();
-  try {
-    await c.query("begin");
-    const r = await fn(c);
-    await c.query("commit");
-    return r;
-  } catch (err) {
-    await c.query("rollback").catch(() => {});
-    throw err;
-  } finally {
-    c.release();
-  }
-}
-
 /** Claims and makes one queued auto edit. */
 export async function runAutoEditOnce(d: AutoEditDeps): Promise<AutoEditOutcome> {
   const only = d.onlyIds ?? null;
@@ -581,7 +548,7 @@ export async function runAutoEditOnce(d: AutoEditDeps): Promise<AutoEditOutcome>
   );
   const claimed = await d.db.query(
     `update auto_edits set status = 'running', started_at = now()
-      where id = (select id from auto_edits where status = 'queued' and ($1::uuid[] is null or id = any($1))
+      where id = (select id from auto_edits where status = 'queued' and origin <> 'cloud-redo' and ($1::uuid[] is null or id = any($1))
                    order by requested_at for update skip locked limit 1)
       returning id, video_type, source_ids, style, seed, replaces, rules, template, template_options`,
     [only],
@@ -1016,7 +983,7 @@ export interface AutoEditPlanResult {
   /** Review + Ready videos plus edits still being made, when the run looked. */
   have: number;
   queued: number;
-  skipped: null | "off" | "enough" | "no-clips";
+  skipped: null | "off" | "enough" | "no-clips" | "cloud-editor";
   /** F33: what was queued per template. */
   byTemplate?: Partial<Record<EditTemplate, number>>;
 }
@@ -1045,14 +1012,16 @@ async function madeWithin(db: Queryable, template: EditTemplate, hours: number, 
  * (0 = off), it queues what settings auto_edit_daily asks for (F33 defaults): 1 day breakdown and 1 gym edit a day when
  * there is footage (the gym edit avoids the day breakdown's best set per exercise), a split breakdown once a week, 1
  * talking edit a day when a yap/trading take waits; then, only with `montage` on, F27 montages up to the target.
- * Every auto-pick prefers the newest footage. Never schedules or approves anything.
+ * Every auto-pick prefers the newest footage. Never schedules or approves anything. Off while Claude edits in the cloud
+ * (EDITOR_API_TOKEN set): one editor at a time, so the two never use up the same footage.
  */
 export async function runAutoEditPlanOnce(
   db: Queryable,
-  opts: { timeZone?: string; log?: (l: string) => void; onlyIds?: string[]; now?: Date; /** Tests only: assume this Review + Ready count. */ have?: number } = {},
+  opts: { timeZone?: string; log?: (l: string) => void; onlyIds?: string[]; now?: Date; /** Tests only: assume this Review + Ready count. */ have?: number; cloudEditor?: boolean } = {},
 ): Promise<AutoEditPlanResult> {
   const min = await getAutoEditMinQueue(db);
   if (min === 0) return { min, have: 0, queued: 0, skipped: "off" };
+  if (opts.cloudEditor) return { min, have: 0, queued: 0, skipped: "cloud-editor" };
   const have =
     opts.have ??
     Number(
@@ -1107,7 +1076,7 @@ export async function registerAutoEditJobs(boss: AutoEditBoss, depsIn: AutoEditD
   }
   await boss.createQueue(QUEUES.autoEditPlan);
   await boss.work(QUEUES.autoEditPlan, { batchSize: 1 }, async () => {
-    const r = await runAutoEditPlanOnce(deps.db, { timeZone, log });
+    const r = await runAutoEditPlanOnce(deps.db, { timeZone, log, cloudEditor: !!(deps.env ?? process.env).EDITOR_API_TOKEN?.trim() });
     log(formatAutoEditPlanLine(r));
     return r;
   });

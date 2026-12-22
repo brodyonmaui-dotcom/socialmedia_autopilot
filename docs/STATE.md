@@ -1,4 +1,6 @@
-# State (read this instead of history; updated 2026-12-08)
+# State (read this instead of history; updated 2026-12-22)
+
+**2026-12-22: Claude edits in the cloud (branch `claude/eager-noether-9pn6v7`, migration 0026 pending on the VPS, next 0027): token API `/app/api/editor`, `pnpm editor` bench, hard rules in `cloud-rules.ts`, skill `edit-videos`, `docs/editing-style.md`. Turn on: `docs/runbooks/cloud-editor.md`. Then three real test edits for his OK, then a schedule. Not yet done: any edit on real footage.**
 
 **2026-12-08: migration 0025 (next 0026): a post added for a clip at the very moment its last post goes out (or while it is filed away / marked as a style example) is refused with AP001 instead of sitting pending on a `posted` clip. `batch_items_lifecycle_after` re-runs the guard's check right after the clip's sync, under the clip lock; the lock is deliberately NOT in the BEFORE guard (it would come before the foreign-key checks and deadlock with addItem's `FOR UPDATE` on the week row: ~300 deadlocks per 1,500 writes in a local stress run). Apply after 0024 (`docs/runbooks/migrations.md`). Same PR, app side (no migration): Mark as style example (`markExamplesTx`) locks the clips `FOR NO KEY UPDATE` after their posts and re-reads the posts, so a draft committed between the read and the archive is rejected with the mark instead of staying pending on the archived example. The PR also carries PR #43 (0024) until #43 merges.**
 
@@ -24,7 +26,7 @@ Single-creator tool: phone-first dashboard + always-on worker that posts approve
 - Web dashboard (`apps/web`, basePath `/app`): Home, Calendar (replaced Batches), Inbox (+DMs), Library, Research, Platforms (incl. Snapchat handoff), Alerts, Notifications, Settings, passkey login.
 - Worker jobs (`apps/worker/src/jobs`): health, outbox-tick, token-health, account-ingest, research-refresh, alert-push, weekly-draft (Sun 18:00 local: tops up next week, 1 library clip/uncovered day to IG+YT+TikTok, empty captions, `batch-ready` push), studio-render, engagement poll/triage/send, dm-poll.
 - S1.5 prune batch A removed: reel maker, Touch-up, Analytics pages + hourly analytics-ingest, laptop ingest (`tools/ingest-agent`, `/post-ready`), weekly report, `schedule-batch` / `schedule-catchup` / `find-duplicates` / night report scripts, redirect stubs (`/batches`, `/more`, `/handoff`). Sounds moved to `/studio/sounds`.
-- Packages (`packages/*`): core (scheduler, outbox, lifecycle), adapters, db (migrations 0001-0025, next 0026), media, analytics, research, engagement.
+- Packages (`packages/*`): core (scheduler, outbox, lifecycle), adapters, db (migrations 0001-0026, next 0027), media, analytics, research, engagement.
 
 ## What's deployed
 VPS runs `main` (DB: migrations 0001-0024 applied, checked 2026-12-08). **Worker is LIVE since 2026-11-19** (`DRY_RUN=false`, `WORKER_LIVE=1`); YouTube/TikTok confirmed posting through the outbox. Check anytime with `./infra/diagnose-posting.sh`.

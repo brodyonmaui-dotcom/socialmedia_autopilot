@@ -5,7 +5,7 @@ Single-creator tool: phone-first dashboard + always-on worker that posts approve
 ## Read first
 - `docs/decisions.md`: approved decisions (hosting, routes, AI split, trials, IG login)
 - `docs/research.md`: platform facts + the **verification log** at the end (newest truth)
-- `docs/m0-plan.md`: milestones and dates. `docs/voice.md`: caption/reply voice (once written)
+- `docs/m0-plan.md`: milestones and dates. `docs/voice.md`: caption/reply voice. `docs/editing-style.md`: how his videos are cut
 
 ## Non-negotiables (never trade these for features)
 1. Official APIs/SDKs or a reputable middleman (Zernio) only. No passwords stored, no private APIs, no browser bots or headless logins. If it can't be done officially, it becomes an assisted (tap-to-post) step.
@@ -30,7 +30,7 @@ Single-creator tool: phone-first dashboard + always-on worker that posts approve
 - `packages/core`: shared types, capability matrix, adapters
 - `scripts/probes/`: M0 platform probes (`pnpm probe:ig|yt|tiktok|ai`)
 - `infra/`: docker compose, Caddyfile, bootstrap/backup/restore scripts
-- `.claude/skills/`: weekly-batch, research-brief, weekly-report, platform-check
+- `.claude/skills/`: edit-videos, weekly-batch, research-brief, platform-check, cross-post-backfill
 
 ## Working rules (credit efficiency)
 - Scripts do the heavy lifting and print one-line summaries; details go to `logs/` (gitignored). Read a log only when a summary says FAIL.
@@ -49,4 +49,5 @@ Single-creator tool: phone-first dashboard + always-on worker that posts approve
 
 ## Commands
 - `pnpm install` · `pnpm typecheck` · `pnpm test`
+- Cloud editing: `pnpm -s editor state|clips|look|render|submit` (`docs/runbooks/cloud-editor.md`)
 - On the VPS: `./infra/probe.sh <ig|yt|tiktok|ai> [flags]`, `cd infra && docker compose up -d`

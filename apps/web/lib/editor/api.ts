@@ -1,0 +1,152 @@
+// Route cores for /app/api/editor (server only): what a cloud session may do. Read the usable clips, sounds and the
+// creator's feedback; hand in a finished edit, which the worker files in Review. There is deliberately no way here
+// to approve, schedule, publish, change settings or delete. Deps are injected so the rules are testable.
+import {
+  checkCloudHandIn,
+  cloudEditStatus,
+  cloudFileKey,
+  cloudState,
+  cloudUploadId,
+  failCloudEdit,
+  listCloudClips,
+  listCloudExamples,
+  listCloudSounds,
+  openCloudEdit,
+  type CloudEditInput,
+  type CloudLint,
+  localDay,
+} from "@autopilot/media/src/cloud-edits.js";
+import { getGymSplit } from "@autopilot/media/src/auto-edit-store.js";
+import type { MultipartStorage } from "@autopilot/media/src/storage.js";
+import { lintText } from "@autopilot/research";
+import { abortUpload, completeUpload, signParts, startUpload, type Queryable } from "../uploads/data.js";
+import type { DirectStorage } from "../uploads/direct.js";
+import { isUuid } from "../uploads/validate.js";
+import { editorJson as json } from "./auth.js";
+
+/** A finished edit is at most 90 s of 1080x1920: far below this. */
+export const EDIT_MAX_BYTES = 400 * 1024 ** 2;
+/** Download links work this long. */
+export const FILE_TTL_S = 60 * 60;
+const BODY_MAX = 200_000;
+
+export interface EditorDeps {
+  db: Queryable;
+  storage: MultipartStorage | null;
+  direct: DirectStorage | null;
+  signGet: ((key: string, ttlS: number) => Promise<string>) | null;
+  timeZone?: string;
+  blocklist: string[];
+  log?: (l: string) => void;
+}
+
+/** The app's own caption lint, errors only (voice.md + the location boundary). */
+export function cloudLint(blocklist: string[]): CloudLint {
+  return (text, kind) =>
+    lintText({ text, kind, ...(kind === "caption" ? { platform: "instagram" as const } : {}), blocklist })
+      .issues.filter((i) => i.severity === "error")
+      .map((i) => i.message);
+}
+
+async function readBody(req: Request): Promise<Record<string, unknown> | null> {
+  try {
+    const t = await req.text();
+    if (t.length > BODY_MAX) return null;
+    const v = JSON.parse(t || "{}");
+    return v && typeof v === "object" && !Array.isArray(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function editorState(d: EditorDeps): Promise<Response> {
+  const [state, split, captions] = await Promise.all([
+    cloudState(d.db),
+    getGymSplit(d.db),
+    d.db.query(`select caption from (select caption, max(created_at) as at from batch_items where platform = 'instagram' and caption <> '' group by caption) c order by at desc limit 25`),
+  ]);
+  return json(200, { ...state, gymSplit: split, recentCaptions: (captions.rows as Array<{ caption: string }>).map((r) => r.caption) });
+}
+
+export async function editorClips(d: EditorDeps, url: string): Promise<Response> {
+  const q = new URL(url, "http://local").searchParams;
+  const n = (k: string) => (q.has(k) && Number.isFinite(Number(q.get(k))) ? Number(q.get(k)) : undefined);
+  const type = q.get("type");
+  const clips = await listCloudClips(d.db, { sinceDays: n("days"), limit: n("limit"), videoType: type || null, includeUsed: q.get("used") === "1" });
+  // The creator's own day, worked out here so the session never needs (or learns) the time zone.
+  return json(200, { clips: clips.map((c) => ({ ...c, day: localDay(c.recordedAt, d.timeZone) })) });
+}
+
+export async function editorSounds(d: EditorDeps): Promise<Response> {
+  const [sounds, examples] = await Promise.all([listCloudSounds(d.db), listCloudExamples(d.db)]);
+  return json(200, { sounds, examples });
+}
+
+/** A one-hour download link for one clip, example or sound the session may see. */
+export async function editorFile(d: EditorDeps, url: string): Promise<Response> {
+  const q = new URL(url, "http://local").searchParams;
+  const kind = q.get("kind") === "sound" ? "sound" : "clip";
+  if (!d.signGet) return json(503, { error: "Storage (R2) isn't set up on the server." });
+  const key = await cloudFileKey(d.db, kind, q.get("id") ?? "");
+  if (!key) return json(404, { error: "No such file, or it can't be used." });
+  return json(200, { url: await d.signGet(key, FILE_TTL_S), ttlS: FILE_TTL_S, ext: key.split(".").pop() ?? "mp4" });
+}
+
+/** POST { template, videoType, edl, caption, title, note?, redoId?, sizeBytes }: checked; with checkOnly nothing is stored. */
+export async function editorHandIn(d: EditorDeps, req: Request): Promise<Response> {
+  const body = await readBody(req);
+  if (!body) return json(400, { errors: ["Send the edit as JSON."] });
+  const r = await checkCloudHandIn(d.db, body as CloudEditInput, cloudLint(d.blocklist));
+  if (!r.ok) return json(422, { errors: r.errors });
+  if (body.checkOnly === true) return json(200, { ok: true, warnings: r.warnings });
+  const size = body.sizeBytes;
+  if (typeof size !== "number" || !Number.isSafeInteger(size) || size < 1 || size > EDIT_MAX_BYTES) return json(400, { errors: ["sizeBytes: the size of the finished video, up to 400 MB."] });
+  if (!d.direct) return json(503, { errors: ["Storage (R2) isn't set up on the server."] });
+  const up = await startUpload(d.db, d.storage, { name: `claude-${r.edit.template}.mp4`, size, type: "video/mp4", role: "final", videoType: r.edit.videoType }, d.log, d.direct);
+  if (!up.ok) return json(503, { errors: [up.error] });
+  let opened: Awaited<ReturnType<typeof openCloudEdit>>;
+  try {
+    opened = await openCloudEdit(d.db, r.edit, up.uploadId);
+  } catch (err) {
+    await abortUpload(d.db, d.storage, up.uploadId, d.log).catch(() => {});
+    throw err;
+  }
+  if (!opened.ok) {
+    await abortUpload(d.db, d.storage, up.uploadId, d.log);
+    return json(409, { errors: [opened.error] });
+  }
+  return json(200, { ok: true, id: opened.id, partSize: up.partSize, warnings: r.warnings });
+}
+
+export async function editorEditStatus(d: EditorDeps, id: string): Promise<Response> {
+  const v = await cloudEditStatus(d.db, id);
+  return v ? json(200, v) : json(404, { error: "No such edit." });
+}
+
+const openUpload = async (d: EditorDeps, id: string) => (isUuid(id) ? cloudUploadId(d.db, id) : null);
+const GONE = () => json(404, { error: "No such open edit." });
+
+export async function editorSign(d: EditorDeps, id: string, req: Request): Promise<Response> {
+  const up = await openUpload(d, id);
+  if (!up) return GONE();
+  const body = await readBody(req);
+  const r = await signParts(d.db, d.direct, up, Array.isArray(body?.parts) ? body.parts : [], d.log);
+  return r.ok ? json(200, { urls: r.urls, ttlS: r.ttlS }) : json(r.status, { error: r.error });
+}
+
+export async function editorComplete(d: EditorDeps, id: string): Promise<Response> {
+  const up = await openUpload(d, id);
+  if (!up) return GONE();
+  const r = await completeUpload(d.db, d.storage, up, d.log, d.direct);
+  return r.ok ? json(200, { status: r.status }) : json(r.status, { error: r.error });
+}
+
+/** The session gives up on its own unfinished hand-in. Never touches a video that is already filed. */
+export async function editorCancel(d: EditorDeps, id: string): Promise<Response> {
+  const up = await openUpload(d, id);
+  if (!up) return GONE();
+  const r = await abortUpload(d.db, d.storage, up, d.log);
+  if (!r.ok) return json(r.status, { error: r.error });
+  await failCloudEdit(d.db, up, "Claude cancelled this hand-in.");
+  return json(200, { status: "cancelled" });
+}

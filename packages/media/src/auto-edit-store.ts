@@ -58,6 +58,7 @@ import {
   type GymTemplate,
   type TemplateOptions,
 } from "./template-settings.js";
+import { dropCloudRedos } from "./cloud-edits.js";
 import { captionTemplateFor, SPLIT_BREAKDOWN, type TemplateInfo } from "./templates.js";
 import { loadPoolFacts, templatePickRequests, type TemplatePickDay, type TemplatePickExercise } from "./templates-pick.js";
 import type { TemplateMeasurement } from "./template-learn.js";
@@ -87,6 +88,7 @@ export const AUTO_EDIT_MIN_QUEUE_MAX = 20;
 export const AUTO_PICK_LIMIT = 5;
 /** F33: a template's auto-pick looks at the newest N pool clips at most (their motion/vision JSON is read). */
 export const TEMPLATE_POOL_MAX = 300;
+/** Claude's cloud edits use their own origins (cloud-edits.ts: "cloud", "cloud-redo"). */
 export type AutoEditOrigin = "manual" | "auto-pick" | "top-up" | "redo" | "preview";
 export type AutoEditStatus = "queued" | "running" | "done" | "failed";
 
@@ -469,12 +471,14 @@ export interface ReviewItem {
   templateInfo: TemplateInfo | null;
   /** F33: pass to composeTemplateCaption / composeCaption as `template` (null = the usual hook captions). */
   captionTemplate: CaptionTemplateContext | null;
+  /** Made by Claude in a cloud session: the caption, YouTube title and one-line reason it came with (null = made by the app). */
+  cloud: { caption: string; title: string; note: string | null } | null;
   /** F33 recency: when its newest source clip was recorded (ISO; null = not an auto edit). Review lists newest footage first. */
   footageAt: string | null;
 }
 
 const REVIEW_SQL = `select m.id, m.video_type, m.duration_s, m.poster_key, coalesce(m.lifecycle_at, m.created_at) as at,
-       a.id as auto_edit_id, a.source_ids, a.style, a.feedback, a.template, a.template_options, a.template_info, e.params as edl,
+       a.id as auto_edit_id, a.source_ids, a.style, a.feedback, a.template, a.template_options, a.template_info, a.origin, a.caption, a.title, a.note, e.params as edl,
        (select max(coalesce(s.captured_at, s.created_at)) from media s where s.id = any(a.source_ids)) as footage_at,
        exists (select 1 from auto_edits x where a.id is not null and x.replaces = a.id and x.status in ('queued','running')) as redo_pending
   from media m
@@ -501,7 +505,8 @@ export async function listReviewItems(db: AutoEditDb, opts: { limit?: number; me
     const template: EditTemplate = isEditTemplate(r.template) ? r.template : "montage";
     const options = isGymTemplate(template) ? templateOptionsOrDefault(template, r.template_options) : null;
     const talkingBed = template === "talking" ? talkingStyleOrDefault(r.style).bed.mode : null;
-    const musicMode = options ? options.music.mode : talkingBed ? talkingBed : style?.ok ? style.style.music.mode : null;
+    const cloud = r.origin === "cloud" || r.origin === "cloud-redo";
+    const musicMode = cloud ? (edl?.sound ? "library" : "in-app") : options ? options.music.mode : talkingBed ? talkingBed : style?.ok ? style.style.music.mode : null;
     const info = options && r.template_info && typeof r.template_info === "object" ? (r.template_info as TemplateInfo) : null;
     const d = Number(r.duration_s);
     return {
@@ -514,7 +519,7 @@ export async function listReviewItems(db: AutoEditDb, opts: { limit?: number; me
       hook: edl?.texts[0]?.text ?? null,
       musicMode,
       // F33 templates: TikTok goes to the inbox (a trending sound added there) unless the creator turned that off.
-      tiktokAsDraft: musicMode === "in-app" || (options?.tiktokDraft ?? false),
+      tiktokAsDraft: cloud ? musicMode === "in-app" && template !== "talking" : musicMode === "in-app" || (options?.tiktokDraft ?? false),
       soundId: edl?.sound?.soundId ?? null,
       sourceIds: Array.isArray(r.source_ids) ? (r.source_ids as unknown[]).map(String) : [],
       edl,
@@ -525,6 +530,7 @@ export async function listReviewItems(db: AutoEditDb, opts: { limit?: number; me
       templateLabel: TEMPLATE_LABELS[template],
       templateInfo: info,
       captionTemplate: captionTemplateFor(info),
+      cloud: cloud ? { caption: String(r.caption ?? ""), title: String(r.title ?? ""), note: typeof r.note === "string" && r.note ? r.note : null } : null,
       footageAt: iso(r.footage_at),
     };
   });
@@ -615,7 +621,10 @@ export async function discardAutoEdit(db: AutoEditDb, mediaId: string, now: Date
       returning id`,
     [mediaId, now.toISOString()],
   );
-  if (upd.rows.length === 1) return { ok: true };
+  if (upd.rows.length === 1) {
+    await dropCloudRedos(db, mediaId);
+    return { ok: true };
+  }
   const cur = await db.query(`select lifecycle from media where id = $1`, [mediaId]);
   if (!cur.rows[0]) return { ok: false, error: "That video isn't in the library." };
   if (cur.rows[0].lifecycle === "archived") return { ok: true };
@@ -1030,11 +1039,17 @@ export async function markAsExample(db: AutoEditDb, mediaIds: string[], exampleF
   });
 }
 
-/** "Not an example": clears example_for (the clip stays archived: restore it from the Library as usual). Audit. */
+/**
+ * "Not an example": clears example_for and puts the clip back in the Library as New (marking had archived it, so it
+ * used to stay invisible to every editor after being unmarked). One already posted stays posted. Audit.
+ */
 export async function unmarkExample(db: AutoEditDb, mediaIds: string[]): Promise<{ ok: true; unmarked: number } | { ok: false; error: string }> {
   const ids = [...new Set((mediaIds ?? []).map((x) => String(x).toLowerCase()))].filter(isUuid);
   if (!ids.length) return { ok: false, error: "Pick at least one example." };
-  const upd = await db.query(`update media set example_for = null, updated_at = now() where id = any($1::uuid[]) and example_for is not null returning id`, [ids]);
+  const upd = await db.query(`update media set example_for = null, updated_at = now(),
+            lifecycle = case when lifecycle = 'archived' then 'new' else lifecycle end,
+            lifecycle_at = case when lifecycle = 'archived' then now() else lifecycle_at end
+      where id = any($1::uuid[]) and example_for is not null returning id`, [ids]);
   if (upd.rows.length) await writeAudit(db, `${upd.rows.length} video${upd.rows.length === 1 ? " is" : "s are"} no longer a style example`);
   return { ok: true, unmarked: upd.rows.length };
 }

@@ -27,5 +27,5 @@ export function markedNote(n: number, exampleFor: string): string {
 
 /** "1 video is no longer a style example." */
 export function unmarkedNote(n: number): string {
-  return n === 0 ? "Nothing changed." : `${n === 1 ? "1 video is" : `${n} videos are`} no longer a style example. ${n === 1 ? "It stays" : "They stay"} archived: restore from the Archived filter if you want ${n === 1 ? "it" : "them"} back.`;
+  return n === 0 ? "Nothing changed." : `${n === 1 ? "1 video is" : `${n} videos are`} no longer a style example. ${n === 1 ? "It's" : "They're"} back in your Library under New, and can be edited again. If ${n === 1 ? "it's" : "one is"} another creator's video, archive it.`;
 }

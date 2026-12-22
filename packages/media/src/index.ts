@@ -34,3 +34,5 @@ export * from "./templates-pick.js";
 export * from "./sound-pick.js";
 export * from "./template-learn.js";
 export * from "./silence.js";
+export * from "./cloud-rules.js";
+export * from "./cloud-edits.js";

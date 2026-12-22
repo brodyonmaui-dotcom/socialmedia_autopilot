@@ -12,6 +12,11 @@
 	# passkey login lands, HTTP basic auth gates all of /app*. DASH_USER / DASH_HASH come from .env
 	# (hash from `caddy hash-password`, see docs/runbooks/dashboard-password.md). If either is unset,
 	# Caddy still loads and /app* rejects every login (fails closed; checked with caddy 2.10 locally).
+	# The cloud editor's API: its routes check their own long token (EDITOR_API_TOKEN), sent in the same header basic
+	# auth would use, so this one path skips basic auth. Unset token = every request is refused.
+	handle /app/api/editor/* {
+		reverse_proxy web:3000
+	}
 	handle /app* {
 		basic_auth {
 			{$DASH_USER} {$DASH_HASH}

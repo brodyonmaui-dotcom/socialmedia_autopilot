@@ -19,6 +19,8 @@ Code lives in three places:
 
 Spec: [design/F27.md](../design/F27.md), [design/F30-F32.md](../design/F30-F32.md) (F31), [design/F33.md](../design/F33.md). UI interfaces: [design/F27-interfaces.md](../design/F27-interfaces.md).
 
+> **2026-12-22:** Claude's cloud sessions are the main editor now ([cloud-editor.md](cloud-editor.md)). While `EDITOR_API_TOKEN` is set, the nightly top-up below doesn't run; everything else here still works by hand.
+
 ## What it does
 Gym footage becomes finished vertical videos in the type's style. Every result lands in **Review**: lifecycle `review`, role `final`, folder "Auto edits". Nothing is scheduled, approved or posted by this feature.
 - **Approve & schedule** is the creator's tap.

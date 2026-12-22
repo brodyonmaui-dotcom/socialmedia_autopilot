@@ -16,3 +16,36 @@ export async function raiseMediaConfigAlert(db: Queryable, message: string, now:
   );
   return rows.length === 1;
 }
+
+type TxDb = Queryable & { connect?: () => Promise<Queryable & { release(): void }>; release?: () => void };
+
+/**
+ * Runs `fn` in one transaction: on a pool, a checked-out client with begin/commit; on a client that's already
+ * checked out (the db tests' outer transaction), a savepoint. Rolls back and rethrows on any error.
+ */
+export async function inTransaction<T>(db: Queryable, fn: (q: Queryable) => Promise<T>): Promise<T> {
+  const d = db as TxDb;
+  if (typeof d.release === "function" || typeof d.connect !== "function") {
+    await db.query("savepoint auto_edit_tx");
+    try {
+      const r = await fn(db);
+      await db.query("release savepoint auto_edit_tx");
+      return r;
+    } catch (err) {
+      await db.query("rollback to savepoint auto_edit_tx").catch(() => {});
+      throw err;
+    }
+  }
+  const c = await d.connect();
+  try {
+    await c.query("begin");
+    const r = await fn(c);
+    await c.query("commit");
+    return r;
+  } catch (err) {
+    await c.query("rollback").catch(() => {});
+    throw err;
+  } finally {
+    c.release();
+  }
+}

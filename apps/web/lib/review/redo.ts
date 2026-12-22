@@ -29,3 +29,9 @@ export function redoNote(r: { existing: boolean; remembered: boolean; summary: r
   const extra = r.notes?.length ? ` ${r.notes.join(" ")}` : "";
   return `Making a new version. It shows up here when it's done.${what}${kept}${extra}`;
 }
+
+/** The same line for a video Claude made: it's redone in Claude's next editing session, not right away. */
+export function cloudRedoNote(r: { existing: boolean; remembered: boolean }): string {
+  if (r.existing) return "Claude already has your note for this one. The new version shows up here after its next session.";
+  return `Sent to Claude. The new version shows up here after its next session.${r.remembered ? " Future edits will remember this." : ""}`;
+}

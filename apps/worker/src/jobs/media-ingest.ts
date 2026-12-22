@@ -26,6 +26,13 @@ import {
   withFfmpeg,
   isExampleFor,
   markAsExample,
+  CLOUD_EDIT_FOLDER,
+  CloudEditError,
+  cloudEditForUpload,
+  failCloudEdit,
+  finishCloudEdit,
+  isCloudUpload,
+  makeCoverPoster,
   type MediaStorage,
   type MultipartStorage,
   type ProbeResult,
@@ -33,7 +40,7 @@ import {
 } from "@autopilot/media";
 import pg from "pg";
 import { QUEUES } from "../queue.js";
-import { raiseMediaConfigAlert, type Queryable } from "./media-common.js";
+import { inTransaction, raiseMediaConfigAlert, type Queryable } from "./media-common.js";
 import { posterAndFingerprintFile, type Fingerprinter } from "./media-fingerprint.js";
 import type { ReelBoss } from "./studio-render.js";
 
@@ -61,6 +68,8 @@ export interface IngestRunner {
   probeClean(path: string): Promise<{ probe: ProbeResult; locationKeys: string[]; deviceKeys: string[] }>;
   /** ONE ffmpeg process: the poster JPEG (written to `jpg`) and the fingerprint. Never throws. */
   posterAndFingerprint(path: string, jpg: string, durationS: number): Promise<{ posterOk: boolean; fingerprint: string | null }>;
+  /** The poster at a cloud edit's chosen cover frame (optional; the usual poster is kept when it fails). */
+  coverPoster?(path: string, jpg: string, opts: { durationS: number; coverS: number | null }): Promise<void>;
   /** Background QA (360p / 2 fps). `probe` = the facts already stored, so no second ffprobe. */
   qa(path: string, probe?: ProbeResult): Promise<QaResult>;
 }
@@ -74,6 +83,7 @@ export const ffmpegIngestRunner: IngestRunner = {
   strip: stripUpload,
   probeClean: (path) => probeWithTags(path),
   posterAndFingerprint: (path, jpg, durationS) => posterAndFingerprintFile(path, jpg, durationS),
+  coverPoster: (path, jpg, opts) => makeCoverPoster(path, jpg, opts),
   qa: (path, probe) => runQa(path, "reels", { fast: QA_FAST, probe }),
 };
 
@@ -103,6 +113,7 @@ export type MediaIngestOutcome =
 
 const fail = async (db: Queryable, id: string, reason: string) => {
   await db.query(`update uploads set status = 'failed', error = $2, updated_at = now(), finished_at = now() where id = $1 and status = 'processing'`, [id, reason]);
+  await failCloudEdit(db, id, reason);
 };
 
 /**
@@ -228,7 +239,13 @@ export async function runMediaIngestOnce(d: MediaIngestDeps): Promise<MediaInges
     const existing = (await d.db.query("select id from media where content_hash = $1", [hash])).rows[0] as { id: string } | undefined;
     let mediaId: string;
     let inserted = false;
-    if (existing) {
+    // A video Claude made in a cloud session: it goes to Review with its edit, never to the unsorted clips.
+    const cloud = await cloudEditForUpload(d.db, job.id);
+    if (!cloud && (await isCloudUpload(d.db, job.id))) throw new CloudEditError("The edit was closed before its video arrived. Hand it in again.");
+    if (existing && cloud) {
+      mediaId = String(existing.id);
+      await inTransaction(d.db, (q) => finishCloudEdit(q, cloud, mediaId, false));
+    } else if (existing) {
       mediaId = String(existing.id); // a duplicate keeps the existing row exactly as it is (role / type / topic too)
       // F33: the same bytes uploaded as a style example ARE another creator's video: the existing row is marked too.
       if (job.example_for && isExampleFor(job.example_for)) {
@@ -250,14 +267,15 @@ export async function runMediaIngestOnce(d: MediaIngestDeps): Promise<MediaInges
       const made = pf.status === "fulfilled" ? pf.value : { posterOk: false, fingerprint: null };
       let posterKey: string | null = `posters/${hash}.jpg`;
       try {
-        if (!made.posterOk) throw new Error("poster: ffmpeg wrote no frame");
+        if (cloud && runner.coverPoster) await withFfmpeg("ingest", () => runner.coverPoster!(out, jpg, { durationS: dur, coverS: cloud.edl.coverS }));
+        else if (!made.posterOk) throw new Error("poster: ffmpeg wrote no frame");
         await d.storage.upload(posterKey, jpg, "image/jpeg");
       } catch (err) {
         log(`[media-ingest] poster skipped for ${tag}: ${String((err as Error)?.message ?? err).split("\n")[0]!.slice(0, 80)}`);
         posterKey = null;
       }
       step = "save";
-      const row = await insertMediaRow(d.db, {
+      const values: Parameters<typeof insertMediaRow>[1] = {
         contentHash: hash,
         sourcePath: basename(job.original_name.replace(/\\/g, "/")),
         r2Key: key,
@@ -276,7 +294,24 @@ export async function runMediaIngestOnce(d: MediaIngestDeps): Promise<MediaInges
         topic: job.topic ?? null,
         // F33: a style example is created marked and archived in this same insert: never visible as an unsorted clip.
         ...(job.example_for ? { exampleFor: job.example_for, lifecycle: "archived" as const } : {}),
-      });
+      };
+      const row = cloud
+        ? await inTransaction(d.db, async (q) => {
+            const m = await insertMediaRow(q, {
+              ...values,
+              sourcePath: `claude-${cloud.template}-${cloud.id.slice(0, 8)}.mp4`,
+              folder: CLOUD_EDIT_FOLDER,
+              pillar: cloud.first.pillar as never,
+              capturedAt: cloud.first.capturedAt,
+              derivedFrom: cloud.first.id,
+              role: "final",
+              videoType: cloud.videoType,
+              lifecycle: "review",
+            });
+            await finishCloudEdit(q, cloud, m.id, m.inserted);
+            return m;
+          })
+        : await insertMediaRow(d.db, values);
       mediaId = row.id;
       inserted = row.inserted;
       if (inserted) {
@@ -302,9 +337,9 @@ export async function runMediaIngestOnce(d: MediaIngestDeps): Promise<MediaInges
     return inserted ? { kind: "done", uploadId: job.id, mediaId } : { kind: "duplicate", uploadId: job.id, mediaId };
   } catch (err) {
     // Plain words only; never echo paths, keys or upstream bodies. The raw object stays 24 h, then cleanup deletes it.
-    const reason = err instanceof FixError ? (err.code === "unsafe" && /Location/.test(err.message) ? LOCATION_SURVIVED : err.message) : INGEST_FAILED;
+    const reason = err instanceof CloudEditError ? err.message : err instanceof FixError ? (err.code === "unsafe" && /Location/.test(err.message) ? LOCATION_SURVIVED : err.message) : INGEST_FAILED;
     if (err instanceof FixError && err.code === "ffmpeg-missing") await raiseMediaConfigAlert(d.db, INGEST_FFMPEG_ALERT, d.now?.());
-    if (!(err instanceof FixError)) log(`[media-ingest] failed ${tag}: ${(err as Error)?.name ?? "error"}`);
+    if (!(err instanceof FixError) && !(err instanceof CloudEditError)) log(`[media-ingest] failed ${tag}: ${(err as Error)?.name ?? "error"}`);
     await fail(d.db, job.id, reason);
     log(summary("failed") + ` · step ${step} · ${reason}`);
     return { kind: "failed", uploadId: job.id, reason };

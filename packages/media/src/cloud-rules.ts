@@ -1,0 +1,127 @@
+/**
+ * The hard rules every cloud edit must pass (docs/editing-style.md is the human version; keep the two in step). Pure:
+ * the session script runs them before rendering and the server runs the same ones again on hand-in, so an edit that
+ * breaks a rule can't reach Review. Taste stays in the style guide; only what a machine can check lives here.
+ */
+import { EDL_LIMITS, outputDuration, textLayout, type Edl, type EdlText } from "./edl.js";
+
+export const CLOUD_TEMPLATES = ["gym-edit", "day-breakdown", "split-breakdown", "talking"] as const;
+export type CloudTemplate = (typeof CLOUD_TEMPLATES)[number];
+export const isCloudTemplate = (v: unknown): v is CloudTemplate => (CLOUD_TEMPLATES as readonly unknown[]).includes(v);
+export const CLOUD_VIDEO_TYPES = ["workout", "physique", "yap", "trading"] as const;
+export type CloudVideoType = (typeof CLOUD_VIDEO_TYPES)[number];
+export const isCloudVideoType = (v: unknown): v is CloudVideoType => (CLOUD_VIDEO_TYPES as readonly unknown[]).includes(v);
+
+/** The signature look: one font, white text (black only on a white pill), real sound always in the mix. */
+export const CLOUD_LOOK = { font: "classic", colors: ["#FFFFFF", "#000000"], minOriginalVolume: 0.25, maxSoundVolume: 0.7, maxVoiceBed: 0.15 } as const;
+
+interface FormatRule {
+  label: string;
+  /** Length of the finished video, seconds. */
+  length: [number, number];
+  clips: [number, number];
+  /** Shortest cut on screen, seconds. */
+  minCutS: number;
+  maxTexts: number;
+  /** A text must be on screen from the first frame. */
+  titleFirst: boolean;
+}
+export const CLOUD_FORMATS: Record<CloudTemplate, FormatRule> = {
+  "gym-edit": { label: "Gym edit", length: [7, 20], clips: [1, 2], minCutS: 2, maxTexts: 1, titleFirst: false },
+  "day-breakdown": { label: "Day breakdown", length: [20, 65], clips: [4, 12], minCutS: 2, maxTexts: 16, titleFirst: true },
+  "split-breakdown": { label: "Split breakdown", length: [18, 45], clips: [6, 30], minCutS: 0.9, maxTexts: 40, titleFirst: true },
+  talking: { label: "Talking", length: [8, 90], clips: [1, 25], minCutS: 0.8, maxTexts: 2, titleFirst: false },
+};
+
+export interface CloudEditPlan {
+  template: CloudTemplate;
+  videoType: CloudVideoType;
+  edl: Edl;
+}
+export interface RuleReport {
+  errors: string[];
+  warnings: string[];
+}
+
+const words = (t: string) => t.split(/\s+/).filter(Boolean).length;
+/** Seconds a text needs to be read once: 0.8 s to notice it plus about 4 words a second. */
+export const readTimeS = (text: string): number => Math.round((0.8 + words(text) / 4) * 100) / 100;
+const s1 = (n: number) => `${Math.round(n * 10) / 10} s`;
+const short = (t: string) => `"${t.replace(/\s+/g, " ").slice(0, 30)}"`;
+
+const box = (t: EdlText) => {
+  const l = textLayout(t);
+  const half = (l.lines.length * l.lineH) / 2 / EDL_LIMITS.height;
+  return { top: l.y - half, bottom: l.y + half };
+};
+
+/**
+ * Checks a plan. `durations` = the length of each source clip (seconds) when known. Errors stop the edit; warnings
+ * are for the editor to weigh.
+ */
+export function checkCloudEdit(p: CloudEditPlan, durations: ReadonlyMap<string, number> = new Map()): RuleReport {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const { edl } = p;
+  const f = CLOUD_FORMATS[p.template];
+  const talking = p.template === "talking";
+  const speaks = p.videoType === "yap" || p.videoType === "trading";
+  if (talking !== speaks) errors.push(talking ? "Talking is for Yap and Trading takes." : `${f.label} is for Workout and Physique clips.`);
+  if ((p.template === "day-breakdown" || p.template === "split-breakdown") && p.videoType === "physique") errors.push(`${f.label} is for Workout clips.`);
+
+  const total = outputDuration(edl);
+  if (total < f.length[0] || total > f.length[1]) errors.push(`${f.label} runs ${f.length[0]} to ${f.length[1]} s; this one is ${s1(total)}.`);
+  if (edl.clips.length < f.clips[0] || edl.clips.length > f.clips[1]) errors.push(`${f.label} takes ${f.clips[0]} to ${f.clips[1]} cuts; this one has ${edl.clips.length}.`);
+
+  // Cuts: long enough to see, real speed, inside the file, no footage shown twice.
+  edl.clips.forEach((c, i) => {
+    const d = (c.outS - c.inS) / c.speed;
+    if (d < f.minCutS - 0.001) errors.push(`Cut ${i + 1} is ${s1(d)}; the shortest here is ${f.minCutS} s.`);
+    if (talking && c.speed !== 1) errors.push(`Cut ${i + 1}: speech stays at real speed.`);
+    else if (c.speed !== 1 && p.template === "gym-edit") errors.push(`Cut ${i + 1}: reps stay at real speed.`);
+    else if (c.speed !== 1) warnings.push(`Cut ${i + 1} is at ${c.speed}x; real speed is the default.`);
+    const len = durations.get(c.mediaId);
+    if (len != null && c.outS > len + 0.05) errors.push(`Cut ${i + 1} ends at ${s1(c.outS)} but the clip is ${s1(len)} long.`);
+    for (let j = 0; j < i; j++) {
+      const o = edl.clips[j]!;
+      if (o.mediaId === c.mediaId && Math.min(o.outS, c.outS) - Math.max(o.inS, c.inS) > 0.1) errors.push(`Cuts ${j + 1} and ${i + 1} show the same footage.`);
+    }
+  });
+  if (talking) {
+    if (new Set(edl.clips.map((c) => c.mediaId)).size > 1) errors.push("A talking video comes from one take.");
+    if (edl.clips.some((c, i) => i > 0 && c.inS < edl.clips[i - 1]!.outS - 0.001)) errors.push("A talking video keeps what was said in the order it was said.");
+    if (edl.audio !== "voice") errors.push('Set audio to "voice" on a talking video.');
+  }
+  if (p.template === "split-breakdown" && new Set(edl.clips.map((c) => c.mediaId)).size < 4) errors.push("A split breakdown needs at least 4 different clips.");
+  if (p.template === "day-breakdown" && new Set(edl.clips.map((c) => c.mediaId)).size < 3) errors.push("A day breakdown needs at least 3 different clips.");
+
+  // Words on screen: one look, readable, inside the safe area, never on top of each other.
+  if (edl.texts.length > f.maxTexts) errors.push(`${f.label} takes at most ${f.maxTexts} text${f.maxTexts === 1 ? "" : "s"}; this one has ${edl.texts.length}.`);
+  if (f.titleFirst && !edl.texts.some((t) => t.startS <= 0.1)) errors.push(`${f.label} opens with its title on the first frame.`);
+  edl.texts.forEach((t, i) => {
+    if ((t.font ?? "classic") !== CLOUD_LOOK.font) errors.push(`Text ${short(t.text)}: the font is always ${CLOUD_LOOK.font}.`);
+    if (!(CLOUD_LOOK.colors as readonly string[]).includes(t.color ?? "#FFFFFF")) errors.push(`Text ${short(t.text)}: text is white (black only on a white pill).`);
+    if (t.bg === "outline") errors.push(`Text ${short(t.text)}: no outlined text.`);
+    if (/!/.test(t.text)) errors.push(`Text ${short(t.text)}: no exclamation marks on screen.`);
+    const letters = t.text.replace(/[^A-Za-z]/g, "");
+    if (letters.length > 6 && letters === letters.toUpperCase()) errors.push(`Text ${short(t.text)}: no all-caps text.`);
+    const need = readTimeS(t.text);
+    // A running tally line or a split's header may flash by; everything else must be readable once.
+    if (p.template !== "split-breakdown" && t.endS - t.startS < need - 0.05) errors.push(`Text ${short(t.text)} is up ${s1(t.endS - t.startS)}; it needs ${s1(need)} to read.`);
+    const b = box(t);
+    if (b.top < EDL_LIMITS.topMargin - 0.005 || b.bottom > 1 - EDL_LIMITS.bottomMargin + 0.05) errors.push(`Text ${short(t.text)} sits under the app's buttons. Keep all of it between ${EDL_LIMITS.topMargin} and 0.83 of the height.`);
+    for (let j = 0; j < i; j++) {
+      const o = edl.texts[j]!;
+      const ob = box(o);
+      if (Math.min(o.endS, t.endS) - Math.max(o.startS, t.startS) > 0.05 && Math.min(ob.bottom, b.bottom) - Math.max(ob.top, b.top) > 0.003) errors.push(`Texts ${short(o.text)} and ${short(t.text)} overlap.`);
+    }
+  });
+
+  // Sound: his real sound is always there; music sits under it.
+  if (edl.originalVolume < CLOUD_LOOK.minOriginalVolume) errors.push(`Keep the real sound in: originalVolume at least ${CLOUD_LOOK.minOriginalVolume}.`);
+  const maxVol = talking ? CLOUD_LOOK.maxVoiceBed : CLOUD_LOOK.maxSoundVolume;
+  if (edl.sound && edl.sound.volume > maxVol) errors.push(`The music is too loud here: at most ${maxVol}.`);
+  if (edl.coverS == null) errors.push("Pick a cover frame (coverS).");
+  if (edl.fit === "fit") warnings.push("Blurred side bars: only for a clip filmed sideways.");
+  return { errors: [...new Set(errors)], warnings: [...new Set(warnings)] };
+}

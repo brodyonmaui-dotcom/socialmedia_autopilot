@@ -25,7 +25,8 @@
     "dev:session": "tsx scripts/dev/dev-session.ts",
     "simulate-week": "tsx scripts/simulate-week.ts",
     "simulate-engagement": "tsx scripts/simulate-engagement.ts",
-    "preflight": "tsx scripts/preflight.ts"
+    "preflight": "tsx scripts/preflight.ts",
+    "editor": "tsx scripts/editor/cli.ts"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

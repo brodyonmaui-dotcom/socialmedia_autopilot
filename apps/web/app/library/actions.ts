@@ -87,7 +87,7 @@ export async function markExampleAction(mediaIds: string[], exampleFor: string):
   return out;
 }
 
-/** "Not an example": clears the mark (the video stays archived; restore it from the Library as usual). */
+/** "Not an example": clears the mark; the video goes back to New in the Library. */
 export async function unmarkExampleAction(mediaIds: string[]): Promise<ActionResult<{ unmarked: number }>> {
   await requireSession();
   const ids = [...new Set((mediaIds ?? []).map(String).filter(isUuid))].slice(0, EXAMPLE_MARK_MAX);
