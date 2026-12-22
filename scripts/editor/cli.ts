@@ -179,7 +179,7 @@ export async function main(argv: string[]): Promise<void> {
     const p = new URLSearchParams({ days: opt.days ?? "60", ...(opt.type ? { type: opt.type } : {}), ...(opt.used ? { used: "1" } : {}), ...(opt.limit ? { limit: opt.limit } : {}) });
     const { clips } = await get<{ clips: Array<Record<string, any>> }>(`/clips?${p}`);
     for (const c of clips)
-      say(`${c.id} ${c.day} ${c.recordedAt.slice(11, 16)}Z ${c.durationS ? `${Math.round(c.durationS)}s` : "?s"} ${c.videoType ?? "untyped"} ${c.role} ${c.lifecycle}${c.topic ? ` topic="${c.topic}"` : ""}${c.folder ? ` folder="${c.folder}"` : ""}${c.shown.length ? ` shown=${JSON.stringify(c.shown)}` : ""} ${c.name ?? ""}`);
+      say(`${c.id} ${c.day} ${c.recordedAt.slice(11, 16)}Z ${c.durationS ? `${Math.round(c.durationS)}s` : "?s"} ${c.width && c.height ? `${c.width}x${c.height} ` : ""}${c.videoType ?? "untyped"} ${c.role} ${c.lifecycle}${c.topic ? ` topic="${c.topic}"` : ""}${c.folder ? ` folder="${c.folder}"` : ""}${c.shown.length ? ` shown=${JSON.stringify(c.shown)}` : ""} ${c.name ?? ""}`);
     return say(`${clips.length} clips`);
   }
   if (cmd === "get" || cmd === "get-sound") {

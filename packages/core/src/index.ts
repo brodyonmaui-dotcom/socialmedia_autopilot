@@ -17,3 +17,4 @@ export * from "./caption-compose.js";
 export * from "./judge.js";
 export * from "./lifecycle.js";
 export * from "./exercises.js";
+export * from "./upload-limits.js";

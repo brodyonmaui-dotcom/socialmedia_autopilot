@@ -13,7 +13,7 @@ Every clip in the library now knows two things the app used to guess:
 | `scheduled` | It has a post on the calendar that isn't finished (draft, approved, queued, publishing, failed, unknown) | the calendar |
 | `posted` | Its posts went out and nothing is pending (or you filed it as **Posted already**) | the outbox; an "Already posted on …" reject; you |
 | `archived` | Kept, out of the way | you: File away → Archive |
-| `used` | A raw take whose edit was posted | the outbox |
+| `used` | A raw take whose edit was posted (the cloud editor may still cut talking shorts from its unused parts) | the outbox |
 
 ## The rules (enforced by the database, not just the pages)
 - **Nothing can put a posted, used or archived clip, or a raw take, on the calendar.** A trigger on `batch_items` refuses it for every path (add to calendar, Ready to post, the weekly jobs, skills, scripts, a hand-written SQL insert). The app shows "already posted, archived or a raw take" instead.

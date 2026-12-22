@@ -3,10 +3,9 @@
  * into parts, retry with backoff and the 2-files-at-a-time pool. No DOM, no network: tested in __tests__/upload-queue.test.ts.
  */
 
-import { isVideoType, VIDEO_TYPE_LABELS, type MediaRole, type VideoType } from "@autopilot/core";
+import { isVideoType, MAX_UPLOAD_BYTES, VIDEO_TYPE_LABELS, type MediaRole, type VideoType } from "@autopilot/core";
 
 export const VIDEO_EXT =["mp4", "mov", "m4v"] as const;
-export const MAX_FILE_BYTES = 2 * 1024 ** 3;
 export const MAX_FILES = 200;
 export const FILE_CONCURRENCY = 2;
 export const TOPIC_MAX = 120;
@@ -43,12 +42,12 @@ export interface Classified {
   overLimit: number;
 }
 
-/** Keep video files (not dotfiles, ≤ 2 GiB), at most `room` of them. */
+/** Keep video files (not dotfiles, ≤ MAX_UPLOAD_BYTES), at most `room` of them. */
 export function classifyFiles(files: readonly PickedFile[], room: number = MAX_FILES): Classified {
   const ok: PickedFile[] = [];
   let ignored = 0;
   for (const f of files) {
-    if (isHidden(f) || !isVideo(f) || f.size <= 0 || f.size > MAX_FILE_BYTES) ignored++;
+    if (isHidden(f) || !isVideo(f) || f.size <= 0 || f.size > MAX_UPLOAD_BYTES) ignored++;
     else ok.push(f);
   }
   const keep = Math.max(0, room);

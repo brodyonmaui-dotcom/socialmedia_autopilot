@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { checkUploadsAction, markUploadedExampleAction, startUploadAction } from "../../app/library/upload-actions.js";
-import type { MediaRole, VideoType } from "@autopilot/core";
+import { MAX_UPLOAD_LABEL, type MediaRole, type VideoType } from "@autopilot/core";
 import { browserDirectDeps, DirectRefused, sendDirect, ServerError, UploadStopped, type DirectSession } from "../../lib/library/direct-upload.js";
 import {
   CHOICES_KEY,
@@ -503,7 +503,7 @@ export function Uploader() {
         </span>
         <div>
           <p className="ds-heading text-ds-text">Drop videos or a whole folder here</p>
-          <p className="mt-1 text-[14px] text-ds-muted">MP4, MOV or M4V, up to 2 GB each and 200 files at a time. The folder name becomes the clip&rsquo;s folder.</p>
+          <p className="mt-1 text-[14px] text-ds-muted">MP4, MOV or M4V, up to {MAX_UPLOAD_LABEL} each and 200 files at a time. The folder name becomes the clip&rsquo;s folder.</p>
         </div>
         <div className="flex flex-wrap justify-center gap-2">
           <Button variant="solid" onClick={() => fileInput.current?.click()}>

@@ -1,3 +1,4 @@
+import { MAX_UPLOAD_BYTES } from "@autopilot/core";
 import { describe, expect, it } from "vitest";
 import {
   baseName,
@@ -7,7 +8,8 @@ import {
   folderFromRelPath,
   incomingKey,
   isUuid,
-  MAX_UPLOAD_BYTES,
+  DIRECT_PART_SIZE,
+  MAX_PARTS,
   MIN_PART_BYTES,
   PART_SIZE,
   partCount,
@@ -15,7 +17,7 @@ import {
 } from "../validate.js";
 
 describe("checkUploadFile", () => {
-  it("accepts mp4/mov/m4v videos up to 2 GiB, keeping only the basename", () => {
+  it("accepts mp4/mov/m4v videos up to 12 GiB, keeping only the basename", () => {
     expect(checkUploadFile({ name: "leg day.MOV", size: 10, type: "video/quicktime" })).toEqual({ ok: true, name: "leg day.MOV", ext: "mov", contentType: "video/quicktime" });
     expect(checkUploadFile({ name: "C:\\Users\\x\\clip.mp4", size: 1, type: "" })).toEqual({ ok: true, name: "clip.mp4", ext: "mp4", contentType: null });
     expect(checkUploadFile({ name: "a/b/c.m4v", size: MAX_UPLOAD_BYTES, type: "application/octet-stream" })).toMatchObject({ ok: true, name: "c.m4v" });
@@ -56,6 +58,18 @@ describe("folderFromRelPath", () => {
 });
 
 describe("parts", () => {
+  it("the biggest file fits S3's part rules on both routes, with exact last parts", () => {
+    expect(MAX_UPLOAD_BYTES).toBe(12 * 1024 ** 3);
+    expect(checkUploadFile({ name: "a.mov", size: MAX_UPLOAD_BYTES + 1 })).toEqual({ ok: false, error: "The file is bigger than 12 GB." });
+    const size = MAX_UPLOAD_BYTES - 5; // past 2^32, so any 32-bit sum would show
+    for (const [part, count] of [[DIRECT_PART_SIZE, 768], [PART_SIZE, 1536]] as const) {
+      expect(partCount(size, part)).toBe(count);
+      expect(count).toBeLessThanOrEqual(MAX_PARTS);
+      expect(checkPartSize(count, part - 5, size, part)).toEqual({ ok: true });
+      expect(checkPartSize(count, part, size, part).ok).toBe(false);
+    }
+  });
+
   it("part numbers are 1..10000 written plainly", () => {
     expect(parsePartNumber("1")).toBe(1);
     expect(parsePartNumber("10000")).toBe(10000);
