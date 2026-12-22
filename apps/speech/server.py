@@ -18,8 +18,6 @@ MAX_S = 185  # the button stops at 180 s
 MAX_BYTES = MAX_S * RATE * 2 + 4096
 RUN_TIMEOUT_S = 150
 IDLE_S = 600
-# Words it should expect, so gym and editing talk isn't misheard.
-HINT = "Notes for my video editor: cuts, captions, hook, reps, sets, incline press, voiceover, B-roll, yapping."
 
 
 class BadAudio(Exception):
@@ -51,7 +49,8 @@ def helper(pipe):
         except EOFError:
             return
         try:
-            segments, _ = model.transcribe(read_wav(body), language="en", beam_size=1, vad_filter=True, initial_prompt=HINT, condition_on_previous_text=False)
+            # No initial_prompt / hotwords: with a list of gym words base.en dropped whole sentences (tested 2026-12-22).
+            segments, _ = model.transcribe(read_wav(body), language="en", beam_size=1, vad_filter=True, condition_on_previous_text=False)
             pipe.send({"text": " ".join(s.text.strip() for s in segments).strip()})
         except BadAudio as e:
             pipe.send({"bad": str(e)})
