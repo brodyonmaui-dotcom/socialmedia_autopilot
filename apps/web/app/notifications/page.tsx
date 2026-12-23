@@ -4,13 +4,14 @@ import { ButtonLink, Card, EmptyState, FOCUS, PageHeader, TabLinks, cx } from ".
 import { getPool } from "../../lib/db.js";
 import { requireSession } from "../../lib/auth/require.js";
 import { ACK_WINDOW_DAYS, countByKind, kindLabel, listAlerts, parseKind, parseState } from "../../lib/alerts/queries.js";
-import { ackAllCopy, alertsHref, handleSummary, stateTabs, total } from "../../lib/alerts/view.js";
+import { alertsHref, handleSummary, stateTabs, total } from "../../lib/alerts/view.js";
 import { creatorZone } from "../../lib/calendar/load.js";
 import { previewRescheduleMissed } from "../../lib/calendar/reschedule.js";
 import { liveRows } from "../../lib/alerts/live.js";
 import { loadInboxGroups } from "../../lib/inbox/groups.js";
 import { relativeTime } from "../../lib/engagement/queries.js";
-import { AckAllSheet } from "../../components/notifications/AckAllSheet.js";
+import { AckAll } from "../../components/ui/index.js";
+import { acknowledgeAllAction } from "../alerts/actions.js";
 import { LiveInboxRow } from "../../components/notifications/LiveInboxRow.js";
 import { AlertRow } from "../../components/notifications/AlertRow.js";
 
@@ -19,7 +20,7 @@ export const metadata = { title: "Notifications · My Socials" };
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
-/** Notifications (replaces /alerts): Open / Acknowledged, one row per alert, Acknowledge all via confirm; push setup lives in Settings. */
+/** Notifications (replaces /alerts): Open / Acknowledged, one row per alert, Acknowledge all in one tap; push setup lives in Settings. */
 export default async function NotificationsPage({ searchParams }: { searchParams: SearchParams }) {
   await requireSession();
   const sp = await searchParams;
@@ -48,8 +49,8 @@ export default async function NotificationsPage({ searchParams }: { searchParams
     }
   }
   const openTotal = total(openCounts ?? counts) + allLive.length;
-  // "Acknowledge all" sends exactly the ids rendered below (alerts that arrive later stay open).
-  const shownIds = state === "open" ? alerts.map((a) => a.id) : [];
+  // "Acknowledge all" takes every open one raised before this page was made, also past the first 200 (later ones stay open).
+  const ackable = state === "open" ? (kind ? (counts[kind] ?? 0) : total(counts)) : 0;
   const subtitle =
     state === "open"
       ? openTotal === 0
@@ -59,7 +60,7 @@ export default async function NotificationsPage({ searchParams }: { searchParams
 
   return (
     <AppFrame active="notifications">
-      <PageHeader title="Notifications" subtitle={subtitle} action={shownIds.length > 1 ? <AckAllSheet ids={shownIds} copy={ackAllCopy(shownIds.length, kind)} /> : undefined} />
+      <PageHeader title="Notifications" subtitle={subtitle} action={state === "open" ? <AckAll key={now.toISOString()} count={ackable} before={now.toISOString()} kind={kind} action={acknowledgeAllAction} /> : undefined} />
 
       <div className="flex flex-col gap-3 lg:gap-4">
         <div className="flex flex-wrap items-center gap-3">

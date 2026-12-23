@@ -26,12 +26,12 @@ export interface ApplyExtra {
 /**
  * F19: a missed-slot alert is resolved by whatever changes the item's status or time (Move, Reject,
  * Record-published, reset…), in the same transaction as that change. A caption-only edit of an approved
- * post goes through draft, so it counts too; nothing else acknowledges it.
+ * post goes through draft, so it counts too. The other notices about one post that waits or is held go the same way.
  */
 async function ackMissedSlot(client: Pick<PoolClient, "query">, itemId: string, now: Date, sessionId: string | null): Promise<void> {
   await client.query(
     `update alerts set acknowledged_at = $2, acknowledged_session = $3
-      where kind = 'missed-slot' and batch_item_id = $1 and acknowledged_at is null`,
+      where kind in ('missed-slot', 'cap-breach', 'duplicate-held', 'ready-for-approval') and batch_item_id = $1 and acknowledged_at is null`,
     [itemId, now, sessionId],
   );
 }

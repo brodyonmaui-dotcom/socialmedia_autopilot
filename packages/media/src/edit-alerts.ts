@@ -24,4 +24,10 @@ export async function closeEditAlerts(db: AutoEditDb): Promise<void> {
         select 1 from auto_edits e join media m on m.id = e.result_media_id
          where e.finished_at = a.created_at and m.lifecycle = 'review' and not ${SENT_BACK_SQL("m")})`,
   );
+  // The daily "edits are waiting" reminder goes with the last of them.
+  await db.query(
+    `update alerts set acknowledged_at = now()
+      where kind = 'review-waiting' and acknowledged_at is null and message not like 'No new edits%' and not exists (
+        select 1 from media m where m.lifecycle = 'review' and m.role = 'final' and m.status <> 'archived' and not ${SENT_BACK_SQL("m")})`,
+  );
 }

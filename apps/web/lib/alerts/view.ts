@@ -102,16 +102,6 @@ export function sourceGlyph(source: string): { platform: Platform | null; label:
 /** Message as text, capped (writers sanitise; this only bounds the length on screen). */
 export const shownMessage = (message: string) => (message.length > 1000 ? `${message.slice(0, 1000)}…` : message);
 
-/** Copy for the Acknowledge-all sheet. */
-export function ackAllCopy(n: number, kind: AlertKind | undefined) {
-  return {
-    trigger: `Acknowledge all ${n}`,
-    title: `Acknowledge ${plural(n, "alert")}?`,
-    confirm: `Confirm: acknowledge ${n}`,
-    scope: kind ? `All open “${kindLabel(kind)}” alerts on this page` : "All open alerts on this page",
-  };
-}
-
 /** Push block status dot (client state → label + tone). */
 export function pushPulse(support: string | null, subscribed: boolean | null): { label: string; tone: "accent" | "warn" | "muted" } {
   if (support === null || (support === "ok" && subscribed === null)) return { label: "Checking", tone: "muted" };

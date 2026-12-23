@@ -47,7 +47,7 @@ const cap = (s: string | null | undefined, n: number): string | null => {
 
 /** The Acknowledged tab looks this far back (by acknowledged_at). */
 export const ACK_WINDOW_DAYS = 30;
-/** Most cards one page shows (and so the most "Acknowledge all shown" can touch). */
+/** Most cards one page shows. */
 export const LIST_LIMIT = 200;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -154,14 +154,17 @@ export async function acknowledge(pool: Pool, ids: string[], sessionId: string, 
   return rowCount ?? 0;
 }
 
-/** Acknowledges every open alert (of one kind, when given). An unknown kind acknowledges nothing. Returns how many changed. */
-export async function acknowledgeAll(pool: Pool, sessionId: string, kind?: AlertKind, now: Date = new Date()): Promise<number> {
+/**
+ * Acknowledges every open alert (of one kind, when given), however many there are. An unknown kind acknowledges nothing.
+ * `before`: only alerts he can have seen, raised up to that moment. `excludeInbox`: leave the Inbox's own rows. Returns how many changed.
+ */
+export async function acknowledgeAll(pool: Pool, sessionId: string, kind?: AlertKind, now: Date = new Date(), o: { before?: Date; excludeInbox?: boolean } = {}): Promise<number> {
   const k = parseKind(kind);
   if (kind !== undefined && !k) return 0; // a bad filter must not widen to "all open"
   const { rowCount } = await pool.query(
     `update alerts set acknowledged_at = $1, acknowledged_session = $2
-      where acknowledged_at is null and ($3::text is null or kind = $3)`,
-    [now, sessionId, k ?? null],
+      where acknowledged_at is null and ($3::text is null or kind = $3) and ($4::timestamptz is null or created_at <= $4)${o.excludeInbox ? " and kind <> 'reply-ready'" : ""}`,
+    [now, sessionId, k ?? null, o.before ?? null],
   );
   return rowCount ?? 0;
 }

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import type { AckAllAction } from "./AckAll.js";
 import { cx, FOCUS } from "./cx.js";
 import { IconLink } from "./IconButton.js";
 import { NotificationsPopover, type NotificationItem } from "./NotificationsPopover.js";
@@ -18,11 +19,13 @@ export function TopBar({
   notifications,
   openAlerts,
   ackAction,
+  ackAll,
 }: {
   inboxCount?: number;
   notifications: NotificationItem[];
   openAlerts: number;
   ackAction: Action;
+  ackAll?: { count: number; before: string; action: AckAllAction };
 }) {
   return (
     <header className="sticky top-0 z-40 h-[var(--ds-topbar-h)] border-b border-ds-line bg-ds-bg">
@@ -33,7 +36,7 @@ export function TopBar({
         </Link>
         <div className="ml-auto flex items-center gap-1 sm:gap-2">
           <IconLink href="/inbox" icon="inbox" label="Inbox" badge={inboxCount} badgeNoun="waiting" />
-          <NotificationsPopover items={notifications} openCount={openAlerts} ackAction={ackAction} />
+          <NotificationsPopover items={notifications} openCount={openAlerts} ackAction={ackAction} ackAll={ackAll} />
         </div>
       </div>
     </header>
@@ -53,6 +56,7 @@ export function AppShell({
   notifications,
   openAlerts,
   ackAction,
+  ackAll,
   logoutAction,
   children,
 }: {
@@ -64,6 +68,7 @@ export function AppShell({
   notifications: NotificationItem[];
   openAlerts: number;
   ackAction: Action;
+  ackAll?: { count: number; before: string; action: AckAllAction };
   logoutAction: Action;
   children: ReactNode;
 }) {
@@ -79,7 +84,7 @@ export function AppShell({
         Skip to content
       </a>
       <SidebarProvider>
-        <TopBar inboxCount={inboxCount} notifications={notifications} openAlerts={openAlerts} ackAction={ackAction} />
+        <TopBar inboxCount={inboxCount} notifications={notifications} openAlerts={openAlerts} ackAction={ackAction} ackAll={ackAll} />
         <Sidebar nav={nav} currentHref={currentHref} openGroups={openGroups} logoutAction={logoutAction} />
       </SidebarProvider>
       <main id="main" tabIndex={-1} className="outline-none">

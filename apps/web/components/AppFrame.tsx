@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { acknowledgeAction } from "../app/alerts/actions.js";
+import { acknowledgeAction, acknowledgeAllAction } from "../app/alerts/actions.js";
 import { logoutAction } from "../app/login/actions.js";
 import { kindLabel, listAlerts, sourceLabel, type AlertView } from "../lib/alerts/queries.js";
 import { liveRows, type LiveRow } from "../lib/alerts/live.js";
@@ -91,6 +91,7 @@ export async function AppFrame({
       notifications={notificationItems(alerts, now, live, creatorZone().timeZone)}
       openAlerts={live.length + (badgeOf(c.openAlerts) ?? 0)}
       ackAction={acknowledgeAction}
+      ackAll={{ count: c.openAlerts ?? 0, before: now.toISOString(), action: acknowledgeAllAction }}
       logoutAction={logoutAction}
     >
       {pushKey ? <PushKeeper vapidPublicKey={pushKey} /> : null}

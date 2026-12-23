@@ -17,6 +17,11 @@ export async function raiseMediaConfigAlert(db: Queryable, message: string, now:
   return rows.length === 1;
 }
 
+/** A repeating notice (one per run) says only what's true now: the newest closes the older open ones of its kind. */
+export async function closeOlderAlerts(db: Queryable, kind: "drafts-rolled" | "review-waiting" | "batch-ready", keepId: string): Promise<void> {
+  await db.query(`update alerts set acknowledged_at = now() where kind = $1 and id <> $2 and acknowledged_at is null`, [kind, keepId]);
+}
+
 type TxDb = Queryable & { connect?: () => Promise<Queryable & { release(): void }>; release?: () => void };
 
 /**

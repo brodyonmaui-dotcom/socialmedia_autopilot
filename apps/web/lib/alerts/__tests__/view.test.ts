@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  ackAllCopy,
   alertLink,
   alertsHref,
   heroLines,
@@ -72,10 +71,6 @@ describe("rows", () => {
   it("caps the message", () => {
     expect(shownMessage("short")).toBe("short");
     expect(shownMessage("a".repeat(1200))).toHaveLength(1001);
-  });
-  it("ack-all copy carries the count and the scope", () => {
-    expect(ackAllCopy(1, undefined)).toMatchObject({ title: "Acknowledge 1 alert?", confirm: "Confirm: acknowledge 1" });
-    expect(ackAllCopy(3, "config").scope).toBe("All open “Configuration” alerts on this page");
   });
   it("push pulse", () => {
     expect(pushPulse(null, null).tone).toBe("muted");

@@ -108,6 +108,13 @@ describe.skipIf(!url)("alerts queries (db)", () => {
       expect(await acknowledgeAll(db, session, "engagement-kill", NOW)).toBe(0);
       const open = ours(await listAlerts(db, { state: "open", now: NOW })).map((a) => a.id);
       expect(open).toEqual(ids.item ? [ids.item] : []);
+      // "Acknowledge all": everything raised before the page was made; a later one and the Inbox's own rows stay.
+      const add = async (kind: string, at: Date) => (await client.query("insert into alerts (kind, platform, message, created_at, pushed_at) values ($1, 'all', $2, $3, now()) returning id", [kind, `ack-all ${run}`, at])).rows[0].id as string;
+      const at = (ms: number) => new Date(NOW.getTime() + ms);
+      const [old, late, inbox] = [await add("drafts-rolled", at(-60_000)), await add("drafts-rolled", at(60_000)), await add("reply-ready", at(-60_000))];
+      expect(await acknowledgeAll(db, session, undefined, NOW, { before: NOW, excludeInbox: true })).toBeGreaterThanOrEqual(1);
+      const left = (await client.query("select id from alerts where id = any($1::uuid[]) and acknowledged_at is null", [[old, late, inbox]])).rows.map((r) => r.id as string);
+      expect(left.sort()).toEqual([late, inbox].sort());
     } finally {
       await client.query("rollback");
       client.release();

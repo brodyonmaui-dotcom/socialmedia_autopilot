@@ -17,6 +17,7 @@ import {
 } from "@autopilot/core";
 import { blockedVideoIds, getSetting, loadCadence, loadVideoIndex, recentVideoUse } from "@autopilot/db";
 import { QUEUES } from "../queue.js";
+import { closeOlderAlerts } from "./media-common.js";
 
 /**
  * F14 Sunday `weekly-draft` (docs/design/F14.md): tops up NEXT week (the creator-local Monday after
@@ -343,6 +344,7 @@ async function draftLocked(
       [inserted[0]!.id, message, now],
     );
     alertRaised = raised.rows.length === 1;
+    if (alertRaised) await closeOlderAlerts(db, "batch-ready", raised.rows[0]!.id as string);
   }
   return { weekStart, uncoveredDays: uncovered, clipsAdded, postsInserted: inserted.length, unplaced: plan.unplaced.length, existingKeys, duplicates, batchId, alertRaised, skipped: null };
 }
