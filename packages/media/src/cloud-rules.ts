@@ -43,11 +43,23 @@ export const mentionsWeight = (t: string): boolean =>
   /(?:\b\d+(?:[.,]\d+)?|\b(?:one|two|three|four|five|six))\s*-?\s*(?:lbs?|pounds?|kgs?|kilos?|plates?)\b/i.test(t) ||
   /(?<![\d:./]|\bday |\bweek )\b[1-9]\d{2}\b(?!\s*(?:reps?|days?|steps?|cal|calories|sec|seconds|min|minutes)\b|[\d:/%])/i.test(t);
 
+/** Every caption ends in hashtags: two he approved had none (2026-12-23). Three to five works on Instagram and TikTok. */
+export const CAPTION_TAGS = { min: 3, max: 5 } as const;
+/** What's wrong with the hashtags of a caption, or null. */
+export function hashtagProblem(caption: string): string | null {
+  const all = caption.match(/(?:^|\s)#[\p{L}\p{N}_]+/gu) ?? [];
+  const last = /(?:^|\s)#[\p{L}\p{N}_]+$/u.test(caption.trim());
+  if (all.length >= CAPTION_TAGS.min && all.length <= CAPTION_TAGS.max && last) return null;
+  return `end it with ${CAPTION_TAGS.min} to ${CAPTION_TAGS.max} hashtags${all.length ? ` (it has ${all.length}${last ? "" : ", and not at the end"})` : ""}`;
+}
+
 interface FormatRule {
   label: string;
   /** Length of the finished video, seconds. */
   length: [number, number];
   clips: [number, number];
+  /** How far length and cuts may go when he asked for this very video. */
+  asked?: { maxS: number; clips: number };
   /** Shortest cut on screen, seconds. */
   minCutS: number;
   /** What it's made from. */
@@ -57,11 +69,11 @@ interface FormatRule {
   titleFirst: boolean;
 }
 export const CLOUD_FORMATS: Record<CloudTemplate, FormatRule> = {
-  "gym-edit": { label: "Gym edit", length: [7, 20], clips: [1, 2], minCutS: 2, types: ["workout", "physique"], maxTexts: 1, titleFirst: false },
-  "day-breakdown": { label: "Day breakdown", length: [20, 65], clips: [4, 12], minCutS: 2, types: ["workout"], maxTexts: 16, titleFirst: true },
-  "split-breakdown": { label: "Split breakdown", length: [18, 45], clips: [6, 30], minCutS: 0.9, types: ["workout"], maxTexts: 40, titleFirst: true },
+  "gym-edit": { label: "Gym edit", length: [7, 20], clips: [1, 2], asked: { maxS: 60, clips: 12 }, minCutS: 2, types: ["workout", "physique"], maxTexts: 1, titleFirst: false },
+  "day-breakdown": { label: "Day breakdown", length: [20, 65], clips: [4, 12], asked: { maxS: 90, clips: 20 }, minCutS: 2, types: ["workout"], maxTexts: 16, titleFirst: true },
+  "split-breakdown": { label: "Split breakdown", length: [18, 45], clips: [6, 30], asked: { maxS: 60, clips: 40 }, minCutS: 0.9, types: ["workout"], maxTexts: 40, titleFirst: true },
   talking: { label: "Talking", length: [8, 90], clips: [1, 15], minCutS: 2, types: ["yap", "trading"], maxTexts: 2, titleFirst: false },
-  montage: { label: "Trading edit", length: [7, 40], clips: [1, 12], minCutS: 0.9, types: ["trading"], maxTexts: 1, titleFirst: false },
+  montage: { label: "Trading edit", length: [7, 40], clips: [1, 12], asked: { maxS: 60, clips: 20 }, minCutS: 0.9, types: ["trading"], maxTexts: 1, titleFirst: false },
 };
 
 /**
@@ -100,9 +112,10 @@ const box = (t: EdlText) => {
 
 /**
  * Checks a plan. `durations` = the length of each source clip (seconds) when known. Errors stop the edit; warnings
- * are for the editor to weigh.
+ * are for the editor to weigh. `asked` = he asked for this very video (a request or a redo): his words win over taste, so
+ * it may run longer and put words where he wants them.
  */
-export function checkCloudEdit(p: CloudEditPlan, durations: ReadonlyMap<string, number> = new Map()): RuleReport {
+export function checkCloudEdit(p: CloudEditPlan, durations: ReadonlyMap<string, number> = new Map(), o: { asked?: boolean } = {}): RuleReport {
   const errors: string[] = [];
   const warnings: string[] = [];
   const { edl } = p;
@@ -113,9 +126,10 @@ export function checkCloudEdit(p: CloudEditPlan, durations: ReadonlyMap<string, 
   if (!f.types.includes(p.videoType)) errors.push(`${f.label} is for ${f.types.map((t) => t[0]!.toUpperCase() + t.slice(1)).join(" and ")} ${talking ? "takes" : "clips"}.`);
 
   const total = outputDuration(edl);
-  const maxS = talking && p.videoType === "trading" ? TRADING_TALK.maxS : f.length[1];
+  const maxS = talking && p.videoType === "trading" ? TRADING_TALK.maxS : o.asked && f.asked ? f.asked.maxS : f.length[1];
+  const maxClips = o.asked && f.asked ? f.asked.clips : f.clips[1];
   if (total < f.length[0] || total > maxS) errors.push(`${f.label} runs ${f.length[0]} to ${maxS} s; this one is ${s1(total)}.`);
-  if (edl.clips.length < f.clips[0] || edl.clips.length > f.clips[1]) errors.push(`${f.label} takes ${f.clips[0]} to ${f.clips[1]} cuts; this one has ${edl.clips.length}.`);
+  if (edl.clips.length < f.clips[0] || edl.clips.length > maxClips) errors.push(`${f.label} takes ${f.clips[0]} to ${maxClips} cuts; this one has ${edl.clips.length}.`);
 
   // Cuts: long enough to see, real speed, inside the file, no footage shown twice.
   edl.clips.forEach((c, i) => {
@@ -167,6 +181,13 @@ export function checkCloudEdit(p: CloudEditPlan, durations: ReadonlyMap<string, 
   if (edl.texts.length > f.maxTexts) errors.push(`${f.label} takes at most ${f.maxTexts} text${f.maxTexts === 1 ? "" : "s"}; this one has ${edl.texts.length}.`);
   if (f.titleFirst && !edl.texts.some((t) => t.startS <= 0.1)) errors.push(`${f.label} opens with its title on the first frame.`);
   const font = CLOUD_LOOK.font[talking ? "talking" : "gym"];
+  if (p.template === "gym-edit")
+    for (const t of edl.texts) {
+      // "Haphazardly popping on screen" and "off-centered and partially covering my head" (2026-12-23).
+      const taste = o.asked ? warnings : errors;
+      if (t.startS > 0.1) taste.push(`Text ${short(t.text)} pops up at ${s1(t.startS)}. In a gym edit words are there from the first frame, or not at all.`);
+      if (Math.abs((t.x ?? 0.5) - 0.5) > 0.02 || (t.align ?? "center") !== "center") taste.push(`Text ${short(t.text)} is off center. Center it, clear of his head.`);
+    }
   edl.texts.forEach((t, i) => {
     if ((t.font ?? "classic") !== font) errors.push(`Text ${short(t.text)}: the font here is always ${font}.`);
     if (gym && mentionsWeight(t.text)) errors.push(`Text ${short(t.text)}: never the weight. Say the reps, or "to failure".`);

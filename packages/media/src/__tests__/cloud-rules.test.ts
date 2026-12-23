@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkCloudEdit, mentionsWeight, mixVolumes, readTimeS, type CloudEditPlan } from "../cloud-rules.js";
+import { checkCloudEdit, hashtagProblem, mentionsWeight, mixVolumes, readTimeS, type CloudEditPlan } from "../cloud-rules.js";
 import type { Edl, EdlText } from "../edl.js";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -26,6 +26,28 @@ describe("checkCloudEdit", () => {
   it("length, cut count and the shortest cut per format", () => {
     expect(errs({ template: "gym-edit", videoType: "workout", edl: edl({ clips: [{ mediaId: id(1), inS: 0, outS: 40, speed: 1 }] }) })).toMatch(/7 to 20 s/);
     expect(errs(day({ clips: [1, 2, 3, 4, 5].map((n) => ({ mediaId: id(n), inS: 0, outS: n === 5 ? 1 : 6, speed: 1 })) }))).toMatch(/shortest here is 2 s/);
+  });
+  it("a video he asked for may run longer and take more cuts, and words go where he wants them", () => {
+    const long: CloudEditPlan = { template: "gym-edit", videoType: "workout", edl: edl({ clips: [1, 2, 3].map((n) => ({ mediaId: id(n), inS: 0, outS: 10, speed: 1 as const })), texts: [text("one more", 5, 9)] }) };
+    expect(errs(long)).toMatch(/7 to 20 s.*\n.*1 to 2 cuts.*\n.*pops up at 5 s/);
+    const asked = checkCloudEdit(long, undefined, { asked: true });
+    expect(asked.errors).toEqual([]);
+    expect(asked.warnings.join()).toMatch(/pops up at 5 s/);
+    expect(checkCloudEdit({ ...long, edl: edl({ clips: [{ mediaId: id(1), inS: 0, outS: 70, speed: 1 }] }) }, undefined, { asked: true }).errors.join()).toMatch(/7 to 60 s/);
+  });
+  it("gym edit: words from the first frame and centered, or none", () => {
+    const line = (startS: number, over: Partial<EdlText> = {}) => errs({ template: "gym-edit", videoType: "workout", edl: edl({ texts: [text("lost count at six", startS, startS + 3, over)] }) });
+    expect(line(0)).toBe("");
+    expect(line(4)).toMatch(/pops up at 4 s/);
+    expect(line(0, { x: 0.4 })).toMatch(/off center/);
+    expect(errs(day({ texts: [text("Push day", 0, 3), text("Bench press", 6.2, 11, { x: 0.4 })] }))).toBe(""); // labels in a breakdown come and go
+  });
+  it("captions end in three to five hashtags", () => {
+    expect(hashtagProblem("Slow last set…\n\n#gym #pullday #gymbro")).toBeNull();
+    expect(hashtagProblem("Slow last set…")).toBe("end it with 3 to 5 hashtags");
+    expect(hashtagProblem("Slow last set #gym")).toMatch(/it has 1/);
+    expect(hashtagProblem("#gym #pullday #gymbro Slow last set")).toMatch(/not at the end/);
+    expect(hashtagProblem("x #a #b #c #d #e #f")).toMatch(/it has 6/);
   });
   it("never the same footage twice, never past the end of a clip, reps and speech at real speed", () => {
     expect(errs(day({ clips: [1, 2, 3, 3].map((n) => ({ mediaId: id(n), inS: 0, outS: 6, speed: 1 })) }))).toMatch(/Cuts 3 and 4 show the same footage/);

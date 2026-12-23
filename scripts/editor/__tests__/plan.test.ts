@@ -7,7 +7,7 @@ describe("an edit as a plan file again", () => {
   const words = { template: "gym-edit", videoType: "workout", caption: "to failure", title: "To failure" };
 
   it("keeps his words, the light and the crop, and says what it answers", () => {
-    const bench = { gamma: { a: 0.8 }, focus: 0.4, gymShare: 0.35 };
+    const bench = { gamma: { a: 0.8 }, light: "darker" as const, focus: 0.4, gymShare: 0.35 };
     expect(planFile({ ...words, redoId: "r", fixOf: null, bench, edl })).toEqual({ redoId: "r", ...words, note: "", ...bench, edl });
     expect(planFile({ ...words, redoId: null, fixOf: "f", bench: null, edl })).toEqual({ fixOf: "f", ...words, note: "", edl });
     expect(planFile({ ...words, redoId: null, fixOf: null, bench: null, edl })).toEqual({ ...words, note: "", edl });
@@ -20,6 +20,7 @@ describe("an edit as a plan file again", () => {
     expect(madeOf({ ...plan, caption: "two", title: "two", note: "two" } as Plan, edl)).toBe(made);
     expect(madeOf({ ...plan, gymShare: 0.3 }, edl)).not.toBe(made);
     expect(madeOf({ ...plan, gamma: { a: 0.8 } }, edl)).not.toBe(made);
+    expect(madeOf({ ...plan, light: "darker" }, edl)).not.toBe(made);
     expect(madeOf(plan, { ...edl, originalVolume: 0.4 })).not.toBe(made);
   });
   it("knows the captions belong to these cuts, so they don't have to be made again", () => {

@@ -7,12 +7,12 @@ describe("editor todo", () => {
   const clip = (o: object) => ({ lifecycle: "new", shown: [], note: null, ...o });
   const footage = { kind: "footage" };
   it("a scheduled run stops at once when there's nothing to do", () => {
-    expect(todoLine({ ...base, queue: { review: 6 } }, [clip({})])).toMatch(/^nothing to do: .*room in Review 0/); // Review is full enough
-    expect(todoLine(base, [clip({ note: { kind: "skip" } }), clip({ note: footage, shown: [[1, 9]] })])).toMatch(/^nothing to do: redos 0, new words from him 0, room in Review 4, clips nobody looked at 0, looked at and unused 0$/);
+    expect(todoLine({ ...base, queue: { review: 10 } }, [clip({})])).toMatch(/^nothing to do: .*room in Review 0/); // Review is full enough
+    expect(todoLine(base, [clip({ note: { kind: "skip" } }), clip({ note: footage, shown: [[1, 9]] })])).toMatch(/^nothing to do: redos 0, new words from him 0, room in Review 8, clips nobody looked at 0, looked at and unused 0$/);
   });
   it("redos and new words always count, footage only while there's room", () => {
-    expect(todoLine({ ...base, queue: { review: 9 }, redos: [{}] }, [])).toMatch(/^work to do: redos 1/);
-    expect(todoLine({ ...base, queue: { review: 9 }, notes: [{}, {}] }, [])).toMatch(/^work to do: .*new words from him 2/);
+    expect(todoLine({ ...base, queue: { review: 12 }, redos: [{}] }, [])).toMatch(/^work to do: redos 1/);
+    expect(todoLine({ ...base, queue: { review: 12 }, notes: [{}, {}] }, [])).toMatch(/^work to do: .*new words from him 2/);
     expect(todoLine(base, [clip({}), clip({ note: footage }), clip({ lifecycle: "used", note: footage, shown: [[1, 9]] })])).toMatch(/^work to do: .*nobody looked at 1, looked at and unused 2$/);
   });
 });

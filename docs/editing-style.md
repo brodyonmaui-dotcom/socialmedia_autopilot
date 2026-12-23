@@ -5,7 +5,7 @@ Read this before every edit, together with [voice.md](voice.md) and `pnpm -s edi
 2. **His rules** (`state` → Rules): his taste in short lines, made from what he said. He sees them on Edit styles and can take any of them off.
 3. **His newest words** (`state` → New words, and the words of a Redo). They win over everything except "Never".
 
-**Version 2** (2026-12-22, after his first verdicts). Approved so far: a talking video with word-by-word captions and hardly any cuts. Sent back: two gym edits (words too low, gym too loud, song too quiet, too bright, wrong font, a weight on screen).
+**Version 3** (2026-12-23, after the second round). Approved: a talking video with word-by-word captions and hardly any cuts; three uncut gym sets where you see his muscles work. Thrown out: most of the other gym edits. His words: "sloppy, not super relevant", "the text was just kind of haphazardly popping on screen", "way too dark, so it just looked cheap", "boring", "like AI slop". So: **one good video beats three passable ones**, and a gym edit has to earn its place (below).
 
 ## What the page is about
 Not a gym page. He wants an audience and to talk about many things (2026-12-22): **talking comes first** (yaps, parts of long recordings, podcasts with a friend, trading days), training is the second thread, physique for its own sake is rare. When there's a choice, make the talking video.
@@ -35,8 +35,8 @@ Formats that work are a skeleton: how long, what comes first, how often it chang
 3. **Real speed.** No speed ramps, no slow motion. ✔ (gym edits and talking; a warning elsewhere)
 4. **Hard cuts only.** No transitions, zooms, shakes, flashes, or cutting on every beat.
 5. **One plain look for words.** Gym: font `clean`, Instagram's own plain letters. Talking: `classic`, the font of the captions he liked. White, soft shadow. A black-on-white pill only for the muscle tag of a split. No outlines, emojis, caps or exclamation marks. ✔
-6. **At most one dry line.** Lower case, 3 to 8 words, admits something ("looked lighter in my head"). Skip it when nothing honest comes to mind: no line beats a forced one.
-7. **Gym light stays dark and moody.** His own exports average 43 to 53 of 255, the edits he approved 56 to 62, and everything from 70 up came back as too bright (2026-12-23). Aim for 45 to 60, with a little less colour (`"grade": "moody"`); `render` says when an edit is brighter than 63. Lift only a clip that is hard to see next to the others.
+6. **Gym edits have no words on screen, unless he asks or the line makes the video better.** Then it's one dry line, lower case, 3 to 8 words, that admits something ("looked lighter in my head"). It stands there from the first frame ✔, in the center ✔, clear of his head, and stays long enough to be the hook. Never something that pops up halfway.
+7. **Gym light: dark around him, clear on him.** The background goes down, his skin and the lamp light stay up, a little less colour. Never darken the whole picture: that hides the muscles and looks cheap. `render` does this by itself for every gym video and says so when it didn't work out. Black sleeves in a dark corner can't be saved: take another set.
 8. **Reps, never the weight.** Not on screen, not in the title, not in the caption: "bench to failure", "last two reps". ✔
 9. **Let the last rep land.** End half a second to a second after the last rep or the last word. Never cut mid-rep or mid-word.
 
@@ -49,7 +49,11 @@ Formats that work are a skeleton: how long, what comes first, how often it chang
 | Words | none, or one dry line ✔ | title, then each exercise | title, day headers, pill, tally | every word as he says it | none, or one line ✔ |
 | Sound | song over gym sound, or gym sound alone | same | same | his voice; bed ≤ 0.15 or none ✔ | a sound that carries it ✔, the room ≤ 0.15 ✔ |
 
-- **Gym edit:** one continuous set, 4 to 10 clear reps, whole range of motion in frame. The harder-looking set wins, not the heavier.
+- **Gym edit:** one continuous set, whole range of motion in frame. It earns its place with all three, or don't make it:
+  1. **Struggle.** Reps that slow down, a grind, a shake, the face at the end. Start where it gets hard (often the last 4 to 6 reps), not at rep one. Easy reps are boring, however clean.
+  2. **Muscles you can see**, working, big in the frame, from the first second.
+  3. **A song that hits.** Its main part (the hook, the drop) runs under the hardest reps. See Songs.
+  The set before it, the walk to it and the rest after it stay out. 7 to 15 s is plenty; longer only when he asks.
 - **Day breakdown:** his own logs are the model: 3 to 4 s of a pose or the best set, then 7 to 9 exercises in the order he trained, 4 to 6 s each, one song, 32 to 55 s in all. Label = exercise, then sets × reps **only if he gave them** (his split, the clip's topic, or he says it). Never guess a rep count or an exercise; leave it off.
 - **Split breakdown:** 3 to 6 days from his saved split. Clips from posted videos may come back here.
 - **Talking:** it should feel like he just talked, not like stop, cut, stop, cut (his words after the first one, 2026-12-22: "it was cut too fast").
@@ -71,17 +75,17 @@ Formats that work are a skeleton: how long, what comes first, how often it chang
   - Leave out: other people's private business, names of people who aren't there, where they are or live, plans with a time and place, anything he'd regret in a year. In doubt, leave it out and say so in `note`.
 
 ## Words on screen
-- **Gym: everything sits in the upper half** and ends above 0.5 of the height ✔, best at y ≈ 0.15 to 0.2, clear of his face and the bar. Never at waist height: words pull the eye.
+- **Gym: everything sits in the upper half** and ends above 0.5 of the height ✔, best at y ≈ 0.15 to 0.2, clear of his head in **every** frame it's up (he moves) and of the bar. Never at waist height: words pull the eye.
 - **Talking:** the captions sit at y ≈ 0.72, up to three words on a line, each staying where it appears. Nothing else may sit there. ✔ Proofread every word: names, numbers and slang are often misheard. Swearing stays as he said it.
 - Always between 0.12 and 0.83 of the height, clear of the apps' buttons. ✔
 - Up long enough to read once (0.8 s + a quarter second per word). ✔ (not in a split's quick flashes)
 - Sizes: title 0.075, label or line 0.06.
 
 ## Songs
-From his Sounds only (`editor sounds`), the least used first, never one a rule rules out. He says there what each one is for, gym or talking ✔, and sometimes which part to use: his note wins. Otherwise start on a part that already moves, not on a slow intro. Someone speaking in it (a speech, a film quote, lyrics up front) never goes under his own voice: those are for videos without talking. With a quote and a drop in it, the picture changes on the drop. If nothing fits: no song, and say so in `note`.
+From his Sounds only (`editor sounds`), the least used first, never one a rule rules out. He says there what each one is for, gym or talking ✔, and sometimes which part to use: his note wins. Otherwise use the **main part**: the hook people know, or the drop, never a slow intro or a random middle ("if I'm gonna use everlong I might as well use the main hook part", 2026-12-23). `editor sounds` says where it kicks in; set `offsetS` so it lands on the hardest rep. Someone speaking in it (a speech, a film quote, lyrics up front) never goes under his own voice: those are for videos without talking. With a quote and a drop in it, the picture changes on the drop. If nothing fits: no song, and say so in `note`.
 
 ## Caption and title
-voice.md decides. One thought, specific to this footage. Not a summary of the video, no question bait. Trading: only numbers he said himself, with "Not financial advice."
+voice.md decides. One thought, specific to this footage. Not a summary of the video, no question bait. **Every caption ends with 3 to 5 hashtags** ✔ on their own line, about what's in this video (voice.md has his set); never leave them out. Trading: only numbers he said himself, with "Not financial advice."
 
 ## Never
 - **Anything that shows where he is:** the name or logo of a gym, school, team, town or employer on a wall, a sign or someone else, street views, number plates, mail, badges, maps, screens with a name, an address, an account number or a balance (trading: check every frame of a chart). Whatever is written on the weights, the machines or his own clothes and belt is fine (his words, 2026-12-22). Look for this in **every** source frame, not just the final. If it can't be cut around, don't use the clip.
@@ -92,7 +96,7 @@ voice.md decides. One thought, specific to this footage. Not a summary of the vi
 
 ## Good enough to hand in?
 All yes, or fix it, or don't hand it in. Fewer and better beats more.
-1. Would he stop scrolling in the first second, sound off?
+1. Would he stop scrolling in the first second, sound off? Would he call it boring? Then it isn't done, or it isn't a video.
 2. Every rule of his followed? Go down the list one by one.
 3. Every cut has a reason? Talking: could any cut be left out?
 4. Every word on screen readable, true, his, and in the right half of the picture?

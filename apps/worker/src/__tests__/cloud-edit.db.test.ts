@@ -68,7 +68,7 @@ describe.skipIf(!url)("cloud edits (db, fake R2)", () => {
     template: "gym-edit",
     videoType: "workout",
     // In letters and digits: "100" would read as the weight on the bar.
-    caption: `last set felt slower than it looks… ${(++n).toString(36)}`,
+    caption: `last set felt slower than it looks… ${(++n).toString(36)}\n\n#gym #pullday #gymbro`,
     title: `The slow last set ${n.toString(36)}`,
     note: "One uncut set.",
     edl: { v: 1, fit: "fill", clips: [{ mediaId: id, inS: 2, outS: 12, speed: 1 }], texts: [], sound: null, originalVolume: 1, coverS: 3, ...edl },
@@ -308,6 +308,7 @@ describe.skipIf(!url)("cloud edits (db, fake R2)", () => {
     expect(await errors(gym(id, { caption: "training in Secretville" }))).toMatch(/Caption: .*private term/);
     expect(await errors(gym(id, { title: "Leg day at Example Fitness" }))).toMatch(/Title: .*place/);
     expect(await errors(gym(id, { caption: "follow for more" }))).toMatch(/call to action/);
+    expect(await errors(gym(id, { caption: "slower than it looks" }))).toMatch(/Caption: end it with 3 to 5 hashtags/);
     expect(await errors(gym(id, { template: "beats" }))).toMatch(/template/);
     expect(await errors(gym(await clip({ exampleFor: "workout", lifecycle: "archived" })))).toMatch(/can't be used/);
     expect(await errors(gym(await clip({ lifecycle: "posted", role: "final" })))).toMatch(/is posted/);
