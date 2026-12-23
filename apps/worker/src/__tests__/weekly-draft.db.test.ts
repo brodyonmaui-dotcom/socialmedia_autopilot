@@ -236,11 +236,13 @@ describe.skipIf(!url)("weekly-draft (db)", () => {
 
 describe.skipIf(!url)("weekly-draft concurrency (db, committed)", () => {
   let pool: pg.Pool;
-  const w = addCalendarDays(week(4), 7 * 3);
+  let w = addCalendarDays(week(4), 7 * 3);
   const seedIds: string[] = [];
 
   beforeAll(async () => {
     pool = new pg.Pool({ connectionString: url, max: 6 });
+    // These rows are committed and stay (rejected, keys and all): a week an earlier run used would get nothing new.
+    while ((await pool.query(`select 1 from batch_items where ingest_key like $1 limit 1`, [`weekly:${w}:%`])).rows.length) w = addCalendarDays(w, 7);
     // Seven dedicated clips (distinct file names: the same name + duration is the same video, F26 A). Earlier runs rejected
     // their items, which puts them back to new; they must be 'ready' for the picker.
     for (let i = 0; i < 7; i++) {

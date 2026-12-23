@@ -558,7 +558,7 @@ export async function listReviewItems(db: AutoEditDb, opts: { limit?: number; me
       redo: pendingRedo(r.redo),
       feedback: typeof r.feedback === "string" && r.feedback ? r.feedback : null,
       template,
-      templateLabel: TEMPLATE_LABELS[template],
+      templateLabel: cloud && template === "montage" ? "Trading edit" : TEMPLATE_LABELS[template],
       templateInfo: info,
       captionTemplate: captionTemplateFor(info),
       cloud: cloud ? { caption: String(r.caption ?? ""), title: String(r.title ?? ""), note: typeof r.note === "string" && r.note ? r.note : null } : null,

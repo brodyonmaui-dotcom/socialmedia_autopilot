@@ -105,3 +105,8 @@ After his first five verdicts (one talking video posted, one version discarded, 
 - **What stays from it:** `edl.ts` / `edl-run.ts` (every edit renders with them), `assets/fonts`, the history rows in `media_edits` (kind `studio`: the duplicate guard and "used" clips still count them), and videos already made with it.
 - On its first start the worker stops the old export schedule and closes exports still waiting (`apps/worker/src/jobs/retired.ts`). No migration.
 
+## Addendum (2026-12-23): sounds and trading videos
+- **Audio he sends gets cut into short pieces first** (a whole quote, a build and its drop, a part without words), because whole songs left the choice of the right second to every single edit. He hears them before they go into Sounds.
+- **A session may add sounds, nothing else there.** What he has, what he said it's for and what he archived can't be changed by one.
+- **Trading has two forms:** he explains (his face, the chart he films, his face), or he doesn't talk and a sound carries it. One rule set for both would have been wrong for each.
+- **Risk he should know:** film quotes and known songs inside the file can get a video muted, claimed or blocked. His own or royalty-free audio has no such risk; a song picked inside Instagram or TikTok has far less.

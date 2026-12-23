@@ -49,6 +49,8 @@ import {
   asBeatGrid,
   asMotionProfile,
   asSoundDrop,
+  getSoundNotes,
+  soundMisfit,
   autoEditSourceSql,
   AutoEditPlanError,
   clipExercise,
@@ -528,6 +530,7 @@ export async function resolveSound(
   music: StyleMusic,
   seed: number,
   need: Pick<SoundPickInput, "needS" | "want"> = {},
+  talking = false,
 ): Promise<{ id: string; r2_key: string; duration_s: unknown; beats: unknown; beat_drop: unknown } | null> {
   if (music.mode !== "library") return null;
   if (music.soundId) {
@@ -535,9 +538,11 @@ export async function resolveSound(
     if (rows[0]) return rows[0];
   }
   const { rows } = await db.query(`select id, r2_key, duration_s, beats, beat_drop from sounds where archived_at is null order by created_at, id`);
-  if (!rows.length) return null;
+  // The creator says on the Sounds page what each one is for.
+  const notes = await getSoundNotes(db);
+  const all = (rows as Array<{ id: string; r2_key: string; duration_s: unknown; beats: unknown; beat_drop: unknown }>).filter((r) => !soundMisfit(notes[String(r.id)]?.use, talking));
+  if (!all.length) return null;
   const used = await db.query(`select sound_id from media_edits where sound_id is not null order by requested_at desc limit $1`, [SOUND_ROTATION_LOOKBACK]);
-  const all = rows as Array<{ id: string; r2_key: string; duration_s: unknown; beats: unknown; beat_drop: unknown }>;
   const id = pickSound({
     sounds: all.map((r) => {
       const d = Number(r.duration_s);
@@ -681,7 +686,7 @@ async function makeEdit(d: AutoEditDeps, job: Job, failed: (reason: string) => P
         : options
           ? options.music
           : style.music;
-    const sound = await resolveSound(d.db, music, job.seed, soundNeedFor(template, { beatSync: !gym && style.beatSync }));
+    const sound = await resolveSound(d.db, music, job.seed, soundNeedFor(template, { beatSync: !gym && style.beatSync }), !!talkStyle);
     let soundPath: string | undefined;
     let beats: number[] | null = null;
     if (sound) {

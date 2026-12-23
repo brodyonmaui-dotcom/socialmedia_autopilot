@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { config } from "../../../middleware.js";
 import { middlewareDecision, MW_SESSION_COOKIE } from "../middleware-logic.js";
@@ -37,6 +38,15 @@ describe("middlewareDecision", () => {
     for (const p of ["/", "/library", "/research/ideas", "/alerts"]) expect(re.test(p), p).toBe(true);
     expect(middlewareDecision("/alerts", undefined)).toBe("redirect");
     expect(middlewareDecision("/sw.js", undefined)).toBe("pass");
+  });
+
+  // Not public: the upload route checks the session itself (a middleware would cut the song off at 10 MB).
+  it("leaves only the sound upload itself alone", () => {
+    const re = new RegExp(`^${config.matcher[1]!}$`);
+    expect(re.test("/media/sound")).toBe(false);
+    for (const p of ["/media/sound/", "/media/sound/abc", "/media/sounds", "/media/dictate", "/sounds"]) expect(re.test(p), p).toBe(true);
+    expect(readFileSync(new URL("../../../app/media/sound/route.ts", import.meta.url), "utf8")).toMatch(/POST\(req: Request\)[^{]*\{\s*await requireSession\(\);/);
+    expect(middlewareDecision("/media/sound", undefined)).toBe("redirect");
   });
 
   // Lookalikes of the public files/dirs: not public, and the matcher must still run middleware on them.

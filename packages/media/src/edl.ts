@@ -78,6 +78,20 @@ export interface EdlSound {
   offsetS: number;
   volume: number;
 }
+/**
+ * Another clip's picture over the talk, his voice running on underneath (a chart, the set he's talking about). Shown
+ * from `startS` to `endS` of the video, at real speed from `inS` of its own file. Its own sound is never heard.
+ */
+export interface EdlCover {
+  mediaId: string;
+  inS: number;
+  startS: number;
+  endS: number;
+  /** fill = crop to the whole frame; fit = all of it, over a blurred copy (a wide screen recording). */
+  fit: "fill" | "fit";
+  /** fill, of a wide picture: which part stays, 0 (left) to 1 (right, where a chart's newest candles are). Missing = the middle. */
+  focus?: number;
+}
 /** One spoken word on the output timeline: [text, startS, endS]. */
 export type CaptionWord = [string, number, number];
 /** Captions that follow the voice: a few words at a time, each appearing as it's said. One look, no options but the height. */
@@ -113,6 +127,8 @@ export interface Edl {
   audio?: "voice" | "gym";
   /** 2026-12-22: words that come up as he says them (talking videos). Missing = none. */
   captions?: EdlCaptions;
+  /** Pictures shown over the talk, in order, never two at once. Missing = none. */
+  covers?: EdlCover[];
 }
 
 export const EDL_CAPTIONS = { y: 0.72, size: 0.076, maxWords: 600, maxWordChars: 30, groupWords: 3, maxWidth: 0.84, pauseS: 0.6, holdS: 0.5 } as const;
@@ -129,6 +145,7 @@ export const EDL_LIMITS = {
   maxTextChars: 80,
   /** Shortest piece of a clip on the output timeline (a split can't leave a zero-frame sliver). */
   minPieceS: 0.1,
+  maxCovers: 12,
   minVolume: 0,
   maxVolume: 1.5,
   fadeInS: 0.3,
@@ -281,7 +298,22 @@ export function parseEdl(raw: unknown): { ok: true; edl: Edl } | { ok: false; er
     }
     captions = { words, ...(c.y != null ? { y: r3(c.y as number) } : {}) };
   }
-  const extra = { ...(captions ? { captions } : {}), ...(v.long === true ? { long: true as const } : {}), ...(v.audio === "voice" || v.audio === "gym" ? { audio: v.audio as "voice" | "gym" } : {}) };
+  const covers: EdlCover[] = [];
+  if (v.covers != null) {
+    if (!Array.isArray(v.covers)) return no("The covers couldn't be read.");
+    if (v.covers.length > EDL_LIMITS.maxCovers) return no(`Use at most ${EDL_LIMITS.maxCovers} covers.`);
+    for (const [i, c] of (v.covers as unknown[]).entries()) {
+      const at = `Cover ${i + 1}`;
+      if (!isObj(c) || typeof c.mediaId !== "string" || !UUID.test(c.mediaId)) return no(`${at} isn't a library clip.`);
+      if (!isNum(c.inS) || !isNum(c.startS) || !isNum(c.endS) || c.inS < 0 || c.startS < 0) return no(`${at}: inS, startS and endS must be plain numbers.`);
+      if (c.endS - c.startS < EDL_LIMITS.minPieceS || c.endS > total + 0.001) return no(`${at} must start and end inside the video.`);
+      if (i > 0 && c.startS < covers[i - 1]!.endS - 0.001) return no(`${at} starts before the one in front of it has ended.`);
+      if (c.fit != null && c.fit !== "fill" && c.fit !== "fit") return no(`${at}: pick fit or fill.`);
+      if (c.focus != null && (!isNum(c.focus) || c.focus < 0 || c.focus > 1)) return no(`${at}: focus goes from 0 (left) to 1 (right).`);
+      covers.push({ mediaId: c.mediaId.toLowerCase(), inS: r3(c.inS), startS: r3(c.startS), endS: r3(Math.min(c.endS, total)), fit: c.fit === "fit" ? "fit" : "fill", ...(c.focus != null ? { focus: r3(c.focus as number) } : {}) });
+    }
+  }
+  const extra = { ...(covers.length ? { covers } : {}), ...(captions ? { captions } : {}), ...(v.long === true ? { long: true as const } : {}), ...(v.audio === "voice" || v.audio === "gym" ? { audio: v.audio as "voice" | "gym" } : {}) };
   return { ok: true, edl: { v: 1, fit: v.fit, clips, texts, sound, originalVolume: r3(v.originalVolume), coverS, ...grade, ...extra } };
 }
 
@@ -308,6 +340,8 @@ export interface EdlInputs {
   /** One path per clip, in EDL order (the same file may repeat: it's downloaded once, read per clip). */
   clipPaths: string[];
   soundPath?: string;
+  /** One path per cover, in EDL order. */
+  coverPaths?: string[];
   /** TTF for "bold" texts (and "plain" ones when plainFontPath is absent). Used when fontFor is absent. */
   fontPath: string;
   plainFontPath?: string;
@@ -334,10 +368,11 @@ export function escapeDrawtext(s: string): string {
 }
 
 /** The 1080x1920 fit for one clip, labels suffixed with the clip index (fix.ts padFilters for "fit"). */
-function fitFilters(i: number, v: string, fit: Edl["fit"]): string[] {
+function fitFilters(i: number, v: string, fit: Edl["fit"], focus?: number): string[] {
   const W = EDL_LIMITS.width;
   const H = EDL_LIMITS.height;
-  if (fit === "fill") return [`${v}scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},setsar=1,format=yuv420p[v${i}]`];
+  const side = focus == null ? "" : `:x='clip(iw*${f(focus)}-ow/2,0,iw-ow)'`;
+  if (fit === "fill") return [`${v}scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H}${side},setsar=1,format=yuv420p[v${i}]`];
   // Same graph as fix.ts padFilters (blurred, cropped copy behind the scaled clip), per-clip labels.
   return [
     `${v}split[v_fg${i}][v_bg${i}]`,
@@ -587,7 +622,18 @@ export function edlGraph(edl: Edl, inputs: Omit<EdlInputs, "outPath">): { video:
   // F33: the grade goes on the picture before the texts, so labels stay pure white.
   const spoken = edl.captions ? captionDraws(edl.captions, inputs.fontFor ? inputs.fontFor("classic", true) : inputs.fontPath) : [];
   const look = [...gradeFilters(edl.grade), ...spoken, ...texts];
-  video.push(`${pairs}concat=n=${n}:v=1:a=1[v_cat][a_cat]`, `[v_cat]${look.length ? look.join(",") : "null"}[v_out]`);
+  video.push(`${pairs}concat=n=${n}:v=1:a=1[v_cat][a_cat]`);
+  // Covers lie on the joined talk, so his voice runs on underneath; the grade and the words go over both.
+  const covers = edl.covers ?? [];
+  if (covers.length !== (inputs.coverPaths?.length ?? 0)) throw new Error("edlArgs: one path per cover");
+  let base = "[v_cat]";
+  covers.forEach((c, k) => {
+    const [file, i] = [n + (edl.sound ? 1 : 0) + k, n + k];
+    video.push(...fitFilters(i, `[${file}:v:0]trim=start=0:end=${f(c.endS - c.startS)},setpts=PTS-STARTPTS,fps=${EDL_LIMITS.fps},`, c.fit, c.focus));
+    video.push(`[v${i}]setpts=PTS+${f(c.startS)}/TB[v_cov${k}]`, `${base}[v_cov${k}]overlay=eof_action=pass:enable='gte(t,${f(c.startS)})*lt(t,${f(c.endS)})'[v_with${k}]`);
+    base = `[v_with${k}]`;
+  });
+  video.push(`${base}${look.length ? look.join(",") : "null"}[v_out]`);
 
   const voice = edl.audio === "voice";
   audio.push(`[a_cat]${edl.audio === "gym" ? `${EDL_GYM_FILTER},` : ""}volume=${f(edl.originalVolume)}${voice ? `,${EDL_VOICE_FILTER}` : ""}[a_orig]`);
@@ -610,9 +656,9 @@ export function edlGraph(edl: Edl, inputs: Omit<EdlInputs, "outPath">): { video:
   return { video, audio, durationS: D };
 }
 
-/** `-i` per clip, then the sound looped (`-stream_loop -1`; atrim cuts it to length). */
+/** `-i` per clip, then the sound looped (`-stream_loop -1`; atrim cuts it to length), then the covers, each from its own start. */
 function inputArgs(edl: Edl, inputs: Omit<EdlInputs, "outPath">): string[] {
-  return [...inputs.clipPaths.flatMap((p) => ["-i", p]), ...(edl.sound ? ["-stream_loop", "-1", "-i", inputs.soundPath!] : [])];
+  return [...inputs.clipPaths.flatMap((p) => ["-i", p]), ...(edl.sound ? ["-stream_loop", "-1", "-i", inputs.soundPath!] : []), ...(edl.covers ?? []).flatMap((c, k) => ["-ss", f(c.inS), "-t", f(c.endS - c.startS + 0.5), "-i", inputs.coverPaths![k]!])];
 }
 
 const loudnormOnePass = () => `loudnorm=I=${LUFS.I}:TP=${LUFS.TP}:LRA=${LUFS.LRA}`;

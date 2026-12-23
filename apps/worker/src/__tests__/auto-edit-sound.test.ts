@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { CLOUD_SOUNDS_KEY } from "@autopilot/media";
 import { resolveSound, SOUND_ROTATION_LOOKBACK } from "../jobs/auto-edit.js";
 
 /**
@@ -9,7 +10,7 @@ import { resolveSound, SOUND_ROTATION_LOOKBACK } from "../jobs/auto-edit.js";
 type Row = { id: string; r2_key: string; duration_s: unknown; beats: unknown; beat_drop: unknown };
 const sound = (id: string, o: Partial<Row> = {}): Row => ({ id, r2_key: `sounds/${id}.m4a`, duration_s: "60", beats: null, beat_drop: null, ...o });
 
-function stub(sounds: Row[], recent: string[]) {
+function stub(sounds: Row[], recent: string[], uses: Record<string, "gym" | "talk"> = {}) {
   const calls: Array<{ sql: string; params?: unknown[] }> = [];
   const db = {
     async query(sql: string, params?: unknown[]) {
@@ -17,6 +18,7 @@ function stub(sounds: Row[], recent: string[]) {
       if (/from sounds where id = \$1/.test(sql)) return { rows: sounds.filter((x) => x.id === params![0]) };
       if (/from sounds/.test(sql)) return { rows: sounds };
       if (/from media_edits/.test(sql)) return { rows: recent.map((sound_id) => ({ sound_id })) };
+      if (/from settings/.test(sql) && params![0] === CLOUD_SOUNDS_KEY) return { rows: [{ value: { sounds: Object.fromEntries(Object.entries(uses).map(([id, use]) => [id, { use }])) } }] };
       throw new Error(`unexpected SQL: ${sql}`);
     },
   };
@@ -38,6 +40,15 @@ describe("resolveSound (Any sound rotation)", () => {
     for (let seed = 1; seed <= 20; seed++) {
       const r = await resolveSound(stub(sounds, []).db, { mode: "library", soundId: null, volume: 0.8 }, seed, { needS: 12, want: "drop" });
       expect(r!.id).toBe("drop");
+    }
+  });
+
+  it("what he said a sound is for decides: gym sounds never under a talk, talking ones never in the gym", async () => {
+    const [gym, talk] = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"];
+    const { db } = stub([sound(gym), sound(talk)], [], { [gym]: "gym", [talk]: "talk" });
+    for (let seed = 1; seed <= 10; seed++) {
+      expect((await resolveSound(db, { mode: "library", soundId: null, volume: 0.8 }, seed))!.id).toBe(gym);
+      expect((await resolveSound(db, { mode: "library", soundId: null, volume: 0.8 }, seed, {}, true))!.id).toBe(talk);
     }
   });
 

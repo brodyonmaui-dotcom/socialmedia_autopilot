@@ -266,7 +266,7 @@ async function ffmpeg(args: string[], timeoutMs: number) {
   return r;
 }
 
-async function measureLoudness(path: string, timeoutMs: number): Promise<number | null> {
+export async function measureLoudness(path: string, timeoutMs: number = FIX_LIMITS.timeoutMs): Promise<number | null> {
   const r = await ffmpeg(["-hide_banner", "-nostats", "-i", path, "-vn", "-map", "0:a:0?", "-af", loudnormMeasure(), "-f", "null", "-"], timeoutMs);
   const v = parseLoudnormMeasurement(r.stderr)?.inputIntegrated;
   return v !== undefined && Number.isFinite(v) ? Math.round(v * 10) / 10 : null;

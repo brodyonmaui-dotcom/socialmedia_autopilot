@@ -1,4 +1,5 @@
 // The wrapper every /app/api/editor route goes through: token first, then the real deps, errors in plain words.
+import { r2StorageFromEnv } from "@autopilot/media/src/storage.js";
 import { getPool } from "../db.js";
 import { loadPushLast, pushLastLine, serverPushKey } from "../push/status.js";
 import { countActiveSubscriptions } from "../push/subscriptions.js";
@@ -10,10 +11,12 @@ export async function editorRoute(req: Request, run: (d: EditorDeps) => Promise<
   const no = editorRefusal(req);
   if (no) return no;
   try {
+    const files = r2StorageFromEnv(process.env);
     return await run({
       db: getPool(),
       storage: uploadStorage(),
       direct: uploadDirect(),
+      put: files ? (k, b, t) => files.putBytes(k, b, t) : null,
       signGet: uploadSignedGet(),
       timeZone: process.env.TZ_CREATOR?.trim() || undefined,
       phone: async () => {

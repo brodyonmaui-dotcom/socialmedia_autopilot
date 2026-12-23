@@ -64,6 +64,28 @@ export async function get<T = any>(path: string): Promise<T> {
   return r.body as T;
 }
 
+/** Sends a whole file as the request's body (a sound: up to 60 MB). */
+export async function postFile<T = any>(path: string, file: string): Promise<ApiResult<T>> {
+  const token = process.env.EDITOR_API_TOKEN?.trim();
+  const r = await curl([
+    `url = ${q(apiBase() + path)}`,
+    "request = POST",
+    "max-time = 300",
+    `write-out = "\\n%{http_code}"`,
+    `header = "Content-Type: application/octet-stream"`,
+    ...(token ? [`header = ${q(`Authorization: Bearer ${token}`)}`] : []),
+    `data-binary = ${q(`@${file}`)}`,
+  ]);
+  const cut = r.out.lastIndexOf("\n");
+  const status = Number(r.out.slice(cut + 1));
+  if (r.code !== 0 || !status) throw new Error(`The app didn't answer (curl ${r.code}).`);
+  try {
+    return { status, body: JSON.parse(r.out.slice(0, cut) || "null") as T };
+  } catch {
+    throw new Error(`The app answered ${status}. Is this version of the app on the server yet?`);
+  }
+}
+
 export async function download(url: string, to: string): Promise<void> {
   const r = await curl([`url = ${q(url)}`, `output = ${q(to)}`, "fail", "location", "retry = 3", "max-time = 1200"]);
   if (r.code !== 0) throw new Error(`Download failed (curl ${r.code}).`);
