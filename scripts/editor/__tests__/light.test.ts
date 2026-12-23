@@ -16,7 +16,9 @@ describe("clip light", () => {
   });
   it("says when a gym video is brighter than he likes, or nearly black", () => {
     expect(lightNote(88)).toMatch(/brighter than he likes \(88/);
-    expect(lightNote(60)).toBeNull();
+    // What he approved (56 to 62) passes, what he sent back on 2026-12-23 (70 to 74) doesn't.
+    for (const ok of [56, 57, 62]) expect(lightNote(ok)).toBeNull();
+    for (const bright of [70, 73, 74]) expect(lightNote(bright)).toMatch(/brighter than he likes/);
     expect(lightNote(20)).toMatch(/very dark/);
   });
   it("a hand-set gamma is capped and works on a normal clip", () => {

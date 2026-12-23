@@ -36,7 +36,7 @@ Formats that work are a skeleton: how long, what comes first, how often it chang
 4. **Hard cuts only.** No transitions, zooms, shakes, flashes, or cutting on every beat.
 5. **One plain look for words.** Gym: font `clean`, Instagram's own plain letters. Talking: `classic`, the font of the captions he liked. White, soft shadow. A black-on-white pill only for the muscle tag of a split. No outlines, emojis, caps or exclamation marks. ✔
 6. **At most one dry line.** Lower case, 3 to 8 words, admits something ("looked lighter in my head"). Skip it when nothing honest comes to mind: no line beats a forced one.
-7. **Gym light stays dark and moody.** His own exports average about 50 of 255; `render` says when an edit is brighter than 74. Lift only a clip that is hard to see next to the others.
+7. **Gym light stays dark and moody.** His own exports average 43 to 53 of 255, the edits he approved 56 to 62, and everything from 70 up came back as too bright (2026-12-23). Aim for 45 to 60, with a little less colour (`"grade": "moody"`); `render` says when an edit is brighter than 63. Lift only a clip that is hard to see next to the others.
 8. **Reps, never the weight.** Not on screen, not in the title, not in the caption: "bench to failure", "last two reps". ✔
 9. **Let the last rep land.** End half a second to a second after the last rep or the last word. Never cut mid-rep or mid-word.
 

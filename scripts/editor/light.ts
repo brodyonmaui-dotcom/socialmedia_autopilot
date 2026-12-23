@@ -19,7 +19,7 @@ export function lightFilter(peak: number, gamma = 1): string | null {
   return f.length ? f.join(",") : null;
 }
 
-/** Average light of a finished gym video, 0 to 255. His own exports sit near 50; the ones he called too bright at 80 to 88. */
-export const GYM_LIGHT = { low: 40, high: 74 } as const;
+/** Average light of a finished gym video, 0 to 255. His own exports: 43 to 53. Edits he approved: 56 to 62. Edits he sent back as too bright: 70 and up (2026-12-23). */
+export const GYM_LIGHT = { low: 40, high: 63 } as const;
 export const lightNote = (avg: number): string | null =>
-  avg > GYM_LIGHT.high ? `brighter than he likes (${Math.round(avg)}, aim for ${GYM_LIGHT.low} to ${GYM_LIGHT.high}): add "gamma" below 1, like 0.85` : avg < GYM_LIGHT.low ? `very dark (${Math.round(avg)}): is he easy to see?` : null;
+  avg > GYM_LIGHT.high ? `brighter than he likes (${Math.round(avg)}, aim for ${GYM_LIGHT.low} to ${GYM_LIGHT.high}): "grade": "moody" in the edl, then "gamma" below 1, like 0.75` : avg < GYM_LIGHT.low ? `very dark (${Math.round(avg)}): is he easy to see?` : null;
