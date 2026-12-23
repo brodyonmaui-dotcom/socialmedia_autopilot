@@ -4,8 +4,6 @@ const nextConfig = {
   // Local verification only: lets a build run next to a running `next dev` (NEXT_DIST_DIR=.next-verify). Default unchanged.
   distDir: process.env.NEXT_DIST_DIR || ".next",
   basePath: "/app",
-  // F20 E: a sound upload (mp3/m4a/wav up to 15 MB) is a server action; the default 1 MB body limit would refuse it.
-  experimental: { serverActions: { bodySizeLimit: "16mb" } },
   // The Studio editor is gone (2026-12-22): old bookmarks land where its work is done now.
   async redirects() {
     return [

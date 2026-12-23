@@ -2,9 +2,10 @@
 // files under logs/editor (gitignored). Nothing here can approve, schedule, post or delete: `submit` puts a finished
 // video in Review; `notes` and `rules` keep what was learned. That's all the app's editor API allows.
 //   pnpm -s editor todo                 one line: is there anything to do?
-//   pnpm -s editor state [--json] | clips [--days 60] [--type workout] [--used] [--all] | sounds
+//   pnpm -s editor state [--json] | clips [--days 60] [--type workout] [--used] [--all]
+//   pnpm -s editor sounds | listen <sound id…> | listen --new           measures a sound once and keeps it in the app
 //   pnpm -s editor get <id…> | get-sound <id…>
-//   pnpm -s editor notes <file.json>    { "notes": [{ id, kind?, format?, text }], "examples": [{ id, format }] }: one line per video looked at
+//   pnpm -s editor notes <file.json>    { "notes": [{ id, kind?, format?, text }], "examples": [{ id, format }], "sounds": [{ id, text }] }: one line each
 //   pnpm -s editor rules <file.json>    { "add": [{ text, scope, from }], "change": [{ id, text }], "drop": [id], "read": [note id] }
 //   pnpm -s editor look <id|file> [--from 0] [--to 20] [--every 1]     contact sheet with times
 //   pnpm -s editor hear <id> [--from 600 --to 690]                     speech; a long take: phrases, then words of a part
@@ -17,6 +18,7 @@ import { basename, join, resolve } from "node:path";
 import { checkCloudEdit, CLOUD_FORMATS, edlLoudnessArgs, GYM_SOUND, isCloudTemplate, isCloudVideoType, mixVolumes, outputDuration, parseEdl, parseLoudnormMeasurement, parseSilenceSegments, runEdl, runQa, SILENCE_DB, SILENCE_MIN_S, studioFontFor, studioFonts, type Edl } from "../../packages/media/src/index.js";
 import { api, download, get, uploadEdit } from "./api.js";
 import { lightNote } from "./light.js";
+import { listen, soundLine } from "./listen.js";
 import { formatState, todoLine } from "./state.js";
 import { captionWords, formatWords, phrases, type Words } from "./speech.js";
 import { cutPiece, DOWNLOAD_MAX_BYTES, localSource, LONG_S, measurePeak, pictureFilter, pool, remoteSize, remoteSource, sceneTimes, sh, sourceInfo, type Source, type SourceInfo } from "./source.js";
@@ -135,9 +137,16 @@ function openClip(id: string): Promise<{ src: Source; info: SourceInfo }> {
   return sources.get(key)!;
 }
 
+const wordsFile = (id: string) => join(dir("words"), `${id.toLowerCase()}.json`);
+async function writeWords(sound: string, kept: string): Promise<Words> {
+  await sh("python3", [join("scripts", "editor", "hear.py"), sound, `${kept}.part`]);
+  renameSync(`${kept}.part`, kept);
+  return JSON.parse(readFileSync(kept, "utf8")) as Words;
+}
+
 /** What was said, with word times. Listened to once per clip, then kept in logs/editor/words. */
 async function hear(id: string): Promise<Words> {
-  const kept = join(dir("words"), `${id.toLowerCase()}.json`);
+  const kept = wordsFile(id);
   if (existsSync(kept)) return JSON.parse(readFileSync(kept, "utf8")) as Words;
   const { src, info } = await openClip(id);
   if (!info.hasAudio) throw new Error("This clip has no sound.");
@@ -146,9 +155,7 @@ async function hear(id: string): Promise<Words> {
     await sh("ffmpeg", ["-hide_banner", "-nostdin", "-loglevel", "error", "-y", ...src.pre, "-i", src.input, "-vn", "-ac", "1", "-ar", "16000", `${wav}.part.wav`]);
     renameSync(`${wav}.part.wav`, wav);
   }
-  await sh("python3", [join("scripts", "editor", "hear.py"), wav, `${kept}.part`]);
-  renameSync(`${kept}.part`, kept);
-  return JSON.parse(readFileSync(kept, "utf8")) as Words;
+  return writeWords(wav, kept);
 }
 
 /** Pauses in a stretch of a take, from the sound `hear` kept. */
@@ -231,13 +238,35 @@ export async function main(argv: string[]): Promise<void> {
   }
   if (cmd === "notes" || cmd === "rules") {
     if (!pos[0] || !existsSync(pos[0])) throw new Error(`${cmd} <file.json>`);
-    const r = await api<{ errors?: string[]; saved?: number; filed?: number; notesLeft?: number; rules?: Array<{ id: string; scope: string; text: string }> }>("POST", `/${cmd}`, JSON.parse(readFileSync(pos[0], "utf8")));
+    const r = await api<{ errors?: string[]; saved?: number; filed?: number; heard?: number; notesLeft?: number; rules?: Array<{ id: string; scope: string; text: string }> }>("POST", `/${cmd}`, JSON.parse(readFileSync(pos[0], "utf8")));
     if (r.status !== 200) throw new Error((r.body.errors ?? [`The app answered ${r.status}.`]).join("\n- "));
-    if (cmd === "notes") return say(`${r.body.saved} notes saved, ${r.body.filed} examples filed`);
+    if (cmd === "notes") return say(`${r.body.saved} notes saved, ${r.body.filed} examples filed, ${r.body.heard ?? 0} sounds described`);
     for (const x of r.body.rules ?? []) say(`[${x.id}] ${x.scope}: ${x.text}`);
     return say(`${r.body.rules?.length ?? 0} rules, ${r.body.notesLeft} notes left to sort`);
   }
-  if (cmd === "sounds") return say(JSON.stringify(await get("/sounds"), null, 1));
+  if (cmd === "sounds" || cmd === "listen") {
+    const { sounds } = await get<{ sounds: Array<Record<string, any>> }>("/sounds");
+    if (cmd === "sounds") return say([...sounds.map(soundLine), `${sounds.length} sounds`].join("\n"));
+    const pick = opt.new ? sounds.filter((s) => !s.line) : pos.map((id) => sounds.find((s) => s.id === id.toLowerCase()) ?? { id });
+    if (!pick.length) return say(opt.new ? "every sound was listened to" : "listen <sound id…> | listen --new");
+    const failed: string[] = [];
+    for (const s of pick) {
+      try {
+        const file = await fetchFile("sound", s.id);
+        const kept = wordsFile(s.id);
+        // Without the speech tool the rest is still worth having.
+        const words = existsSync(kept) ? (JSON.parse(readFileSync(kept, "utf8")) as Words) : await writeWords(file, kept).catch((err: Error) => (say(`${s.id.slice(0, 8)}: no words (${err.message.split("\n")[0]})`), null));
+        const { heard, curve } = await listen(file, words);
+        const r = await api<{ errors?: string[] }>("POST", "/notes", { sounds: [{ id: s.id, measured: heard }] });
+        if (r.status !== 200) throw new Error((r.body.errors ?? [`The app answered ${r.status}.`]).join(" "));
+        say(`${soundLine({ ...s, ...heard })}\n${curve.join("\n")}${words?.length ? `\nwords: ${phrases(words).slice(0, 12).join(" / ").slice(0, 900)}` : ""}\n`);
+      } catch (err) {
+        failed.push(`${s.id}: ${(err as Error).message.split("\n")[0]}`);
+      }
+    }
+    if (failed.length) throw new Error(failed.join("\n"));
+    return say(`Now write one line per sound: { "sounds": [{ "id": "…", "text": "…" }] } → editor notes <file>`);
+  }
   if (cmd === "clips") {
     const p = new URLSearchParams({ days: opt.days ?? "60", ...(opt.type ? { type: opt.type } : {}), ...(opt.used ? { used: "1" } : {}), ...(opt.limit ? { limit: opt.limit } : {}) });
     const { clips } = await get<{ clips: Array<Record<string, any>> }>(`/clips?${p}`);
@@ -303,7 +332,7 @@ export async function main(argv: string[]): Promise<void> {
   }
   if (cmd === "status") return say(JSON.stringify(await get(`/edits/${pos[0]}`)));
   const file = pos[0];
-  if (!file || !["check", "render", "submit"].includes(cmd)) throw new Error("editor todo|state|clips|sounds|get|get-sound|notes|rules|look|hear|captions|plan|check|render|submit|status");
+  if (!file || !["check", "render", "submit"].includes(cmd)) throw new Error("editor todo|state|clips|sounds|listen|get|get-sound|notes|rules|look|hear|captions|plan|check|render|submit|status");
   if (cmd === "check") {
     const { edl } = await check(file);
     return say(`ok: ${outputDuration(edl)}s, ${edl.clips.length} cuts, ${edl.texts.length} texts`);

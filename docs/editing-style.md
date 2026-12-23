@@ -75,13 +75,13 @@ Formats that work are a skeleton: how long, what comes first, how often it chang
 - Sizes: title 0.075, label or line 0.06.
 
 ## Songs
-From his Sounds only (`editor sounds`), the least used first, never one a rule rules out. Start on a part that already moves, not on a slow intro. If nothing fits: no song, and say so in `note`.
+From his Sounds only (`editor sounds`), the least used first, never one a rule rules out. He says there what each one is for, gym or talking ✔, and sometimes which part to use: his note wins. Otherwise start on a part that already moves, not on a slow intro. Someone speaking in it (a speech, lyrics up front) never goes under his own voice. If nothing fits: no song, and say so in `note`.
 
 ## Caption and title
 voice.md decides. One thought, specific to this footage. Not a summary of the video, no question bait. Trading: only numbers he said himself, with "Not financial advice."
 
 ## Never
-- **Anything that shows where he is:** the name or logo of a gym, school, team, town or employer on a wall, rack or shirt, street views, number plates, mail, badges, maps, screens with an address or account. A clothing or equipment brand is fine. Look for this in **every** source frame, not just the final. If it can't be cut around, don't use the clip.
+- **Anything that shows where he is:** the name or logo of a gym, school, team, town or employer on a wall, a sign or someone else, street views, number plates, mail, badges, maps, screens with an address or account. Whatever is written on the weights, the machines or his own clothes and belt is fine (his words, 2026-12-22). Look for this in **every** source frame, not just the final. If it can't be cut around, don't use the clip.
 - Another person's face as the subject, or anyone who might mind (changing room, kids).
 - A failed or risky rep played for laughs, body shaming, "before/after" claims, medical or money promises.
 - An example video (another creator's) or a finished video of his own as footage. ✔

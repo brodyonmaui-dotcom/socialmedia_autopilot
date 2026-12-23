@@ -23,6 +23,7 @@ import {
   requestCloudRedo,
   runEdl,
   saveDiscardReason,
+  setSoundUse,
   studioFonts,
   unmarkExample,
   type Edl,
@@ -30,9 +31,9 @@ import {
 } from "@autopilot/media";
 import { HAS_FFMPEG } from "../../../../packages/media/src/__tests__/ffmpeg-available.js";
 import { makeClip } from "../../../../packages/media/src/__tests__/synthetic-clips.js";
-import { editorCancel, editorClipNotes, editorClips, editorComplete, editorEditStatus, editorFile, editorHandIn, editorRules, editorSign, editorState, type EditorDeps } from "../../../web/lib/editor/api.js";
+import { editorCancel, editorClipNotes, editorClips, editorComplete, editorEditStatus, editorFile, editorHandIn, editorRules, editorSign, editorSounds, editorState, type EditorDeps } from "../../../web/lib/editor/api.js";
 import { fakeStorage } from "../../../web/lib/uploads/__tests__/fake-storage.js";
-import { runAutoEditOnce, runAutoEditPlanOnce } from "../jobs/auto-edit.js";
+import { resolveSound, runAutoEditOnce, runAutoEditPlanOnce } from "../jobs/auto-edit.js";
 import { runMediaIngestOnce, type IngestRunner } from "../jobs/media-ingest.js";
 
 /**
@@ -66,8 +67,9 @@ describe.skipIf(!url)("cloud edits (db, fake R2)", () => {
   const gym = (id: string, over: Record<string, unknown> = {}, edl: Partial<Edl> = {}) => ({
     template: "gym-edit",
     videoType: "workout",
-    caption: `last set felt slower than it looks… ${++n}`,
-    title: `The slow last set ${n}`,
+    // In letters and digits: "100" would read as the weight on the bar.
+    caption: `last set felt slower than it looks… ${(++n).toString(36)}`,
+    title: `The slow last set ${n.toString(36)}`,
     note: "One uncut set.",
     edl: { v: 1, fit: "fill", clips: [{ mediaId: id, inS: 2, outS: 12, speed: 1 }], texts: [], sound: null, originalVolume: 1, coverS: 3, ...edl },
     ...over,
@@ -106,7 +108,7 @@ describe.skipIf(!url)("cloud edits (db, fake R2)", () => {
     pool = new pg.Pool({ connectionString: url });
     db = await pool.connect();
     await db.query("begin");
-    await db.query("delete from settings where key in ('cloud_editor_notes', 'cloud_editor_rules', 'cloud_editor_clips')");
+    await db.query("delete from settings where key in ('cloud_editor_notes', 'cloud_editor_rules', 'cloud_editor_clips', 'cloud_editor_sounds')");
     d = {
       db,
       storage,
@@ -157,7 +159,7 @@ describe.skipIf(!url)("cloud edits (db, fake R2)", () => {
         { id: example, format: "gym-edit", text: "One set, no words" },
       ],
     });
-    expect(ok).toEqual({ status: 200, body: { ok: true, saved: 4, filed: 1 } });
+    expect(ok).toEqual({ status: 200, body: { ok: true, saved: 4, filed: 1, heard: 0 } });
     const list = (await json(await editorClips(d, "http://x/?days=1&limit=300"))).body.clips;
     expect(list.find((c: any) => c.id === raw).note).toMatchObject({ kind: "footage", format: null, text: "Incline press, 9 slow reps from the side" });
     expect(list.find((c: any) => c.id === dull).note.kind).toBe("skip");
@@ -213,6 +215,39 @@ describe.skipIf(!url)("cloud edits (db, fake R2)", () => {
     expect(yt.best[0]).toMatchObject({ mediaId: m, hook: "The slow last set", views: 987654321, durationS: 10 });
     // Nothing that names someone else, a link or an account.
     expect(JSON.stringify(st.performance)).not.toMatch(/https?:|permalink|platform_post_id/);
+  });
+
+  it("each sound: he says what it's for, a session listens once and writes a line, and a wrong match is refused", async () => {
+    const song = async (name: string) => String((await db.query(`insert into sounds (name, r2_key) values ($1, $2) returning id`, [name, `sounds/${run}-${++n}.mp3`])).rows[0].id);
+    const [drums, calm] = [await song("Drums"), await song("Calm piano")];
+    const list = async () => (await json(await editorSounds(d))).body.sounds as any[];
+    const seen = async (id: string) => (await list()).find((x) => x.id === id);
+    expect(await seen(drums)).toMatchObject({ use: "any", his: "", line: "", durationS: null });
+    await setSoundUse(db as never, drums, { use: "gym", his: " From   0:45 " });
+    await setSoundUse(db as never, calm, { use: "talk" });
+
+    const save = async (sounds: unknown) => json(await editorClipNotes(d, post({ sounds })));
+    const measured = { durationS: 60.5, bpm: 140.4, dropS: 12.3, stepDb: 6, lufs: -26.2, wpm: 0 };
+    expect((await save([{ id: drums, measured }])).body).toMatchObject({ ok: true, heard: 1 });
+    expect((await save([{ id: drums, text: "Slow build, hits hard at 0:12" }])).status).toBe(200);
+    expect(await seen(drums)).toMatchObject({ use: "gym", his: "From 0:45", line: "Slow build, hits hard at 0:12", durationS: 60.5, bpm: 140.4, dropS: 12.3, lufs: -26.2, wpm: 0 });
+    // All or none, and never his own choice.
+    const bad = await save([{ id: calm, text: "Soft", use: "gym" }, { id: randomUUID(), text: "?" }, { id: drums, measured: { durationS: 10, dropS: 40 } }]);
+    expect(bad.status).toBe(422);
+    expect(bad.body.errors.join()).toMatch(/no such sound.*|don't add up/);
+    expect((await save([{ id: calm, text: "Soft", use: "gym" }])).status).toBe(200);
+    expect(await seen(calm)).toMatchObject({ use: "talk", line: "Soft" });
+
+    const id = await clip({ type: "workout" });
+    const withSound = (soundId: string) => gym(id, {}, { sound: { soundId, offsetS: 0, volume: 1 }, audio: "gym", originalVolume: 0.3 } as Partial<Edl>);
+    const errors = async (plan: object) => ((await json(await editorHandIn(d, post({ ...plan, checkOnly: true })))).body.errors ?? []).join(" ");
+    expect(await errors(withSound(calm))).toMatch(/for talking videos/);
+    expect(await errors(withSound(drums))).toBe("");
+    // The app's own editor keeps to it too.
+    for (let seed = 0; seed < 12; seed++) {
+      expect((await resolveSound(db as never, { mode: "library", volume: 1 } as never, seed))?.id).not.toBe(calm);
+      expect((await resolveSound(db as never, { mode: "library", volume: 1 } as never, seed, {}, true))?.id).not.toBe(drums);
+    }
   });
 
   it("'Not an example' puts a clip back where editors can see it", async () => {

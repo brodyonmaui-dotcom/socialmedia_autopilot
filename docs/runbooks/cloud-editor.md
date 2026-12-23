@@ -10,7 +10,7 @@ He films and uploads from the phone. A Claude cloud session looks at the clips, 
 | list his clips, sounds, examples and own finished videos; get one-hour download links to them | see messages, platform tokens, settings |
 | read the queue, recent captions, his rules and words, waiting redos, how his posts did | approve, schedule, post, delete |
 | hand in one finished video per edit (Review only, at most 25 waiting) | touch a video once it's filed, except to replace one he sent back |
-| keep one line per video it looked at (`POST /notes`), sort his words into short rules (`POST /rules`) | bring back a rule he took off; change any other setting |
+| keep one line per video it looked at and sound it listened to (`POST /notes`), sort his words into short rules (`POST /rules`) | bring back a rule he took off; change any other setting |
 
 Each hand-in is checked before upload (editing rules, voice and privacy lint, clip still free, no repeats) and goes through the normal ingest (all metadata stripped, location check).
 
@@ -60,6 +60,7 @@ One session ("EDITOR") with one scheduled task. Each run asks `pnpm -s editor to
 - **Network:** the session's environment must allow the app's host **and** the video storage host (`<bucket>.<account>.r2.cloudflarestorage.com`; exact name, no wildcard needed). For speech-to-text also `huggingface.co` and its download host.
 - **Dark clips:** many Oct to Nov 2026 clips have their white at about 63 % (an old HDR conversion). The bench fixes the light while rendering (`scripts/editor/light.ts`), a little short of full white; the clip in the library stays dark. `"gamma"` in the plan dims (0.6 to 0.9) or lifts (1.1 to 1.8) one clip.
 - **One fix, several videos:** his words about one edit often fit another still waiting in Review. `editor plan <id>` writes any edit (or Redo) back as a plan file with its light and crop; handed in with `fixOf` it takes that edit's place (the old one is archived). Refused once he approved it, discarded it or sent it back himself, also when that happens while the new one is uploading.
+- **Sounds:** he adds them on the Sounds page, as many as he likes in one go (mp3, m4a, wav, aac, or a saved video: only its sound is used; 60 MB each), and says what they're for. That choice and his note sit in one settings row (`cloud_editor_sounds`), like the clip lines; length, tempo and drop in the `sounds` table. A sound for talking videos can't go under a gym edit, or the other way round. The upload is a route of its own (`POST /media/sound`) that the middleware skips: Next cuts a body off after 10 MB there.
 - **Gym sound:** `"gymShare"` in the plan (0.3 to 0.4) is how much of what you hear is the gym. `render` measures both sounds and works out the two volumes; with `"audio": "gym"` a compressor holds down grunts and dropped plates.
 
 ## How it's stored

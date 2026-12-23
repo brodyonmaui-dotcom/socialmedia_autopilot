@@ -38,4 +38,5 @@ export * from "./cloud-rules.js";
 export * from "./cloud-edits.js";
 export * from "./cloud-memory.js";
 export * from "./cloud-clips.js";
+export * from "./cloud-sounds.js";
 export * from "./edit-alerts.js";

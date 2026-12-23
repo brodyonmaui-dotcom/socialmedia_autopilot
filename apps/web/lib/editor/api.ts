@@ -19,6 +19,7 @@ import {
 } from "@autopilot/media/src/cloud-edits.js";
 import { getEditorRules, getGymSplit, refileExamples, rulesSentences } from "@autopilot/media/src/auto-edit-store.js";
 import { saveClipNotes } from "@autopilot/media/src/cloud-clips.js";
+import { saveHeardSounds } from "@autopilot/media/src/cloud-sounds.js";
 import { changeCloudRules } from "@autopilot/media/src/cloud-memory.js";
 import type { MultipartStorage } from "@autopilot/media/src/storage.js";
 import { lintText } from "@autopilot/research";
@@ -100,13 +101,14 @@ export async function editorRules(d: EditorDeps, req: Request): Promise<Response
   return r.ok ? json(200, r) : json(422, { errors: r.errors });
 }
 
-/** POST { notes, examples }: one line per video the session looked at, and examples filed under the format they show. */
+/** POST { notes, examples, sounds }: one line per video looked at or sound listened to, and examples filed under the format they show. */
 export async function editorClipNotes(d: EditorDeps, req: Request): Promise<Response> {
   const body = await readBody(req);
-  if (!body || (body.notes === undefined && body.examples === undefined)) return json(400, { errors: ["Send { notes: [...], examples: [...] }."] });
+  if (!body || (body.notes === undefined && body.examples === undefined && body.sounds === undefined)) return json(400, { errors: ["Send { notes: [...], examples: [...], sounds: [...] }."] });
   const lint = cloudLint(d.blocklist);
   let saved = 0;
   let filed = 0;
+  let heard = 0;
   if (body.examples !== undefined) {
     const r = await refileExamples(d.db, body.examples);
     if (!r.ok) return json(422, { errors: r.errors });
@@ -117,7 +119,12 @@ export async function editorClipNotes(d: EditorDeps, req: Request): Promise<Resp
     if (!r.ok) return json(422, { errors: r.errors });
     saved = r.saved;
   }
-  return json(200, { ok: true, saved, filed });
+  if (body.sounds !== undefined) {
+    const r = await saveHeardSounds(d.db, body.sounds, (t) => lint(t, "speech"));
+    if (!r.ok) return json(422, { errors: r.errors });
+    heard = r.saved;
+  }
+  return json(200, { ok: true, saved, filed, heard });
 }
 
 export async function editorClips(d: EditorDeps, url: string): Promise<Response> {

@@ -7,6 +7,7 @@
 import { LONG_TAKE_S, NOT_EXAMPLE_SQL, REDO_PENDING_SQL, SENT_BACK_SQL } from "@autopilot/core";
 import { outputDuration, parseEdl, type Edl } from "./edl.js";
 import { checkCloudEdit, isCloudTemplate, isCloudVideoType, mentionsWeight, type CloudTemplate, type CloudVideoType } from "./cloud-rules.js";
+import { getSoundNotes, soundMisfit, type SoundUse } from "./cloud-sounds.js";
 import { getClipNotes, styleSources, type ClipNote, type StyleSource } from "./cloud-clips.js";
 import { addCloudNote, getCloudNotes, getCloudRules, type CloudNote, type CloudRules } from "./cloud-memory.js";
 import { raiseEditReady } from "./edit-alerts.js";
@@ -171,6 +172,14 @@ export interface CloudSound {
   bpm: number | null;
   /** Second of the drop, when measured. */
   dropS: number | null;
+  lufs: number | null;
+  /** Words a minute that are heard in it. */
+  wpm: number | null;
+  /** What he uploaded it for, and his own words about it. */
+  use: SoundUse;
+  his: string;
+  /** What a session wrote after listening; empty = nobody has yet. */
+  line: string;
   /** Edits that used it lately (rotate away from the used ones). */
   recentUses: number;
 }
@@ -180,7 +189,11 @@ export async function listCloudSounds(db: AutoEditDb): Promise<CloudSound[]> {
             (select count(*)::int from media_edits e where e.sound_id = s.id and e.requested_at > now() - interval '30 days') as uses
        from sounds s where s.archived_at is null order by s.created_at, s.id limit 200`,
   );
-  return (rows as Array<Record<string, any>>).map((r) => ({ id: String(r.id), name: String(r.name), durationS: num(r.duration_s), bpm: num(r.bpm), dropS: num(r.beat_drop?.t), recentUses: Number(r.uses) }));
+  const notes = await getSoundNotes(db);
+  return (rows as Array<Record<string, any>>).map((r) => {
+    const n = notes[String(r.id)];
+    return { id: String(r.id), name: String(r.name), durationS: num(r.duration_s), bpm: num(r.bpm), dropS: num(r.beat_drop?.t), lufs: n?.lufs ?? null, wpm: n?.wpm ?? null, use: n?.use ?? "any", his: n?.his ?? "", line: n?.line ?? "", recentUses: Number(r.uses) };
+  });
 }
 
 /** The storage key behind a clip, example, finished video or sound the session may download; null for anything else. */
@@ -403,6 +416,8 @@ export async function checkCloudHandIn(db: AutoEditDb, input: CloudEditInput, li
   if (edl.sound) {
     const s = await db.query(`select 1 from sounds where id = $1 and archived_at is null`, [edl.sound.soundId]);
     if (!s.rows[0]) errors.push("That sound isn't in Sounds.");
+    const misfit = soundMisfit((await getSoundNotes(db))[edl.sound.soundId]?.use, template === "talking");
+    if (misfit) errors.push(misfit);
   }
   if (errors.length) return { ok: false, errors: [...new Set(errors)] };
   return { ok: true, edit: { template, videoType, edl, sourceIds, caption: caption!, title: title!, note, redoId, variantOf, fixOf, bench: parseBench(input.bench), durationS: outputDuration(edl) }, warnings };

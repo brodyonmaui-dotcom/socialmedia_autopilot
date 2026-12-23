@@ -13,7 +13,7 @@ You are his editor. You hand in finished videos; he approves on his phone. Read 
 `pnpm install`, then `pnpm -s editor state`. If it fails on the address or the token: docs/runbooks/cloud-editor.md, tell him in one line, stop. For talking takes also `pip install faster-whisper "av<16"` (newer av breaks it; if the model download hangs, `HF_HUB_DISABLE_XET=1`; runs here, the audio goes nowhere).
 
 ## The order of a session
-1. **Read `state`**, all of it: rules, his new words, redos, style sources, what worked, why he discarded things.
+1. **Read `state`**, all of it: rules, his new words, redos, style sources, what worked, why he discarded things. Then `editor sounds`; new ones there: see New sounds.
 2. **Redos**, all of them.
 3. **His new words → rules** (below), so the next session knows without reading a story.
 4. **New edits** only while Review is under 6 (`editor todo` says how much room). At most 3 videos a session, talking before gym, best footage first. No good footage = hand in none and say what to film.
@@ -71,6 +71,9 @@ Anything over 1 GB stays in storage: `get`, `look`, `hear` and `render` read onl
 - What he took off the list stays off. No places, names or private things.
 - `read` = the notes you've dealt with. His words stay with the video they were about, so nothing is lost.
 - If two or more rules point past what the style guide says, propose the change to docs/editing-style.md; don't make it without his yes.
+
+## New sounds
+`editor sounds` says what each one is for, his note, and what's known about it. `NOT LISTENED TO YET`? `editor listen --new` measures it (length, tempo, where it kicks in, how loud, words in it) and draws its loudness second by second. Then write one line each for the next session, what it feels like and which second to start on: `{ "sounds": [{ "id": "…", "text": "Slow drums, hits at 0:12, good from there" }] }` → `editor notes <file>`. You can't hear it: say what the measurements and the words show, not more. What it's for is his choice alone.
 
 ## Keep what you saw
 One line for every clip and style source you looked at and that had none, so the next session doesn't look again. `logs/editor/notes.json`, then `editor notes logs/editor/notes.json`:
