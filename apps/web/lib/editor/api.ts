@@ -19,6 +19,8 @@ import {
 } from "@autopilot/media/src/cloud-edits.js";
 import { getEditorRules, getGymSplit, refileExamples, rulesSentences } from "@autopilot/media/src/auto-edit-store.js";
 import { saveClipNotes } from "@autopilot/media/src/cloud-clips.js";
+import { heardTakes, saveMoments } from "@autopilot/media/src/cloud-moments.js";
+import { cantAsk, noteWork, openAsks, sessionSeen, WORK_STAGES, type WorkStage } from "@autopilot/media/src/cloud-queue.js";
 import { saveHeardSounds } from "@autopilot/media/src/cloud-sounds.js";
 import { changeCloudRules } from "@autopilot/media/src/cloud-memory.js";
 import type { MultipartStorage } from "@autopilot/media/src/storage.js";
@@ -71,8 +73,9 @@ async function readBody(req: Request): Promise<Record<string, unknown> | null> {
 }
 
 export async function editorState(d: EditorDeps): Promise<Response> {
-  const [state, split, workout, physique, phone, perf, captions] = await Promise.all([
+  const [state, asks, split, workout, physique, phone, perf, captions] = await Promise.all([
     cloudState(d.db),
+    openAsks(d.db),
     getGymSplit(d.db),
     getEditorRules(d.db, "workout"),
     getEditorRules(d.db, "physique"),
@@ -86,6 +89,8 @@ export async function editorState(d: EditorDeps): Promise<Response> {
   ]);
   return json(200, {
     ...state,
+    // What he asked for, in the order to make it. The ones that couldn't be made wait for him, not for a session.
+    asks: asks.filter((a) => !a.cant && !a.filing),
     recent: state.recent.map((e) => ({ ...e, results: perf ? resultsFor(perf.posts, e.mediaId) : [] })),
     // What the creator taught the app's own editor before Claude took over counts too.
     learnedBefore: [...new Set([...rulesSentences(workout), ...rulesSentences(physique)].map((r) => r.text))],
@@ -136,8 +141,40 @@ export async function editorClips(d: EditorDeps, url: string): Promise<Response>
   const n = (k: string) => (q.has(k) && Number.isFinite(Number(q.get(k))) ? Number(q.get(k)) : undefined);
   const type = q.get("type");
   const clips = await listCloudClips(d.db, { sinceDays: n("days"), limit: n("limit"), videoType: type || null, includeUsed: q.get("used") === "1" });
+  const heard = await heardTakes(d.db);
   // The creator's own day, worked out here so the session never needs (or learns) the time zone.
-  return json(200, { clips: clips.map((c) => ({ ...c, day: localDay(c.recordedAt, d.timeZone) })) });
+  return json(200, { clips: clips.map((c) => ({ ...c, day: localDay(c.recordedAt, d.timeZone), heard: heard.has(c.id) })) });
+}
+
+/**
+ * POST { here } | { left } | { id, stage, name? } | { id, cant }: how the work is going, so Review can say what's being made
+ * and when it's ready. `cant` = why a request can't be made (he reads it in Review).
+ */
+export async function editorProgress(d: EditorDeps, req: Request): Promise<Response> {
+  const body = await readBody(req);
+  if (!body) return json(400, { errors: ["Send JSON."] });
+  const lint = cloudLint(d.blocklist);
+  if (body.here === true || body.left === true) await sessionSeen(d.db, { left: body.left === true });
+  else if (typeof body.id !== "string" || !body.id || body.id.length > 60) return json(400, { errors: ["id: the request or redo this is about."] });
+  else if (typeof body.cant === "string") {
+    const why = body.cant.trim();
+    const bad = why ? lint(why, "speech") : ["say why, in a sentence or two"];
+    if (bad.length) return json(422, { errors: bad });
+    if (!(await cantAsk(d.db, body.id, why))) return json(404, { errors: ["That request isn't on his list any more."] });
+  } else if (!(WORK_STAGES as readonly unknown[]).includes(body.stage)) return json(400, { errors: [`stage: ${WORK_STAGES.join(", ")}.`] });
+  else {
+    const name = typeof body.name === "string" ? body.name.trim().slice(0, 100) : null;
+    await noteWork(d.db, { id: body.id, stage: body.stage as WorkStage, name: name && !lint(name, "speech").length ? name : null });
+  }
+  return json(200, { ok: true });
+}
+
+/** POST { takes: [{ clip, moments: [{ from, to, title, why, said }] }] }: parts of his long talks that could stand alone. He decides. */
+export async function editorMoments(d: EditorDeps, req: Request): Promise<Response> {
+  const body = await readBody(req);
+  const lint = cloudLint(d.blocklist);
+  const r = await saveMoments(d.db, body?.takes, (t) => lint(t, "speech"));
+  return r.ok ? json(200, r) : json(422, { errors: r.errors });
 }
 
 export async function editorSounds(d: EditorDeps): Promise<Response> {
@@ -162,7 +199,7 @@ export async function editorFile(d: EditorDeps, url: string): Promise<Response> 
   return json(200, { url: await d.signGet(key, FILE_TTL_S), ttlS: FILE_TTL_S, ext: key.split(".").pop() ?? "mp4" });
 }
 
-/** POST { template, videoType, edl, caption, title, note?, redoId?, sizeBytes }: checked; with checkOnly nothing is stored. */
+/** POST { template, videoType, edl, caption, title, note?, redoId? | askId?, sizeBytes }: checked; with checkOnly nothing is stored. */
 export async function editorHandIn(d: EditorDeps, req: Request): Promise<Response> {
   const body = await readBody(req);
   if (!body) return json(400, { errors: ["Send the edit as JSON."] });

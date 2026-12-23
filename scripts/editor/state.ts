@@ -10,9 +10,15 @@ export function todoLine(s: Any, clips: Any[]): string {
   const free = clips.filter((c) => c.lifecycle === "used" || !c.shown.length);
   const unseen = free.filter((c) => !c.note).length;
   const good = free.filter((c) => c.note?.kind === "footage").length;
-  const work = s.redos.length > 0 || (s.notes ?? []).length > 0 || (room > 0 && unseen + good > 0);
-  return `${work ? "work to do" : "nothing to do"}: redos ${s.redos.length}, new words from him ${(s.notes ?? []).length}, room in Review ${room}, clips nobody looked at ${unseen}, looked at and unused ${good}`;
+  const asks = (s.asks ?? []).length;
+  const takes = longTakes(clips).length;
+  const work = s.redos.length > 0 || asks > 0 || takes > 0 || (s.notes ?? []).length > 0 || (room > 0 && unseen + good > 0);
+  return `${work ? "work to do" : "nothing to do"}: redos ${s.redos.length}, asked for ${asks}, long talks to go through ${takes}, new words from him ${(s.notes ?? []).length}, room in Review ${room}, clips nobody looked at ${unseen}, looked at and unused ${good}`;
 }
+
+/** Talks long enough to hold more than one video that nobody has listened to yet. An untyped long clip may be one. */
+export const longTakes = (clips: Any[]): Any[] =>
+  clips.filter((c) => c.heard === false && !["finished", "skip"].includes(c.note?.kind) && ((c.videoType === "yap" || c.videoType === "trading") ? c.durationS >= 75 : !c.videoType && !c.note && c.durationS >= 180));
 
 const one = (v: unknown, max = 160) => {
   const t = String(v ?? "").replace(/\s+/g, " ").trim();
@@ -36,6 +42,14 @@ function redo(r: Any): string[] {
   return out;
 }
 
+function ask(a: Any, i: number): string[] {
+  const out = [`- ${i + 1}. ${a.id} ${a.style ?? "style: you decide"}${a.first ? " · FIRST, before the redos" : ""}${a.lastError ? ` (last try failed: ${one(a.lastError)})` : ""}`];
+  out.push(`    his words: ${a.words ? String(a.words).trim() : "(none)"}`);
+  if (a.part) out.push(`    this part of it: ${a.part.mediaId} ${a.part.inS}-${a.part.outS}`);
+  out.push(...(a.clips.length ? a.clips.map((c: Any) => `    clip ${c.id} ${secs(c.durationS)} ${c.videoType ?? "untyped"} ${c.lifecycle} ${c.name ?? ""}`) : ["    clips: you pick"]));
+  return out;
+}
+
 export function formatState(s: Any): string {
   const L: string[] = [];
   const part = (title: string, lines: string[]) => {
@@ -47,7 +61,8 @@ export function formatState(s: Any): string {
   part("Also learned before Claude edited", (s.learnedBefore ?? []).map((t: string) => `- ${t}`));
   part("He took these off the list (never add them again)", (s.rulesRemoved ?? []).map((t: string) => `- ${t}`));
   part("New words from him (do what they say, then sort them into rules)", (s.notes ?? []).map((x: Any) => `- [${x.id}] ${x.kind}${x.about ? ` "${one(x.about, 60)}"` : ""}${x.videoType ? ` ${x.videoType}` : ""}: ${String(x.text).trim()}`));
-  part("Redos to do first", (s.redos ?? []).flatMap(redo));
+  part("Redos", (s.redos ?? []).flatMap(redo));
+  part("What he asked for, in this order", (s.asks ?? []).flatMap(ask));
   const by = new Map<string, Any[]>();
   for (const x of s.style ?? []) by.set(x.format, [...(by.get(x.format) ?? []), x]);
   part("Style sources (his own finished videos count most)", [...by].flatMap(([format, list]) => [`${format}:`, ...list.map((x) => `- ${x.id} ${x.mine ? "HIS" : "example"} ${secs(x.durationS)} ${x.text ?? "(not looked at yet)"}`)]));

@@ -5,25 +5,33 @@ import { join } from "node:path";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  addAsk,
   addCloudNote,
+  askFirst,
+  askMoment,
   cancelCloudRedo,
   closeEditAlerts,
   cloudState,
   countReviewItems,
   discardAutoEdit,
   getCloudNotes,
+  getCloudQueue,
   getCloudRules,
   listAutoEditJobs,
   listCloudClips,
   listReviewItems,
+  openAsks,
+  openMoments,
   probe,
   parseBench,
+  removeAsk,
   removeCloudNote,
   removeCloudRule,
   requestCloudRedo,
   runEdl,
   saveDiscardReason,
   setSoundUse,
+  skipMoment,
   studioFonts,
   unmarkExample,
   type Edl,
@@ -31,7 +39,7 @@ import {
 } from "@autopilot/media";
 import { HAS_FFMPEG } from "../../../../packages/media/src/__tests__/ffmpeg-available.js";
 import { makeClip } from "../../../../packages/media/src/__tests__/synthetic-clips.js";
-import { editorAddSound, editorCancel, editorClipNotes, editorClips, editorComplete, editorEditStatus, editorFile, editorHandIn, editorRules, editorSign, editorSounds, editorState, type EditorDeps } from "../../../web/lib/editor/api.js";
+import { editorAddSound, editorCancel, editorClipNotes, editorClips, editorComplete, editorEditStatus, editorFile, editorHandIn, editorMoments, editorProgress, editorRules, editorSign, editorSounds, editorState, type EditorDeps } from "../../../web/lib/editor/api.js";
 import { fakeStorage } from "../../../web/lib/uploads/__tests__/fake-storage.js";
 import { resolveSound, runAutoEditOnce, runAutoEditPlanOnce } from "../jobs/auto-edit.js";
 import { runMediaIngestOnce, type IngestRunner } from "../jobs/media-ingest.js";
@@ -108,7 +116,7 @@ describe.skipIf(!url)("cloud edits (db, fake R2)", () => {
     pool = new pg.Pool({ connectionString: url });
     db = await pool.connect();
     await db.query("begin");
-    await db.query("delete from settings where key in ('cloud_editor_notes', 'cloud_editor_rules', 'cloud_editor_clips', 'cloud_editor_sounds')");
+    await db.query("delete from settings where key in ('cloud_editor_notes', 'cloud_editor_rules', 'cloud_editor_clips', 'cloud_editor_sounds', 'cloud_editor_queue', 'cloud_editor_moments')");
     d = {
       db,
       storage,
@@ -612,6 +620,87 @@ describe.skipIf(!url)("cloud edits (db, fake R2)", () => {
     const m = await clip({ role: "final", lifecycle: "review" });
     await db.query(`insert into auto_edits (video_type, source_ids, style, seed, status, result_media_id, finished_at) values ('workout', $1::uuid[], '{}', 1, 'done', $2, now())`, [[await clip()], m]);
     expect(await requestCloudRedo(db, m, { feedback: "x", chips: [], chipLabels: [], remember: true })).toBeNull();
+  });
+
+  it("his list: he asks, a session works it off in his order, and his own choice of clips wins", async () => {
+    const errors = async (p: object) => ((await json(await editorHandIn(d, post({ ...p, checkOnly: true })))).body.errors ?? []).join("\n") as string;
+    const tell = async (body: object) => json(await editorProgress(d, post(body)));
+    const ask = async (input: object) => ((await addAsk(db, input)) as { id: string }).id;
+    const open = async () => (await openAsks(db)).map((a) => a.id);
+    // A clip that already went out, asked for by name: 30 s, two cuts of the same clip an earlier edit showed.
+    const src = await clip({ lifecycle: "posted", durationS: 46 });
+    const a = await ask({ style: "gym-edit", words: "Slow song, a bit darker, 30 seconds", clipIds: [src] });
+    const b = await ask({ words: "Something about patience" });
+    expect(await addAsk(db, { words: "Something about patience" })).toEqual({ ok: true, id: b, existing: true }); // a double tap
+    expect(await addAsk(db, {})).toMatchObject({ ok: false, error: expect.stringContaining("say what you want") });
+    expect(await addAsk(db, { clipIds: [await clip(), randomUUID()] })).toMatchObject({ ok: false });
+    expect(await open()).toEqual([a, b]);
+    expect(await askFirst(db, b)).toBe(true);
+    expect((await json(await editorState(d))).body.asks).toEqual([expect.objectContaining({ id: b, first: true, clips: [] }), expect.objectContaining({ id: a, style: "gym-edit", clips: [expect.objectContaining({ id: src, durationS: 46, lifecycle: "posted" })] })]);
+
+    const long = { clips: [{ mediaId: src, inS: 2, outS: 32, speed: 1 as const }] };
+    expect(await errors(gym(src, {}, long))).toMatch(/7 to 20 s[^]*is posted|is posted[^]*7 to 20 s/); // nobody asked
+    expect(await errors(gym(src, { askId: a }, long))).toBe("");
+    expect(await errors(gym(src, { askId: randomUUID() }))).toMatch(/isn't on his list/);
+    expect(await errors(gym(await clip({ lifecycle: "posted" }), { askId: a }))).toMatch(/is posted/); // not a clip he picked
+    const placed = await clip();
+    await editorClipNotes(d, post({ notes: [{ id: placed, kind: "skip", text: "A sign on the wall all through" }] }));
+    expect(await errors(gym(placed, { askId: await ask({ clipIds: [placed] }) }))).toMatch(/was set aside/); // a place stays a place
+
+    // How it's going, and the edit that answers it.
+    expect((await tell({ id: a, stage: "melting" })).status).toBe(400);
+    expect((await tell({ id: a, stage: "cutting" })).status).toBe(200);
+    expect((await getCloudQueue(db)).work).toEqual([expect.objectContaining({ id: a, stage: "cutting" })]);
+    await db.query(`update settings set value = jsonb_set(value, '{work,0,startedAt}', to_jsonb((now() - interval '5 minutes')::text)) where key = 'cloud_editor_queue'`);
+    const done = await handIn(gym(src, { askId: a }, long));
+    expect(done.r.kind).toBe("done");
+    const q = await getCloudQueue(db);
+    expect(q).toMatchObject({ work: [], took: [{ style: "gym-edit" }] });
+    expect(Math.round(q.took[0]!.s / 60)).toBe(5);
+    expect(await open()).not.toContain(a);
+    // Sent back: his words for this video still count, so it may stay this long.
+    const redo = (await requestCloudRedo(db, (done.r as { mediaId: string }).mediaId, { feedback: "again", chips: [], chipLabels: [], remember: false })) as { id: string };
+    expect(await errors(gym(src, { redoId: redo.id }, { clips: [{ mediaId: src, inS: 4, outS: 34, speed: 1 }] }))).toBe("");
+    expect(await cancelCloudRedo(db, (done.r as { mediaId: string }).mediaId)).toBe(true);
+
+    // A hand-in that breaks off puts the request back.
+    const half = (await json(await editorHandIn(d, post({ ...gym(await clip(), { askId: b }), sizeBytes: 5 })))).body.id as string;
+    expect((await openAsks(db)).find((x) => x.id === b)).toMatchObject({ filing: true });
+    expect((await json(await editorState(d))).body.asks.map((x: any) => x.id)).not.toContain(b);
+    await editorCancel(d, half);
+    expect((await openAsks(db)).find((x) => x.id === b)).toMatchObject({ filing: false, lastError: expect.stringContaining("cancelled") });
+
+    // It can't be made: he reads why, then it's gone.
+    expect((await tell({ id: b, cant: "Only footage from Secretville" })).status).toBe(422);
+    expect((await tell({ id: b, cant: "No talking clip fits this yet. Film one?" })).status).toBe(200);
+    expect((await openAsks(db)).at(-1)).toMatchObject({ id: b, cant: "No talking clip fits this yet. Film one?" });
+    expect((await json(await editorState(d))).body.asks.map((x: any) => x.id)).not.toContain(b);
+    expect(await removeAsk(db, b)).toBe(true);
+    expect(await removeAsk(db, b)).toBe(false);
+    expect(await open()).not.toContain(b);
+    await tell({ left: true });
+    expect((await getCloudQueue(db)).leftAt).not.toBeNull();
+  });
+
+  it("moments: a session goes through a long talk once, he picks, and the pick goes on the list", async () => {
+    const take = await clip({ type: "yap", durationS: 600 });
+    const save = async (takes: unknown) => json(await editorMoments(d, post({ takes })));
+    const part = (over: object = {}) => ({ from: 61, to: 92.5, title: "Why he quit counting", why: "One clear idea", said: "I stopped counting", ...over });
+    expect((await save([{ clip: take, moments: [part({ to: 64 })] }])).body.errors.join()).toMatch(/8 to 120 s/);
+    expect((await save([{ clip: take, moments: [part({ to: 700, from: 650 })] }])).body.errors.join()).toMatch(/inside the take/);
+    expect((await save([{ clip: take, moments: [part({ title: "Back in Secretville" })] }])).status).toBe(422);
+    expect((await save([{ clip: randomUUID(), moments: [] }])).status).toBe(422);
+    const listed = async () => (await json(await editorClips(d, "http://x/?days=1&limit=300"))).body.clips.find((c: any) => c.id === take);
+    expect(await listed()).toMatchObject({ heard: false });
+    expect((await save([{ clip: take, moments: [part(), part({ from: 200, to: 230, title: "The second one" })] }])).body).toMatchObject({ takes: 1, saved: 2 });
+    expect(await listed()).toMatchObject({ heard: true });
+    const [one, two] = await openMoments(db);
+    expect(one).toMatchObject({ mediaId: take, inS: 61, outS: 92.5, title: "Why he quit counting" });
+    const r = (await askMoment(db, one!.id)) as { id: string };
+    expect((await openAsks(db)).find((x) => x.id === r.id)).toMatchObject({ style: "talking", clipIds: [take], part: { mediaId: take, inS: 61, outS: 92.5 } });
+    expect(await askMoment(db, one!.id)).toMatchObject({ ok: false });
+    expect(await skipMoment(db, two!.id)).toBe(true);
+    expect(await openMoments(db)).toEqual([]);
   });
 
   it("a failed or cancelled hand-in says so and files nothing; a failed redo stays open", async () => {

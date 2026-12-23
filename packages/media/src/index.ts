@@ -37,6 +37,8 @@ export * from "./silence.js";
 export * from "./cloud-rules.js";
 export * from "./cloud-edits.js";
 export * from "./cloud-memory.js";
+export * from "./cloud-moments.js";
+export * from "./cloud-queue.js";
 export * from "./cloud-clips.js";
 export * from "./cloud-sounds.js";
 export * from "./edit-alerts.js";
