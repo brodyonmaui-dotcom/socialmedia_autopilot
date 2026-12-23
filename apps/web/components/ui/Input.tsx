@@ -78,7 +78,7 @@ export function Input({ label, helper, error, hideLabel, id, name, className, le
       name={name}
       aria-invalid={error ? true : undefined}
       aria-describedby={describedBy}
-      className={cx(FIELD, FOCUS, leading ? "pl-11" : undefined)}
+      className={cx(FIELD, FOCUS, leading ? "pl-11" : undefined, rest.type === "file" && "py-2")}
       {...rest}
     />
   );

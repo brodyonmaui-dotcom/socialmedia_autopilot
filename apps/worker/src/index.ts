@@ -15,7 +15,7 @@ import { killEnvFromEnv } from "@autopilot/engagement";
 import { PgEngagementStore } from "./jobs/engagement-store.js";
 import { r2StorageFromEnv, setFfmpegCrossProcessLock } from "@autopilot/media";
 import { registerMediaFingerprintJob } from "./jobs/media-fingerprint.js";
-import { registerStudioRenderJob } from "./jobs/studio-render.js";
+import { retireOldJobs } from "./jobs/retired.js";
 import { registerMediaIngestJob } from "./jobs/media-ingest.js";
 import { registerAutoEditJobs } from "./jobs/auto-edit.js";
 import { blocklistFromEnv, engagementStartupLine, registerEngagementJobs, triageClientFromEnv } from "./jobs/register-engagement.js";
@@ -40,6 +40,7 @@ if (!databaseUrl) {
 const boss = createQueue(databaseUrl);
 const pool = createPool(databaseUrl);
 await boss.start();
+await retireOldJobs(boss, pool);
 await registerHealthJob(boss);
 
 // One decision for the whole worker: live only with DRY_RUN=false AND the live key (see run-mode.ts).
@@ -110,9 +111,6 @@ setFfmpegCrossProcessLock(pgFfmpegLock(pool, { exclusive: false }));
 // F26 A: duplicate guard v2 fingerprints for clips that have none yet (20 per tick, one ffmpeg at a time).
 await registerMediaFingerprintJob(boss, { db: pool, storage: mediaStorage });
 console.log(`[media] storage=${mediaStorage ? "r2" : "not set (media jobs fail with a config alert)"}`);
-
-// Studio export (F24): a queued 'studio' edit (EDL) → a new library clip in folder "Studio" (never posted by itself).
-await registerStudioRenderJob(boss, { db: pool, storage: mediaStorage });
 
 // Browser upload (F23): an 'uploaded' file → metadata stripped, location re-checked → a Library clip; the raw
 // incoming/ object is deleted afterwards. Own tables only, nothing is published, so it runs in dry-run too.

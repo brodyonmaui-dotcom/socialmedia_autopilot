@@ -125,14 +125,14 @@ describe("month and week matrices", () => {
     const [e] = groupEntries([makeItem({ scheduledFor: "2026-11-01T23:30:00Z" })], { timeZone: "America/New_York", now: new Date("2026-10-01T00:00:00Z") });
     expect(e).toMatchObject({ day: "2026-11-01", firstTime: "18:30" });
   });
-  it("cells count posts, dots per platform and flag days needing him", () => {
+  it("cells count posts, list their platforms and flag days needing him", () => {
     const e = groupEntries(
       [makeItem({ mediaId: "a", scheduledFor: "2026-11-18T08:00:00Z" }), makeItem({ mediaId: "a", platform: "youtube", title: "x", scheduledFor: "2026-11-18T09:00:00Z" }), makeItem({ mediaId: "b", status: "approved", scheduledFor: "2026-11-19T09:00:00Z" })],
       UTC,
     );
     const w = weekCells("2026-11-18", "2026-11-18", e);
     expect(w.map((c) => c.day)).toEqual(["2026-11-16", "2026-11-17", "2026-11-18", "2026-11-19", "2026-11-20", "2026-11-21", "2026-11-22"]);
-    expect(w[2]).toMatchObject({ count: 2, dots: ["instagram", "youtube"], needsYou: true, hasDrafts: true });
+    expect(w[2]).toMatchObject({ count: 2, platforms: ["instagram", "youtube"], needsYou: true, hasDrafts: true });
     expect(w[3]).toMatchObject({ count: 1, needsYou: false });
   });
   it("view ranges and stepping", () => {

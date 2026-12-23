@@ -2,7 +2,7 @@
 
 import { requireSession } from "../../lib/auth/require.js";
 import { getPool } from "../../lib/db.js";
-import { InvalidSubscription, requestTestPush, revokeSubscription, saveSubscription, validateSubscription } from "../../lib/push/subscriptions.js";
+import { InvalidSubscription, isActiveSubscription, requestTestPush, revokeSubscription, saveSubscription, validateSubscription } from "../../lib/push/subscriptions.js";
 
 export type PushActionResult = { ok: true; note?: string } | { ok: false; reason: string };
 
@@ -26,6 +26,13 @@ export async function subscribeAction(json: unknown, label?: string): Promise<Pu
   });
 }
 
+/** True when the server still sends to this browser's subscription. */
+export async function deviceKnownAction(endpoint: unknown): Promise<boolean> {
+  await requireSession();
+  if (typeof endpoint !== "string" || endpoint.length > 1024) return false;
+  return isActiveSubscription(getPool(), endpoint);
+}
+
 export async function unsubscribeAction(endpoint: unknown): Promise<PushActionResult> {
   await requireSession();
   return run("unsubscribe", async () => {
@@ -39,6 +46,6 @@ export async function unsubscribeAction(endpoint: unknown): Promise<PushActionRe
 export async function sendTestAction(): Promise<PushActionResult> {
   await requireSession();
   return run("test", async () =>
-    (await requestTestPush(getPool())) ? { ok: true, note: "Test requested: it should arrive within a minute." } : { ok: false, reason: "a test was just requested: wait a minute" },
+    (await requestTestPush(getPool())) ? { ok: true, note: "A test is on its way. It should arrive within a minute." } : { ok: false, reason: "a test was just requested: wait a minute" },
   );
 }

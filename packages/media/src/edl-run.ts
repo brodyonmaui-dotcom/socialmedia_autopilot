@@ -9,7 +9,7 @@ import { posterArgs, posterAtSeconds } from "./poster.js";
 import { probe, probeLocationTagKeys } from "./probe.js";
 
 /**
- * Studio renderer (F24): runs the pure args from edl.ts. Loudness pass 1 → encode into ONE new file (time-boxed) →
+ * The renderer (F24): runs the pure args from edl.ts. Loudness pass 1 → encode into ONE new file (time-boxed) →
  * checks (length within 0.5 s of the EDL, 1080x1920, no location tag). Inputs are only read; a failed run removes
  * its own half-written output. Throws FixError in plain words.
  */
@@ -37,6 +37,7 @@ export const STUDIO_FONT_FILES: Record<FontId, { bold: string; plain: string }> 
   typewriter: { bold: "CourierPrime-Bold.ttf", plain: "CourierPrime-Regular.ttf" },
   neon: { bold: "Pacifico-Regular.ttf", plain: "Pacifico-Regular.ttf" },
   serif: { bold: "DMSerifDisplay-Regular.ttf", plain: "DMSerifDisplay-Regular.ttf" },
+  clean: { bold: "Inter-SemiBold.ttf", plain: "Inter-SemiBold.ttf" },
 };
 /** Repo `assets/fonts` (same relative layout in the worker image). Override with STUDIO_FONT_DIR. */
 export const STUDIO_FONT_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "assets", "fonts");
@@ -57,7 +58,7 @@ export function studioFontFor(env: Record<string, string | undefined> = process.
 async function ffmpeg(args: string[], timeoutMs: number) {
   const r = await runChecked("ffmpeg", args, { timeoutMs });
   if (r.missing) throw new FixError(FFMPEG_MISSING_MESSAGE, "ffmpeg-missing");
-  if (r.timedOut) throw new FixError("The Studio export took too long and was stopped.", "timeout");
+  if (r.timedOut) throw new FixError("The render took too long and was stopped.", "timeout");
   return r;
 }
 
@@ -99,7 +100,7 @@ export async function runEdl(edl: Edl, inputs: RunEdlInputs, opts: { timeoutMs?:
     return { outPath: out, durationS: after.durationS, after };
   } catch (err) {
     rmSync(out, { force: true }); // only the file this run wrote
-    throw err instanceof FixError ? err : new FixError(`The Studio export failed: ${String((err as Error)?.message ?? err).split("\n")[0]!.slice(0, 120)}`);
+    throw err instanceof FixError ? err : new FixError(`The render failed: ${String((err as Error)?.message ?? err).split("\n")[0]!.slice(0, 120)}`);
   }
 }
 

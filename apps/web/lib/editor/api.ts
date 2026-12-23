@@ -1,28 +1,32 @@
 // Route cores for /app/api/editor (server only): what a cloud session may do. Read the usable clips, sounds and the
-// creator's feedback; hand in a finished edit, which the worker files in Review. There is deliberately no way here
-// to approve, schedule, publish, change settings or delete. Deps are injected so the rules are testable.
+// creator's feedback; hand in a finished edit, which the worker files in Review; sort the creator's words into short
+// rules. There is deliberately no way here to approve, schedule, publish, change other settings or delete. Deps are
+// injected so the rules are testable.
 import {
   checkCloudHandIn,
   cloudEditStatus,
+  cloudPlan,
   cloudFileKey,
   cloudState,
   cloudUploadId,
   failCloudEdit,
   listCloudClips,
-  listCloudExamples,
   listCloudSounds,
   openCloudEdit,
   type CloudEditInput,
   type CloudLint,
   localDay,
 } from "@autopilot/media/src/cloud-edits.js";
-import { getGymSplit } from "@autopilot/media/src/auto-edit-store.js";
+import { getEditorRules, getGymSplit, refileExamples, rulesSentences } from "@autopilot/media/src/auto-edit-store.js";
+import { saveClipNotes } from "@autopilot/media/src/cloud-clips.js";
+import { changeCloudRules } from "@autopilot/media/src/cloud-memory.js";
 import type { MultipartStorage } from "@autopilot/media/src/storage.js";
 import { lintText } from "@autopilot/research";
 import { abortUpload, completeUpload, signParts, startUpload, type Queryable } from "../uploads/data.js";
 import type { DirectStorage } from "../uploads/direct.js";
 import { isUuid } from "../uploads/validate.js";
 import { editorJson as json } from "./auth.js";
+import { loadPerformance, resultsFor } from "./performance.js";
 
 /** A finished edit is at most 90 s of 1080x1920: far below this. */
 export const EDIT_MAX_BYTES = 400 * 1024 ** 2;
@@ -36,6 +40,8 @@ export interface EditorDeps {
   direct: DirectStorage | null;
   signGet: ((key: string, ttlS: number) => Promise<string>) | null;
   timeZone?: string;
+  /** Whether the phone gets a buzz when an edit is ready (so a session can say what's missing). */
+  phone?: () => Promise<{ ready: boolean; devices: number; last: string | null }>;
   blocklist: string[];
   log?: (l: string) => void;
 }
@@ -60,12 +66,58 @@ async function readBody(req: Request): Promise<Record<string, unknown> | null> {
 }
 
 export async function editorState(d: EditorDeps): Promise<Response> {
-  const [state, split, captions] = await Promise.all([
+  const [state, split, workout, physique, phone, perf, captions] = await Promise.all([
     cloudState(d.db),
     getGymSplit(d.db),
+    getEditorRules(d.db, "workout"),
+    getEditorRules(d.db, "physique"),
+    (d.phone?.() ?? Promise.resolve(null)).catch(() => null),
+    // Numbers are a help, never a reason to stop editing.
+    loadPerformance(d.db, { timeZone: d.timeZone }).catch((err: unknown) => {
+      console.error(`editor state: performance failed: ${(err as Error).name}`);
+      return null;
+    }),
     d.db.query(`select caption from (select caption, max(created_at) as at from batch_items where platform = 'instagram' and caption <> '' group by caption) c order by at desc limit 25`),
   ]);
-  return json(200, { ...state, gymSplit: split, recentCaptions: (captions.rows as Array<{ caption: string }>).map((r) => r.caption) });
+  return json(200, {
+    ...state,
+    recent: state.recent.map((e) => ({ ...e, results: perf ? resultsFor(perf.posts, e.mediaId) : [] })),
+    // What the creator taught the app's own editor before Claude took over counts too.
+    learnedBefore: [...new Set([...rulesSentences(workout), ...rulesSentences(physique)].map((r) => r.text))],
+    performance: perf?.view ?? null,
+    phone,
+    gymSplit: split,
+    recentCaptions: (captions.rows as Array<{ caption: string }>).map((r) => r.caption),
+  });
+}
+
+/** POST { add, change, drop, read }: the session turns what the creator said into short rules (Edit styles shows them). */
+export async function editorRules(d: EditorDeps, req: Request): Promise<Response> {
+  const body = await readBody(req);
+  if (!body) return json(400, { errors: ["Send the rules as JSON."] });
+  const lint = cloudLint(d.blocklist);
+  const r = await changeCloudRules(d.db, body, (t) => lint(t, "speech"));
+  return r.ok ? json(200, r) : json(422, { errors: r.errors });
+}
+
+/** POST { notes, examples }: one line per video the session looked at, and examples filed under the format they show. */
+export async function editorClipNotes(d: EditorDeps, req: Request): Promise<Response> {
+  const body = await readBody(req);
+  if (!body || (body.notes === undefined && body.examples === undefined)) return json(400, { errors: ["Send { notes: [...], examples: [...] }."] });
+  const lint = cloudLint(d.blocklist);
+  let saved = 0;
+  let filed = 0;
+  if (body.examples !== undefined) {
+    const r = await refileExamples(d.db, body.examples);
+    if (!r.ok) return json(422, { errors: r.errors });
+    filed = r.filed;
+  }
+  if (body.notes !== undefined) {
+    const r = await saveClipNotes(d.db, body.notes, (t) => lint(t, "speech"));
+    if (!r.ok) return json(422, { errors: r.errors });
+    saved = r.saved;
+  }
+  return json(200, { ok: true, saved, filed });
 }
 
 export async function editorClips(d: EditorDeps, url: string): Promise<Response> {
@@ -78,8 +130,7 @@ export async function editorClips(d: EditorDeps, url: string): Promise<Response>
 }
 
 export async function editorSounds(d: EditorDeps): Promise<Response> {
-  const [sounds, examples] = await Promise.all([listCloudSounds(d.db), listCloudExamples(d.db)]);
-  return json(200, { sounds, examples });
+  return json(200, { sounds: await listCloudSounds(d.db) });
 }
 
 /** A one-hour download link for one clip, example or sound the session may see. */
@@ -119,8 +170,8 @@ export async function editorHandIn(d: EditorDeps, req: Request): Promise<Respons
 }
 
 export async function editorEditStatus(d: EditorDeps, id: string): Promise<Response> {
-  const v = await cloudEditStatus(d.db, id);
-  return v ? json(200, v) : json(404, { error: "No such edit." });
+  const [v, plan] = [await cloudEditStatus(d.db, id), await cloudPlan(d.db, id)];
+  return v ? json(200, { ...v, plan }) : json(404, { error: "No such edit." });
 }
 
 const openUpload = async (d: EditorDeps, id: string) => (isUuid(id) ? cloudUploadId(d.db, id) : null);

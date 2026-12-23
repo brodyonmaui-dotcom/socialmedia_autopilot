@@ -3,11 +3,12 @@
 import { useEffect, useState } from "react";
 import { Button, Card, Chip, Icon, cx } from "../ui/index.js";
 import { pushPulse } from "../../lib/alerts/view.js";
-import { sendTestAction, subscribeAction, unsubscribeAction, type PushActionResult } from "../../app/alerts/push-actions.js";
-import { SW_SCOPE, SW_URL, deviceLabel, pushSupport, urlBase64ToUint8Array, type PushSupport } from "./push-client.js";
+import { sendTestAction, type PushActionResult } from "../../app/alerts/push-actions.js";
+import type { PushSupport } from "./push-client.js";
+import { isOn, readSupport, turnOff, turnOn } from "./push-device.js";
 
 const HINT: Record<Exclude<PushSupport, "ok">, string> = {
-  "no-key": "Notifications aren't set up on the server yet (VAPID keys: see the alerts-push runbook).",
+  "no-key": "One step on the server is still missing. Tell Claude: finish the notification setup.",
   "not-installed": "To get notifications on iPhone, add this app to the Home Screen (Share → Add to Home Screen), open it from there, then tap Enable.",
   unsupported: "This browser can't receive push notifications.",
   denied: "Notifications are blocked for this app. Allow them in Settings → Notifications, then come back.",
@@ -19,30 +20,21 @@ const DOT = { accent: "bg-ds-accent", warn: "bg-ds-warn", muted: "bg-ds-muted" }
 /**
  * "Enable notifications" (F8). The subscription is only ever created from a tap (iOS requires a user
  * gesture). The VAPID public key comes from the server component at runtime, not NEXT_PUBLIC_*.
+ * `lastLine`: how the last push went (lib/push/status.ts), so "it didn't buzz" has an answer.
  */
-export function EnablePush({ vapidPublicKey, activeCount }: { vapidPublicKey: string | null; activeCount: number }) {
+export function EnablePush({ vapidPublicKey, activeCount, lastLine }: { vapidPublicKey: string | null; activeCount: number; lastLine?: string | null }) {
   const [support, setSupport] = useState<PushSupport | null>(null);
   const [subscribed, setSubscribed] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
-    const nav = navigator as Navigator & { standalone?: boolean };
-    const s = pushSupport({
-      hasKey: !!vapidPublicKey,
-      hasServiceWorker: "serviceWorker" in navigator,
-      hasPushManager: "PushManager" in window,
-      standalone: window.matchMedia("(display-mode: standalone)").matches || nav.standalone === true,
-      ios: /iPhone|iPad/.test(navigator.userAgent),
-      permission: "Notification" in window ? Notification.permission : null,
-    });
+    const s = readSupport(!!vapidPublicKey);
     setSupport(s);
     if (s !== "ok") return;
-    navigator.serviceWorker
-      .getRegistration(SW_SCOPE)
-      .then((reg) => reg?.pushManager.getSubscription())
-      // A browser subscription the server no longer has (e.g. after "Log out everywhere") shows Enable again.
-      .then((sub) => setSubscribed(!!sub && activeCount > 0))
+    // A browser subscription the server no longer has (e.g. after "Log out everywhere") shows Enable again.
+    isOn()
+      .then(setSubscribed)
       .catch(() => setSubscribed(false));
   }, [vapidPublicKey, activeCount]);
 
@@ -63,30 +55,15 @@ export function EnablePush({ vapidPublicKey, activeCount }: { vapidPublicKey: st
   // Runs inside the tap handler: permission first, while the user gesture is still fresh.
   const enable = () =>
     act(async () => {
-      const perm = await Notification.requestPermission();
-      if (perm !== "granted") {
-        if (perm === "denied") setSupport("denied");
-        return { ok: false, reason: "Notifications weren't allowed." };
-      }
-      const reg = await navigator.serviceWorker.register(SW_URL, { scope: SW_SCOPE });
-      await navigator.serviceWorker.ready;
-      const sub =
-        (await reg.pushManager.getSubscription()) ??
-        (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(vapidPublicKey!) }));
-      const r = await subscribeAction(sub.toJSON(), deviceLabel(navigator.userAgent));
+      const r = await turnOn(vapidPublicKey!);
       if (r.ok) setSubscribed(true);
+      else if (r.denied) setSupport("denied");
       return r.ok ? "Notifications on for this device." : r;
     });
 
   const disable = () =>
     act(async () => {
-      const reg = await navigator.serviceWorker.getRegistration(SW_SCOPE);
-      const sub = await reg?.pushManager.getSubscription();
-      if (sub) {
-        const endpoint = sub.endpoint;
-        await sub.unsubscribe();
-        await unsubscribeAction(endpoint);
-      }
+      await turnOff();
       setSubscribed(false);
       return "Notifications off for this device.";
     });
@@ -94,7 +71,7 @@ export function EnablePush({ vapidPublicKey, activeCount }: { vapidPublicKey: st
   const pulse = pushPulse(support, subscribed);
 
   return (
-    <Card title="Push notifications" titleId="push-title" subtitle="Urgent alerts are pushed to the phone: how many and what kind, never the alert text.">
+    <Card title="Push notifications" titleId="push-title" subtitle="A buzz when an edit is ready, a post misses its time, or something needs you.">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="flex min-w-0 flex-col gap-3">
           <span className="inline-flex items-center gap-2 text-[15px] font-semibold text-ds-text">
@@ -106,7 +83,10 @@ export function EnablePush({ vapidPublicKey, activeCount }: { vapidPublicKey: st
               {HINT[support]}
             </Chip>
           ) : null}
-          <p className="ds-num text-[13px] text-ds-muted">{activeCount === 1 ? "1 device subscribed" : `${activeCount} devices subscribed`}</p>
+          <div className="flex flex-col gap-1">
+            <p className="ds-num text-[13px] text-ds-muted">{activeCount === 1 ? "1 device signed up" : `${activeCount} devices signed up`}</p>
+            {lastLine ? <p className="ds-num text-[13px] text-ds-muted">{lastLine}</p> : null}
+          </div>
         </div>
         <div className="flex min-w-0 flex-col gap-2 sm:w-64 sm:shrink-0">
           {support === "ok" ? (

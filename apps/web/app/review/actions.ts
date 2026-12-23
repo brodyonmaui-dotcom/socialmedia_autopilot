@@ -15,9 +15,9 @@ import {
   type AutoEditJob,
   type AutoPickPreview,
 } from "@autopilot/media/src/auto-edit-store.js";
-import { requestCloudRedo } from "@autopilot/media/src/cloud-edits.js";
+import { cancelCloudRedo, requestCloudRedo, saveDiscardReason } from "@autopilot/media/src/cloud-edits.js";
 import { closeEditAlerts } from "@autopilot/media/src/edit-alerts.js";
-import { chipLabel, isFeedbackChip } from "@autopilot/media/src/feedback.js";
+import { chipLabel, discardLabels, isFeedbackChip } from "@autopilot/media/src/feedback.js";
 import type { EditTemplate } from "@autopilot/media/src/template-settings.js";
 import { blocklistFromEnv, interpretFeedback } from "@autopilot/research";
 import type { Pool } from "pg";
@@ -155,15 +155,45 @@ export async function redoWithFeedbackAction(mediaId: string, input: { feedback?
   }
 }
 
-export async function discardReviewAction(mediaId: string): Promise<Result> {
+/** Discard, and why (a tapped reason, words, or nothing): the reason stays with the edit and Claude reads it before its next edits. */
+export async function discardReviewAction(mediaId: string, why: { words?: string; chips?: string[] } = {}): Promise<Result<{ note: string }>> {
+  await requireSession();
+  if (!isUuid(mediaId)) return { ok: false, error: "That video wasn't found." };
+  const fb = parseFeedbackInput({ feedback: why?.words });
+  if (!fb.ok) return fb;
+  const chips = discardLabels(why?.chips);
+  const pool = getPool();
+  try {
+    const r = await discardAutoEdit(pool, mediaId);
+    if (!r.ok) return { ok: false, error: r.error };
+  } catch (err) {
+    console.error(`review discard failed: ${(err as Error).name}`);
+    return { ok: false, error: FAILED };
+  }
+  let note = "Discarded.";
+  if (fb.feedback || chips.length) {
+    note = await saveDiscardReason(pool, mediaId, { words: fb.feedback, chips }).then(
+      () => "Discarded. Claude reads your reason before its next edits.",
+      (err: unknown) => {
+        console.error(`review discard reason failed: ${(err as Error).name}`);
+        return "Discarded, but your reason couldn't be saved.";
+      },
+    );
+  }
+  await decided(pool);
+  return { ok: true, note };
+}
+
+/** "Keep this version": takes a Redo back that is still waiting for Claude. The video is up for review again. */
+export async function keepVersionAction(mediaId: string): Promise<Result> {
   await requireSession();
   if (!isUuid(mediaId)) return { ok: false, error: "That video wasn't found." };
   try {
-    const r = await discardAutoEdit(getPool(), mediaId);
-    await decided(getPool());
-    return r.ok ? { ok: true } : { ok: false, error: r.error };
+    const ok = await cancelCloudRedo(getPool(), mediaId);
+    refresh();
+    return ok ? { ok: true } : { ok: false, error: "Too late to stop it: the new version is already on its way here." };
   } catch (err) {
-    console.error(`review discard failed: ${(err as Error).name}`);
+    console.error(`review keep failed: ${(err as Error).name}`);
     return { ok: false, error: FAILED };
   }
 }

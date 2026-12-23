@@ -7,9 +7,10 @@ He films and uploads from the phone. A Claude cloud session looks at the clips, 
 
 | Can | Can't |
 |---|---|
-| list his clips, sounds and examples; get one-hour download links to them | see messages, platform tokens, settings |
-| read the queue, recent captions, his notes and waiting redos | approve, schedule, post, delete |
+| list his clips, sounds, examples and own finished videos; get one-hour download links to them | see messages, platform tokens, settings |
+| read the queue, recent captions, his rules and words, waiting redos, how his posts did | approve, schedule, post, delete |
 | hand in one finished video per edit (Review only, at most 25 waiting) | touch a video once it's filed, except to replace one he sent back |
+| keep one line per video it looked at (`POST /notes`), sort his words into short rules (`POST /rules`) | bring back a rule he took off; change any other setting |
 
 Each hand-in is checked before upload (editing rules, voice and privacy lint, clip still free, no repeats) and goes through the normal ingest (all metadata stripped, location check).
 
@@ -28,6 +29,22 @@ With the token set, the app's own nightly top-up stands down, so two editors nev
 ## Turn it off
 Empty `EDITOR_API_TOKEN` on the server and recreate web and worker (`docker compose up -d`). Every editor request is then refused, and the nightly top-up is back on (Edit styles → 0 turns that off too). If the token may have leaked: replace it on the server and in the network secret.
 
+## What it learns from, and where that lives
+`pnpm -s editor state` prints all of it. Settings rows, so nothing here needs a migration.
+
+| What | Where | Who writes it |
+|---|---|---|
+| **His words**: a Redo with Remember on, a Discard's reason, "Tell Claude something" | `cloud_editor_notes`, until a session has read them; the full words also stay with the edit (`auto_edits.feedback_parsed`) | he does, in Review and on Edit styles |
+| **Rules**: short pieces of those words | `cloud_editor_rules`; shown on Edit styles → What Claude remembers, each with Remove (a removed one can't come back) | the session (`editor rules <file>`), at most 40 |
+| **One line per video** it looked at: footage, finished (a style source) or set aside | `cloud_editor_clips` | the session (`editor notes <file>`) |
+| **Style sources** per format: his own finished videos first, then examples he marked | the lines above plus `media.example_for`; `editor notes` can file an example under the right format | he marks them, the session files them |
+| **What worked**: best posts and the clear differences of the last 180 days | `account_posts` + snapshots (the Analytics data) | the worker, every 6 hours |
+
+A finished video of his or a clip that was set aside is refused as footage (a redo of an edit already made from it is fine).
+
+## The schedule
+One session ("EDITOR") with one scheduled task. Each run asks `pnpm -s editor todo` first and stops there when nothing waits. Real work goes to one agent with an empty memory: everything it needs is in `state`, the skill and the style guide. (Doing the work in the session itself made it carry 268,000 tokens of old footage into every later run.)
+
 ## When something's off
 | Seen | Means |
 |---|---|
@@ -36,10 +53,14 @@ Empty `EDITOR_API_TOKEN` on the server and recreate web and worker (`docker comp
 | "isn't JSON … basic auth" | Caddy wasn't restarted after the deploy |
 | "already shows that part" | another live edit uses those seconds; cut different ones or discard that edit |
 | a Redo says "Waiting for Claude" | normal: done in the next session |
+| "finished video of his" / "was set aside" | an earlier session noted that clip; correct it with `editor notes` if it's wrong |
+| "took this off the list" | he removed that rule on Edit styles |
 
 ## Good to know
 - **Network:** the session's environment must allow the app's host **and** the video storage host (`<bucket>.<account>.r2.cloudflarestorage.com`; exact name, no wildcard needed). For speech-to-text also `huggingface.co` and its download host.
-- **Dark clips:** many Oct to Nov 2026 clips have their white at about 63 % (an old HDR conversion). The bench fixes the light while rendering (`scripts/editor/light.ts`); the clip in the library stays dark, so a Claude edit rebuilt in Studio looks darker.
+- **Dark clips:** many Oct to Nov 2026 clips have their white at about 63 % (an old HDR conversion). The bench fixes the light while rendering (`scripts/editor/light.ts`), a little short of full white; the clip in the library stays dark. `"gamma"` in the plan dims (0.6 to 0.9) or lifts (1.1 to 1.8) one clip.
+- **One fix, several videos:** his words about one edit often fit another still waiting in Review. `editor plan <id>` writes any edit (or Redo) back as a plan file with its light and crop; handed in with `fixOf` it takes that edit's place (the old one is archived). Refused once he approved it, discarded it or sent it back himself, also when that happens while the new one is uploading.
+- **Gym sound:** `"gymShare"` in the plan (0.3 to 0.4) is how much of what you hear is the gym. `render` measures both sounds and works out the two volumes; with `"audio": "gym"` a compressor holds down grunts and dropped plates.
 
 ## How it's stored
-An `auto_edits` row, origin `cloud` or `cloud-redo` (the worker's auto-editor never claims a waiting `cloud-redo`), with the EDL, caption, title and note; `upload_id` ties it to the upload. Ingest files the media row, the `media_edits` link and the finished edit in one transaction (`finishCloudEdit`), so Studio, "used" clips and Discard work as before. His remembered notes: settings `cloud_editor_notes` (Edit styles → What Claude remembers).
+An `auto_edits` row, origin `cloud` or `cloud-redo` (the worker's auto-editor never claims a waiting `cloud-redo`), with the EDL, caption, title and note; `upload_id` ties it to the upload. Ingest files the media row, the `media_edits` link and the finished edit in one transaction (`finishCloudEdit`), so "used" clips and Discard work as before.

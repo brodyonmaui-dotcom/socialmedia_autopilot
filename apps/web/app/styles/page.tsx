@@ -1,6 +1,6 @@
 import { AppFrame } from "../../components/AppFrame.js";
 import { loadFrameCounts } from "../../components/frame-counts.js";
-import { ClaudeNotes } from "../../components/styles/ClaudeNotes.js";
+import { ClaudeMemory } from "../../components/styles/ClaudeMemory.js";
 import { DailyForm } from "../../components/styles/DailyForm.js";
 import { SplitEditor } from "../../components/styles/SplitEditor.js";
 import { TalkingForm } from "../../components/styles/TalkingForm.js";
@@ -51,11 +51,17 @@ export default async function StylesPage({ searchParams }: { searchParams: Searc
   const st = isStyleTab(tab) ? tab : null;
   const loaded = daily !== null && (isStyleTab(tab) ? d !== null : talking !== null);
   const claudeCard =
-    daily && (daily.claudeOn || daily.claudeNotes.length > 0) ? (
-      <Card title="What Claude remembers" titleId="claude" subtitle="Your notes for Claude's edits. Remove anything that's wrong.">
-        <ClaudeNotes notes={daily.claudeNotes} />
-      </Card>
+    daily && (daily.claudeOn || daily.claudeRules.length + daily.claudeNotes.length > 0) ? (
+      // First on a phone, top of the side column on a laptop.
+      <div className="min-w-0 lg:col-span-5 lg:col-start-8 lg:row-start-1 [&>section]:h-auto">
+        <Card title="What Claude remembers" titleId="claude" subtitle="Short rules from your feedback. Remove anything that's wrong.">
+          <ClaudeMemory key={`claude-${tab}`} rules={daily.claudeRules} notes={daily.claudeNotes} scope={isTalkingTab(tab) ? "talking" : "gym"} type={tab} />
+        </Card>
+      </div>
     ) : null;
+  const GRID = "grid grid-cols-1 gap-3 lg:grid-cols-12 lg:grid-rows-[auto_1fr] lg:gap-4";
+  const MAIN = "min-w-0 lg:col-span-7 lg:col-start-1 lg:row-span-2 lg:row-start-1";
+  const SIDE = `flex min-w-0 flex-col gap-3 lg:col-span-5 lg:col-start-8 lg:gap-4 [&>section]:h-auto [&>section]:shrink-0 ${claudeCard ? "lg:row-start-2" : "lg:row-span-2 lg:row-start-1"}`;
   const topUpCard = daily?.claudeOn ? (
     <Card title="Daily top-up" titleId="topup" subtitle="Off: Claude makes your edits now.">
       <p className="text-[14px] text-ds-muted">The app no longer cuts its own videos each day, so the two never use the same clips. You can still tap Make edits in Review.</p>
@@ -96,22 +102,23 @@ export default async function StylesPage({ searchParams }: { searchParams: Searc
       {!loaded ? (
         <InlineNotice tone="danger">Styles couldn&apos;t load. If you just deployed, apply migrations 0020, 0022 and 0023 (docs/runbooks/migrations.md).</InlineNotice>
       ) : isTalkingTab(tab) && talking && daily ? (
-        <div className="grid grid-cols-1 gap-3 lg:grid-cols-12 lg:gap-4">
-          <Card title={`${name} style`} titleId="talking" subtitle="How your whole take is finished." className="lg:col-span-7" key={`talking-${tab}`}>
+        <div className={GRID}>
+          {claudeCard}
+          <Card title={`${name} style`} titleId="talking" subtitle="How your whole take is finished." className={MAIN} key={`talking-${tab}`}>
             <TalkingForm key={`${tab}-${JSON.stringify(talking.style)}`} type={tab} name={name} style={talking.style} sounds={daily.sounds} />
           </Card>
-          <div className="flex flex-col gap-3 lg:col-span-5 lg:gap-4 [&>section]:h-auto [&>section]:shrink-0">
+          <div className={SIDE}>
             <Card title="Learn from examples" titleId="learn" subtitle="Show it talking videos you like.">
               <TemplateLearnPanel key={`learn-talking`} template="talking" name="Talking" data={talking.learn} />
             </Card>
-            {claudeCard}
             {daily.claudeOn ? null : dailyCard}
             {topUpCard}
           </div>
         </div>
       ) : d && daily && st ? (
-        <div className="grid grid-cols-1 gap-3 lg:grid-cols-12 lg:gap-4">
-          <div className="flex flex-col gap-3 lg:col-span-7 lg:gap-4 [&>section]:h-auto [&>section]:shrink-0">
+        <div className={GRID}>
+          {claudeCard}
+          <div className={`flex flex-col gap-3 lg:gap-4 [&>section]:h-auto [&>section]:shrink-0 ${MAIN}`}>
             {gym ? (
               <>
                 <Card title="My split" titleId="split" subtitle="Your training days, in order.">
@@ -132,8 +139,7 @@ export default async function StylesPage({ searchParams }: { searchParams: Searc
               <StyleForm key={`${tab}-${JSON.stringify(d.style)}`} style={d.style} sounds={d.sounds} />
             </Card>
           </div>
-          <div className="flex flex-col gap-3 lg:col-span-5 lg:gap-4 [&>section]:h-auto [&>section]:shrink-0">
-            {claudeCard}
+          <div className={SIDE}>
             {daily.claudeOn ? null : dailyCard}
             <Card title="What the editor has learned" titleId="learned" subtitle="From your Redo feedback. Remove anything that's wrong.">
               <LearnedPanel key={`learned-${tab}`} type={st} learned={d.learned} />

@@ -14,8 +14,6 @@ export const QUEUES = {
   alertPush: "alert-push",
   weeklyDraft: "weekly-draft",
   dailyInstagram: "daily-instagram",
-  /** Studio export: one queued media_edits row per minute. The value keeps the old "media-reel" name: the existing pg-boss cron schedule row uses it. */
-  studioRender: "media-reel-tick",
   /** F23 browser upload: one 'uploaded' uploads row per minute → strip → Library. */
   mediaIngest: "media-ingest-tick",
   /** F28 Instagram catch-up: daily 04:10 creator-local (off unless settings.ig_catchup_auto); TikTok/YouTube drafts only. */

@@ -11,6 +11,7 @@
  * At most one per 20 h. Counts only (no titles, captions or places). Never approves, schedules or makes anything.
  * Own tables only, so it runs in dry-run too. No zone → not scheduled.
  */
+import { SENT_BACK_SQL } from "@autopilot/core";
 import { QUEUES } from "../queue.js";
 import type { CronBoss, Queryable } from "./weekly-draft.js";
 
@@ -20,7 +21,7 @@ export const REVIEW_NUDGE_NO_TZ_LINE = "[review-nudge] TZ_CREATOR not set: the r
 export const REVIEW_IDLE_HOURS = 48;
 
 export interface ReviewState {
-  /** Finished edits waiting in Review (role final, lifecycle review, not archived). */
+  /** Finished edits waiting in Review for the creator (not the ones sent back with Redo). */
   waiting: number;
   /** Whole days since the oldest of them landed (0 = today). */
   oldestDays: number;
@@ -48,15 +49,15 @@ export function reviewNudgeMessage(s: ReviewState): string | null {
 }
 
 export const REVIEW_STATE_SQL = `
-  select (select count(*) from media where role = 'final' and lifecycle = 'review' and status <> 'archived')::int as waiting,
-         coalesce((select floor(extract(epoch from (now() - min(lifecycle_at))) / 86400) from media
-                    where role = 'final' and lifecycle = 'review' and status <> 'archived'), 0)::int as oldest_days,
+  select (select count(*) from media m where m.role = 'final' and m.lifecycle = 'review' and m.status <> 'archived' and not ${SENT_BACK_SQL("m")})::int as waiting,
+         coalesce((select floor(extract(epoch from (now() - min(m.lifecycle_at))) / 86400) from media m
+                    where m.role = 'final' and m.lifecycle = 'review' and m.status <> 'archived' and not ${SENT_BACK_SQL("m")}), 0)::int as oldest_days,
          (select count(*) from auto_edits
            where not (status = 'queued' and origin = 'cloud-redo')
              and (status in ('queued', 'running')
               or (status <> 'failed' and requested_at > now() - make_interval(hours => $1::int))))::int as made_recently,
          (select count(*) from auto_edits
-           where status = 'failed' and requested_at > now() - make_interval(hours => $1::int))::int as failed_recently`;
+           where status = 'failed' and feedback_parsed->>'cancelled' is null and requested_at > now() - make_interval(hours => $1::int))::int as failed_recently`;
 
 export interface ReviewNudgeResult {
   state: ReviewState;

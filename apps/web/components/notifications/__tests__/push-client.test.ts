@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { deviceLabel, isVapidPublicKey, pushSupport, urlBase64ToUint8Array } from "../push-client.js";
+import { deviceLabel, isVapidPublicKey, pushSupport, sameServerKey, urlBase64ToUint8Array } from "../push-client.js";
 
 const base = { hasKey: true, hasServiceWorker: true, hasPushManager: true, standalone: true, ios: true, permission: "default" };
 
@@ -12,6 +12,13 @@ describe("push-client", () => {
   it("accepts only VAPID-shaped public keys", () => {
     expect(isVapidPublicKey("B" + "A".repeat(86))).toBe(true);
     for (const bad of ["", "short", "B".repeat(87) + "!", undefined, null, 5]) expect(isVapidPublicKey(bad)).toBe(false);
+  });
+
+  it("a subscription made for older server keys is noticed", () => {
+    const key = "B" + "A".repeat(86);
+    expect(sameServerKey(urlBase64ToUint8Array(key).buffer, key)).toBe(true);
+    expect(sameServerKey(urlBase64ToUint8Array("C" + "A".repeat(86)).buffer, key)).toBe(false);
+    expect(sameServerKey(null, key)).toBe(true); // the browser doesn't say: leave it
   });
 
   it("device labels are coarse", () => {

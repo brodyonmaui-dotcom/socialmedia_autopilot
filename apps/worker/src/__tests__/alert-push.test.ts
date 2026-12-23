@@ -15,6 +15,7 @@ import {
   urgencyFor,
   type AlertPushStore,
   type ClaimedAlert,
+  type PushLast,
   type PushSender,
 } from "../jobs/alert-push-core.js";
 import { registerAlertPushJob } from "../jobs/alert-push.js";
@@ -52,6 +53,7 @@ function memoryStore(rows: Row[], subs: PushSubscriptionRow[]) {
   const revoked: string[] = [];
   const success: string[] = [];
   const claimCalls: unknown[][] = [];
+  const last: PushLast[] = [];
   let test: { requested: boolean } = { requested: false };
   const store: AlertPushStore = {
     async claimUnpushed(kinds, since, now, limit) {
@@ -81,8 +83,11 @@ function memoryStore(rows: Row[], subs: PushSubscriptionRow[]) {
       test = { requested: false };
       return r;
     },
+    async saveLast(l) {
+      last.push(l);
+    },
   };
-  return { store, revoked, success, claimCalls, requestTest: () => (test = { requested: true }) };
+  return { store, revoked, success, claimCalls, last, requestTest: () => (test = { requested: true }) };
 }
 
 const row = (id: string, kind: string, over: Partial<Row> = {}): Row => ({
@@ -273,6 +278,8 @@ describe("runAlertPushOnce", () => {
     const { s } = sender((n) => (n === 1 ? 500 : new Error(`connect ECONNREFUSED ${ENDPOINT}`)));
     const r = await runAlertPushOnce(m.store, s, cfg(), NOW, () => {});
     expect(r).toEqual({ claimed: 1, sent: 0, revoked: 0, failed: 2 });
+    expect(m.last).toEqual([{ at: NOW.toISOString(), test: false, kinds: ["auth"], sent: 0, revoked: 0, failed: 2, codes: [500] }]); // what Settings shows
+    expect(JSON.stringify(m.last)).not.toContain("push.example");
     expect(rows[0]!.pushed_at).toEqual(NOW);
     const r2 = await runAlertPushOnce(m.store, sender().s, cfg(), NOW, () => {});
     expect(r2.claimed).toBe(0);

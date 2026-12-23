@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PgAlertPushStore } from "../jobs/alert-push-store.js";
-import { ALERT_PUSH_TEST_SETTING, runAlertPushOnce } from "../jobs/alert-push-core.js";
+import { ALERT_PUSH_LAST_SETTING, ALERT_PUSH_TEST_SETTING, runAlertPushOnce } from "../jobs/alert-push-core.js";
 import type { OutboxPool } from "../jobs/outbox.js";
 
 /**
@@ -144,6 +144,26 @@ describe.skipIf(!url)("PgAlertPushStore (db)", () => {
       const auth = await s.claimUnpushed(["auth"], since, T, 50);
       expect(auth.length).toBe(3);
       expect(auth.every((x) => x.message == null)).toBe(true);
+    });
+  });
+
+  it("a new edit and a missed post carry their own words (the push says which edit, and why it missed)", async () => {
+    await inTx(async (c) => {
+      const at = new Date(T.getTime() + 200);
+      for (const [i, kind] of ["edit-ready", "missed-slot"].entries())
+        await c.query("insert into alerts (kind, platform, message, created_at) values ($1, 'web', $2, $3)", [kind, `push-test ${run}: words of ${kind}`, new Date(at.getTime() + i)]);
+      const r = await new PgAlertPushStore(c as unknown as OutboxPool).claimUnpushed(["edit-ready", "missed-slot"], new Date(at.getTime() - 1), T, 50);
+      expect(r.map((x) => x.message)).toEqual([`push-test ${run}: words of edit-ready`, `push-test ${run}: words of missed-slot`]);
+    });
+  });
+
+  it("keeps how the last push went", async () => {
+    await inTx(async (c) => {
+      const s = new PgAlertPushStore(c as unknown as OutboxPool);
+      const last = { at: T.toISOString(), test: false, kinds: ["edit-ready" as const], sent: 1, revoked: 0, failed: 1, codes: [403] };
+      await s.saveLast({ ...last, sent: 0 });
+      await s.saveLast(last);
+      expect((await c.query("select value from settings where key = $1", [ALERT_PUSH_LAST_SETTING])).rows[0].value).toEqual(last);
     });
   });
 

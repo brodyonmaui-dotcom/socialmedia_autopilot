@@ -1,7 +1,7 @@
 /**
  * "Ready to post" (F23 U2, server only): every finished clip the creator filed as ready (0019 lifecycle 'ready', any
- * age), plus clips from uploads finished in the last 7 days and Studio renders (F24, done `media_edits` of kind
- * 'studio', last 14 days) that are still new, each with the template caption it would get (same pick as the worker's
+ * age), plus clips from uploads finished in the last 7 days and exports of the old Studio editor (removed 2026-12-22; done
+ * `media_edits` of kind 'studio', last 14 days) that are still new, each with the template caption it would get (same pick as the worker's
  * daily-instagram). Never a scheduled, posted, used, archived or raw clip. Read-only.
  */
 import { captionGroupForClip, composeTemplateCaption, hashtagSetsOf, NOT_EXAMPLE_SQL } from "@autopilot/core";

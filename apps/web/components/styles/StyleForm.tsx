@@ -67,7 +67,7 @@ export function StyleForm({ style, sounds }: { style: EditStyle; sounds: Array<{
         </Select>
         {mode === "library" ? (
           <div className="grid grid-cols-2 gap-3">
-            <Select label="Which sound" name="soundId" defaultValue={v.soundId} helper={sounds.length ? "Any sound = one of yours per video." : "No sounds yet: add one in Studio."}>
+            <Select label="Which sound" name="soundId" defaultValue={v.soundId} helper={sounds.length ? "Any sound = one of yours per video." : "No sounds yet: add one under Sounds."}>
               <option value="">Any of my sounds</option>
               {sounds.map((s) => (
                 <option key={s.id} value={s.id}>
@@ -98,7 +98,7 @@ export function StyleForm({ style, sounds }: { style: EditStyle; sounds: Array<{
           </Select>
           <Input label="Shown for (s)" name="hookDuration" defaultValue={v.hookDuration} type="number" inputMode="decimal" step="any" disabled={!hook} helper={BOUNDS_TEXT.hook} />
         </div>
-        <Select label="Text font" name="hookFont" defaultValue={v.hookFont} disabled={!hook} helper="Instagram-style lettering. Studio shows each font.">
+        <Select label="Text font" name="hookFont" defaultValue={v.hookFont} disabled={!hook} helper="Instagram-style lettering.">
           {HOOK_FONT_OPTIONS.map((f) => (
             <option key={f.id} value={f.id}>
               {f.label}

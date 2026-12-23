@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { LibraryClip } from "../../lib/library/data.js";
 import { calendarLockReason, clipBadges, clipChipLabels, durationText, scheduledLong, type ClipUseLine } from "../../lib/library/screen.js";
 import { moveFolderForm } from "../../app/library/form-actions.js";
-import { Button, ButtonLink, Chip, Input, Select, cx, Dialog, FOCUS, Icon } from "../ui/index.js";
+import { Button, Chip, Input, Select, cx, Dialog, FOCUS, Icon } from "../ui/index.js";
 import { ClipVideo } from "./ClipVideo.js";
 
 /**
@@ -40,11 +40,6 @@ export function ClipDialog({
       closeHref={closeHref}
       title={clip.label}
       size="lg"
-      footer={
-        <ButtonLink href="/studio" variant="outline">
-          Open Studio
-        </ButtonLink>
-      }
     >
       <div className="flex flex-col gap-5">
         <div className="flex items-start gap-4 sm:gap-5">

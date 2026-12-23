@@ -26,8 +26,8 @@ const graph = (e: Edl, fontFor?: (f: (typeof EDL_FONTS)[number], b: boolean) => 
   edlArgs(e, { clipPaths: ["/c.mp4"], fontPath: "/dejavu.ttf", fontFor, outPath: "/o.mp4" }, { measured: null }).join(" ");
 
 describe("EDL fonts (F32)", () => {
-  it("has the six ids; a missing font stays missing in the EDL and means classic", () => {
-    expect([...EDL_FONTS]).toEqual(["classic", "modern", "strong", "typewriter", "neon", "serif"]);
+  it("has the seven ids; a missing font stays missing in the EDL and means classic", () => {
+    expect([...EDL_FONTS]).toEqual(["classic", "modern", "strong", "typewriter", "neon", "serif", "clean"]);
     expect(ok(mk()).texts[0]!.font).toBeUndefined();
     expect(textLayout(ok(mk()).texts[0]!).font).toBe("classic");
     expect(ok(mk({ font: "serif" })).texts[0]!.font).toBe("serif");

@@ -1,0 +1,75 @@
+/** `editor state` in plain lines: everything a session needs before it edits, and nothing twice. `--json` prints it raw. */
+type Any = Record<string, any>;
+
+/** So many edits may wait in Review before a session stops making new ones. */
+export const REVIEW_TARGET = 6;
+
+/** One line for a scheduled run: is there anything to do at all? */
+export function todoLine(s: Any, clips: Any[]): string {
+  const room = Math.max(0, REVIEW_TARGET - s.queue.review);
+  const free = clips.filter((c) => c.lifecycle === "used" || !c.shown.length);
+  const unseen = free.filter((c) => !c.note).length;
+  const good = free.filter((c) => c.note?.kind === "footage").length;
+  const work = s.redos.length > 0 || (s.notes ?? []).length > 0 || (room > 0 && unseen + good > 0);
+  return `${work ? "work to do" : "nothing to do"}: redos ${s.redos.length}, new words from him ${(s.notes ?? []).length}, room in Review ${room}, clips nobody looked at ${unseen}, looked at and unused ${good}`;
+}
+
+const one = (v: unknown, max = 160) => {
+  const t = String(v ?? "").replace(/\s+/g, " ").trim();
+  return t.length > max ? `${t.slice(0, max - 1)}…` : t;
+};
+const n = (v: unknown) => (v == null ? "?" : Number(v).toLocaleString("en-US"));
+const secs = (v: unknown) => (v == null ? "?s" : `${Math.round(Number(v) * 10) / 10}s`);
+
+function redo(r: Any): string[] {
+  const e = r.previous?.edl as Any | null;
+  const out = [`- ${r.redoId} ${r.template}/${r.videoType}, sent ${String(r.requestedAt).slice(0, 16)}Z${r.lastError ? ` (last try failed: ${one(r.lastError)})` : ""}`];
+  if (r.chips?.length) out.push(`    tapped: ${r.chips.join(", ")}`);
+  out.push(`    his words: ${r.feedback ? String(r.feedback).trim() : "(none: just a fresh version)"}`);
+  out.push(`    was: title "${one(r.previous?.title, 100)}" · caption "${one(r.previous?.caption, 300)}"`);
+  if (e) {
+    out.push(`    cuts: ${e.clips.map((c: Any) => `${c.mediaId} ${c.inS}-${c.outS}${c.speed !== 1 ? ` x${c.speed}` : ""}`).join(" | ")}`);
+    for (const t of e.texts ?? []) out.push(`    text: "${one(t.text, 90)}" ${t.startS}-${t.endS} y=${t.y ?? t.position} ${t.font ?? "classic"}${t.size ? ` ${t.size}` : ""}`);
+    if (e.sound) out.push(`    sound: ${e.sound.soundId} from ${e.sound.offsetS ?? 0}s at ${e.sound.volume}, own sound ${e.originalVolume}`);
+    if (e.captions) out.push(`    word-by-word captions: ${e.captions.words.length} words`);
+  }
+  return out;
+}
+
+export function formatState(s: Any): string {
+  const L: string[] = [];
+  const part = (title: string, lines: string[]) => {
+    if (lines.length) L.push("", `## ${title}`, ...lines);
+  };
+  L.push(`queue: ${s.queue.review} in Review, ${s.queue.ready} ready, ${s.queue.scheduledVideos} scheduled${s.queue.lastScheduledFor ? ` (last ${String(s.queue.lastScheduledFor).slice(0, 10)})` : ""}`);
+  if (s.phone) L.push(`phone: ${!s.phone.ready ? "notifications aren't set up on the server" : s.phone.devices ? `${s.phone.devices} device(s) signed up` : "no device signed up"}${s.phone.last ? ` · ${s.phone.last}` : ""}`);
+  part("Rules (his taste, follow every one)", (s.rules ?? []).map((r: Any) => `- [${r.id}] ${r.scope}: ${r.text}`));
+  part("Also learned before Claude edited", (s.learnedBefore ?? []).map((t: string) => `- ${t}`));
+  part("He took these off the list (never add them again)", (s.rulesRemoved ?? []).map((t: string) => `- ${t}`));
+  part("New words from him (do what they say, then sort them into rules)", (s.notes ?? []).map((x: Any) => `- [${x.id}] ${x.kind}${x.about ? ` "${one(x.about, 60)}"` : ""}${x.videoType ? ` ${x.videoType}` : ""}: ${String(x.text).trim()}`));
+  part("Redos to do first", (s.redos ?? []).flatMap(redo));
+  const by = new Map<string, Any[]>();
+  for (const x of s.style ?? []) by.set(x.format, [...(by.get(x.format) ?? []), x]);
+  part("Style sources (his own finished videos count most)", [...by].flatMap(([format, list]) => [`${format}:`, ...list.map((x) => `- ${x.id} ${x.mine ? "HIS" : "example"} ${secs(x.durationS)} ${x.text ?? "(not looked at yet)"}`)]));
+  if (s.performance) {
+    const p = s.performance as Any;
+    part(`What worked on his accounts (last ${p.days} days)`, [
+      ...p.findings.map((f: string) => `- ${f}`),
+      ...p.platforms.flatMap((pl: Any) => [
+        `${pl.platform}: ${pl.posts} posts, middle one ${n(pl.medianViews)} views. Best:`,
+        ...pl.best.map((b: Any) => `- ${n(b.views)} views${b.timesMedian ? ` (${b.timesMedian}x)` : ""} ${secs(b.durationS)} ${b.day} "${one(b.hook, 80)}"${b.engagementPct != null ? ` ${b.engagementPct}% engaged` : ""}${b.saves ? ` ${n(b.saves)} saves` : ""}${b.shares ? ` ${n(b.shares)} shares` : ""}${b.mediaId ? ` video ${b.mediaId}` : ""}`),
+      ]),
+    ]);
+  }
+  part(
+    "Earlier edits, newest first",
+    (s.recent ?? []).map((e: Any) => {
+      const results = (e.results ?? []).map((r: Any) => `${r.platform} ${n(r.views)} views`).join(", ");
+      return `- ${e.outcome === "waiting" ? e.id : e.id.slice(0, 8)} ${e.template}${e.version ? ` ${e.version}` : ""} ${e.outcome ?? e.status} "${one(e.title, 70)}"${e.soundId ? ` sound ${e.soundId.slice(0, 8)}` : ""}${results ? ` · ${results}` : ""}${e.discardedBecause ? ` · discarded because: ${one(e.discardedBecause, 400)}` : ""}${e.error ? ` · ${one(e.error)}` : ""}`;
+    }),
+  );
+  part("Who made the videos so far", (s.editors ?? []).map((e: Any) => `- ${e.by}: ${e.made} made, ${e.posted} posted, ${e.discarded} discarded or replaced${e.last ? `, last ${String(e.last).slice(0, 10)}` : ""}`));
+  if (s.gymSplit) part("Gym split", [JSON.stringify(s.gymSplit)]);
+  part("Captions used lately (don't repeat them)", (s.recentCaptions ?? []).map((c: string) => `- ${one(c, 110)}`));
+  return L.join("\n");
+}

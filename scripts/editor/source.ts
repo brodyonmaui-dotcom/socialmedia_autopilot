@@ -50,13 +50,14 @@ export async function remoteSize(url: string): Promise<number> {
   return Number(total);
 }
 
-/** Runs a program without blocking; links never reach an error message. */
-export function sh(cmd: string, args: string[]): Promise<string> {
+/** Runs a program without blocking; links never reach an error message. `stderr`: ffmpeg's measurements come out there. */
+export function sh(cmd: string, args: string[], o: { stderr?: boolean } = {}): Promise<string> {
   return new Promise((resolve, reject) => {
     const p = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"] });
     const out: Buffer[] = [];
     let err = "";
-    p.stdout.on("data", (b: Buffer) => out.push(b));
+    if (o.stderr) p.stderr.on("data", (b: Buffer) => out.push(b));
+    else p.stdout.on("data", (b: Buffer) => out.push(b));
     p.stderr.on("data", (b) => (err = (err + b).slice(-4000)));
     p.on("error", reject);
     p.on("close", (code) => {

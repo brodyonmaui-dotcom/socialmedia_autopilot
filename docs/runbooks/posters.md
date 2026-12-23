@@ -1,6 +1,6 @@
 # Poster frames (thumbnails)
 
-Code: `packages/media/src/poster.ts`. (The laptop `pnpm ingest` / `ingest:ready` / `ingest:posters` commands were removed in S1.5; the worker makes posters for browser uploads and Studio exports.)
+Code: `packages/media/src/poster.ts`. (The laptop `pnpm ingest` / `ingest:ready` / `ingest:posters` commands were removed in S1.5; the worker makes posters for browser uploads, which finished edits also come in through.)
 Web: `GET /app/media/poster/<mediaId>` (session-guarded, same origin; R2 is never exposed to the browser).
 
 ## What it does

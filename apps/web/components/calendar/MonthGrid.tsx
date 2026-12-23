@@ -1,14 +1,8 @@
 import Link from "next/link";
-import { clock12FromHHMM, type Platform } from "@autopilot/core";
+import { clock12FromHHMM } from "@autopilot/core";
 import { WEEKDAYS, type DayCell, type Entry } from "../../lib/calendar/model.js";
 import { cx, FOCUS, PLATFORM_NAME, PlatformLogo } from "../ui/index.js";
 
-const SERIES_DOT: Record<Platform, string> = {
-  instagram: "bg-ds-series-instagram",
-  youtube: "bg-ds-series-youtube",
-  tiktok: "bg-ds-series-tiktok",
-  snapchat: "bg-ds-series-snapchat",
-};
 const STATUS_DOT: Record<Entry["status"], string> = {
   "needs-you": "bg-ds-accent",
   attention: "bg-ds-warn",
@@ -19,17 +13,23 @@ const STATUS_DOT: Record<Entry["status"], string> = {
 
 function cellLabel(c: DayCell): string {
   const n = c.count;
-  return `${c.day}${c.isToday ? ", today" : ""}: ${n === 0 ? "nothing scheduled" : n === 1 ? "1 post" : `${n} posts`}${c.needsYou ? ", something needs you" : ""}`;
+  const where = c.platforms.map((p) => PLATFORM_NAME[p]).join(", ");
+  return `${c.day}${c.isToday ? ", today" : ""}: ${n === 0 ? "nothing scheduled" : `${n === 1 ? "1 post" : `${n} posts`} (${where})`}${c.needsYou ? ", something needs you" : ""}`;
 }
 
-/** One entry as a one-line pill (desktop cells): status dot, first platform glyph, time, title. */
+/** One video in a desktop cell: status dot, first time and the logo of EVERY platform it goes to; its title below. */
 function Pill({ e, dim }: { e: Entry; dim: boolean }) {
-  const first = e.platforms[0]!;
   return (
-    <li className={cx("flex min-w-0 items-center gap-1 rounded-ds-xs bg-ds-raised px-1.5 py-[3px] text-[12px] leading-tight text-ds-text", dim && "opacity-50")}>
-      <span aria-hidden="true" className={cx("size-1.5 shrink-0 rounded-full", STATUS_DOT[e.status])} />
-      <PlatformLogo platform={first.platform} size={12} className="shrink-0" />
-      {e.firstTime ? <span className="ds-num shrink-0 text-ds-muted">{clock12FromHHMM(e.firstTime)}</span> : null}
+    <li className={cx("flex min-w-0 flex-col gap-0.5 rounded-ds-xs bg-ds-raised px-1.5 py-1 text-[12px] leading-tight text-ds-text", dim && "opacity-50")}>
+      <span className="flex min-w-0 items-center gap-1">
+        <span className={cx("size-1.5 shrink-0 rounded-full", STATUS_DOT[e.status])} />
+        {e.firstTime ? <span className="ds-num shrink-0 text-ds-muted">{clock12FromHHMM(e.firstTime)}</span> : null}
+        <span className="ml-auto flex shrink-0 gap-1">
+          {[...new Set(e.platforms.map((p) => p.platform))].map((p) => (
+            <PlatformLogo key={p} platform={p} size={12} />
+          ))}
+        </span>
+      </span>
       <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">{e.title}</span>
     </li>
   );
@@ -37,8 +37,8 @@ function Pill({ e, dim }: { e: Entry; dim: boolean }) {
 
 /**
  * The month view: a 7-column grid of day cells inside one card; cells are split only by the card's own
- * hairlines. Desktop: day number + up to three one-line entries, then "+N more". Phone: the number, up to
- * four platform dots and a count. Every cell links to its Day Dialog. Outside-month days are muted, today
+ * hairlines. Desktop: day number + up to three videos (time, every platform's logo, title), then "+N more".
+ * Phone: the number, the day's platform logos and a count. Every cell links to its Day Dialog. Outside-month days are muted, today
  * has an ink ring, a day needing him has an accent dot. `draftsOnly` (`?status=draft`) fades the rest.
  */
 export function MonthGrid({ weeks, hrefFor, draftsOnly = false, label }: { weeks: DayCell[][]; hrefFor: (day: string) => string; draftsOnly?: boolean; label: string }) {
@@ -83,18 +83,18 @@ export function MonthGrid({ weeks, hrefFor, draftsOnly = false, label }: { weeks
                   </span>
                   {c.needsYou ? <span aria-hidden="true" className="hidden size-1.5 rounded-full bg-ds-accent lg:inline-block" /> : null}
                 </span>
-                {/* Phone: dots + count */}
+                {/* Phone: logos + count */}
                 {c.count > 0 ? (
                   <span aria-hidden="true" className={cx("flex flex-col items-center gap-0.5 lg:hidden", faded && "opacity-50")}>
-                    <span className="flex gap-0.5">
-                      {c.dots.map((p) => (
-                        <span key={p} className={cx("size-1.5 rounded-full", SERIES_DOT[p])} title={PLATFORM_NAME[p]} />
+                    <span className="flex flex-wrap justify-center gap-0.5 text-ds-text">
+                      {c.platforms.map((p) => (
+                        <PlatformLogo key={p} platform={p} size={12} />
                       ))}
                     </span>
                     <span className={cx("ds-num text-[11px] leading-none", c.needsYou ? "font-bold text-ds-accent-fg" : "text-ds-muted")}>{c.count}</span>
                   </span>
                 ) : null}
-                {/* Desktop: up to three entries, then +N more */}
+                {/* Desktop: up to three videos, then +N more */}
                 {shown.length ? (
                   <ul aria-hidden="true" className="hidden min-w-0 flex-col gap-1 lg:flex">
                     {shown.map((e) => (

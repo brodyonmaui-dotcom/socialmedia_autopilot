@@ -8,8 +8,10 @@ import { creatorZone } from "../lib/calendar/load.js";
 import { loadInboxGroups } from "../lib/inbox/groups.js";
 import { getPool } from "../lib/db.js";
 import { relativeTime } from "../lib/engagement/queries.js";
+import { serverPushKey } from "../lib/push/status.js";
 import { activeState, badgeOf, inboxBadge, sidebarNav, type FrameCounts } from "./app-nav.js";
 import { loadFrameCounts } from "./frame-counts.js";
+import { PushKeeper } from "./notifications/PushKeeper.js";
 import { AppShell, type NotificationItem } from "./ui/index.js";
 import { getTheme } from "./ui/theme-server.js";
 
@@ -78,6 +80,7 @@ export async function AppFrame({
   const live = liveRows(groups);
   const nav = sidebarNav(c);
   const state = activeState(nav, active);
+  const pushKey = serverPushKey();
   return (
     <AppShell
       theme={theme}
@@ -90,6 +93,7 @@ export async function AppFrame({
       ackAction={acknowledgeAction}
       logoutAction={logoutAction}
     >
+      {pushKey ? <PushKeeper vapidPublicKey={pushKey} /> : null}
       {children}
     </AppShell>
   );

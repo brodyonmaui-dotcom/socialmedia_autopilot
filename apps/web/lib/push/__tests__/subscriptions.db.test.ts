@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { countActiveSubscriptions, requestTestPush, revokeSubscription, saveSubscription } from "../subscriptions.js";
+import { countActiveSubscriptions, isActiveSubscription, requestTestPush, revokeSubscription, saveSubscription } from "../subscriptions.js";
 
 /**
  * Real dev DB (DATABASE_URL). Everything runs inside one transaction that is rolled back, so no
@@ -47,7 +47,9 @@ describe.skipIf(!url)("push subscriptions (db)", () => {
     expect((await row())[0].label).toBe("iPhone");
     expect(await countActiveSubscriptions(db)).toBe(before + 1);
 
+    expect(await isActiveSubscription(db, endpoint)).toBe(true);
     await revokeSubscription(db, endpoint);
+    expect(await isActiveSubscription(db, endpoint)).toBe(false); // even while another device is still on
     expect((await row())[0].revoked_at).not.toBeNull();
     expect(await countActiveSubscriptions(db)).toBe(before);
 

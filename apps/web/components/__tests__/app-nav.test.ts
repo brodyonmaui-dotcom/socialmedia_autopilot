@@ -5,7 +5,7 @@ import { FRAME_COUNT_SQL } from "../frame-counts.js";
 describe("sidebarNav", () => {
   it("is the v3 sidebar in order with basePath-free hrefs", () => {
     const nav = sidebarNav();
-    expect(nav.map((n) => n.label)).toEqual(["Home", "Calendar", "Inbox", "Research", "Library", "Review", "Studio", "Platforms", "Settings"]);
+    expect(nav.map((n) => n.label)).toEqual(["Home", "Calendar", "Inbox", "Research", "Library", "Review", "Edit styles", "Platforms", "Settings"]);
     const hrefs = nav.flatMap((n) => [n.href, ...(n.children ?? []).map((c) => c.href)]);
     for (const h of hrefs) expect(h.startsWith("/app")).toBe(false);
     expect(nav.find((n) => n.id === "library")!.children!.map((c) => c.href)).toEqual(["/library", "/library/sort", "/library/upload"]);
@@ -15,7 +15,7 @@ describe("sidebarNav", () => {
       "/platforms/tiktok",
       "/platforms/snapchat",
     ]);
-    expect(nav.find((n) => n.id === "studio")).toMatchObject({ href: "/studio", icon: "film" });
+    expect(nav.find((n) => n.id === "styles")).toMatchObject({ href: "/styles", icon: "film" });
     expect(nav.every((n) => n.badge === undefined)).toBe(true);
   });
 
@@ -32,12 +32,13 @@ describe("sidebarNav", () => {
     expect(b.home).toBeUndefined();
   });
 
-  it("Review shows the count of edits waiting; Edit styles hangs under Studio", () => {
+  it("Review shows the count of edits waiting; Sounds hangs under Edit styles", () => {
     const nav = sidebarNav({ review: 3 });
     expect(nav.find((n) => n.id === "review")).toMatchObject({ href: "/review", badge: 3 });
     expect(sidebarNav({ review: 0 }).find((n) => n.id === "review")!.badge).toBeUndefined();
-    expect(nav.find((n) => n.id === "studio")!.children!.map((c) => c.href)).toEqual(["/studio", "/styles"]);
-    expect(activeState(nav, "styles")).toEqual({ entryId: "studio", linkHref: "/styles", openGroups: ["studio"] });
+    expect(nav.find((n) => n.id === "styles")!.children!.map((c) => c.href)).toEqual(["/styles", "/sounds"]);
+    expect(activeState(nav, "styles")).toEqual({ entryId: "styles", linkHref: "/styles", openGroups: ["styles"] });
+    expect(activeState(nav, "sounds")).toEqual({ entryId: "styles", linkHref: "/sounds", openGroups: ["styles"] });
   });
 });
 

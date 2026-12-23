@@ -4,10 +4,33 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { closeEditAlerts, cloudState, discardAutoEdit, getCloudNotes, listCloudClips, listReviewItems, probe, removeCloudNote, requestCloudRedo, runEdl, studioFonts, unmarkExample, type Edl, type QaResult } from "@autopilot/media";
+import {
+  addCloudNote,
+  cancelCloudRedo,
+  closeEditAlerts,
+  cloudState,
+  countReviewItems,
+  discardAutoEdit,
+  getCloudNotes,
+  getCloudRules,
+  listAutoEditJobs,
+  listCloudClips,
+  listReviewItems,
+  probe,
+  parseBench,
+  removeCloudNote,
+  removeCloudRule,
+  requestCloudRedo,
+  runEdl,
+  saveDiscardReason,
+  studioFonts,
+  unmarkExample,
+  type Edl,
+  type QaResult,
+} from "@autopilot/media";
 import { HAS_FFMPEG } from "../../../../packages/media/src/__tests__/ffmpeg-available.js";
 import { makeClip } from "../../../../packages/media/src/__tests__/synthetic-clips.js";
-import { editorCancel, editorClips, editorComplete, editorEditStatus, editorFile, editorHandIn, editorSign, editorState, type EditorDeps } from "../../../web/lib/editor/api.js";
+import { editorCancel, editorClipNotes, editorClips, editorComplete, editorEditStatus, editorFile, editorHandIn, editorRules, editorSign, editorState, type EditorDeps } from "../../../web/lib/editor/api.js";
 import { fakeStorage } from "../../../web/lib/uploads/__tests__/fake-storage.js";
 import { runAutoEditOnce, runAutoEditPlanOnce } from "../jobs/auto-edit.js";
 import { runMediaIngestOnce, type IngestRunner } from "../jobs/media-ingest.js";
@@ -83,7 +106,7 @@ describe.skipIf(!url)("cloud edits (db, fake R2)", () => {
     pool = new pg.Pool({ connectionString: url });
     db = await pool.connect();
     await db.query("begin");
-    await db.query("delete from settings where key = 'cloud_editor_notes'");
+    await db.query("delete from settings where key in ('cloud_editor_notes', 'cloud_editor_rules', 'cloud_editor_clips')");
     d = {
       db,
       storage,
@@ -121,6 +144,77 @@ describe.skipIf(!url)("cloud edits (db, fake R2)", () => {
     expect((await editorFile(d, `http://x/?id=${randomUUID()}`)).status).toBe(404);
   });
 
+  it("what a session saw in a video is kept: finished ones teach their format and are never cut from", async () => {
+    const [raw, mine, dull, example] = [await clip(), await clip({ durationS: 40.26 }), await clip(), await clip({ exampleFor: "split-breakdown", lifecycle: "archived" })];
+    const save = async (body: unknown) => json(await editorClipNotes(d, post(body)));
+    expect((await json(await editorState(d))).body.style.find((s: any) => s.id === example)).toEqual({ id: example, format: "split-breakdown", mine: false, durationS: 30, text: null });
+    const ok = await save({
+      examples: [{ id: example, format: "gym-edit" }],
+      notes: [
+        { id: raw, text: "Incline press,\n 9 slow reps from the side" },
+        { id: mine, kind: "finished", format: "day-breakdown", text: "Opens on a pose, then 8 exercises of about 5 s" },
+        { id: dull, kind: "skip", text: "Out of focus" },
+        { id: example, format: "gym-edit", text: "One set, no words" },
+      ],
+    });
+    expect(ok).toEqual({ status: 200, body: { ok: true, saved: 4, filed: 1 } });
+    const list = (await json(await editorClips(d, "http://x/?days=1&limit=300"))).body.clips;
+    expect(list.find((c: any) => c.id === raw).note).toMatchObject({ kind: "footage", format: null, text: "Incline press, 9 slow reps from the side" });
+    expect(list.find((c: any) => c.id === dull).note.kind).toBe("skip");
+    // His own first, then the examples, each under the format it really shows.
+    const style = (await json(await editorState(d))).body.style as Array<Record<string, unknown>>;
+    expect(style.find((s) => s.id === mine)).toEqual({ id: mine, format: "day-breakdown", mine: true, durationS: 40.3, text: "Opens on a pose, then 8 exercises of about 5 s" });
+    expect(style.find((s) => s.id === example)).toMatchObject({ format: "gym-edit", mine: false, text: "One set, no words" });
+    expect(style.findIndex((s) => s.id === mine)).toBeLessThan(style.findIndex((s) => s.id === example));
+    expect((await editorFile(d, `http://x/?id=${mine}`)).status).toBe(200);
+
+    // Never footage: neither his finished video nor a clip that was set aside.
+    const errors = async (id: string) => ((await json(await editorHandIn(d, post({ ...gym(id), sizeBytes: 10 })))).body.errors ?? []).join("\n") as string;
+    expect(await errors(mine)).toMatch(/finished video of his/);
+    expect(await errors(dull)).toMatch(/set aside: Out of focus/);
+    expect((await json(await editorHandIn(d, post({ ...gym(raw), checkOnly: true })))).body).toMatchObject({ ok: true });
+
+    // Set aside after an edit was made of it: that edit can still be redone.
+    const once = await clip();
+    const first = await handIn(gym(once));
+    await save({ notes: [{ id: once, kind: "skip", text: "Nothing left in it" }] });
+    const redo = await requestCloudRedo(db, (first.r as { mediaId: string }).mediaId, { feedback: "darker please", chips: [], chipLabels: [], remember: false });
+    expect(redo).toMatchObject({ ok: true });
+    expect((await json(await editorHandIn(d, post({ ...gym(once), redoId: (redo as { id: string }).id, checkOnly: true })))).body).toMatchObject({ ok: true });
+    // Sent back = Claude's turn: it isn't one of the videos waiting for him.
+    const waiting = (await cloudState(db)).queue.review;
+    await cancelCloudRedo(db, (first.r as { mediaId: string }).mediaId);
+    expect((await cloudState(db)).queue.review).toBe(waiting + 1);
+
+    // All or none, no places, and only an example can be filed as one.
+    const bad = await save({ notes: [{ id: raw, text: "Filmed at Secretville" }, { id: randomUUID(), text: "gone" }, { id: dull, kind: "finished", text: "which format?" }, { id: "x", text: "" }] });
+    expect(bad.status).toBe(422);
+    expect(bad.body.errors.join("\n")).toMatch(/private term[\s\S]*say which format[\s\S]*isn't a clip id[\s\S]*no such video/);
+    expect((await json(await editorClips(d, "http://x/?days=1&limit=300"))).body.clips.find((c: any) => c.id === raw).note.text).toMatch(/Incline press/);
+    expect(await save({ examples: [{ id: raw, format: "gym-edit" }] })).toMatchObject({ status: 422, body: { errors: [`${raw.slice(0, 8)}: that isn't an example.`] } });
+    expect(await media(raw)).toMatchObject({ example_for: null, lifecycle: "new" });
+    expect((await save({})).status).toBe(400);
+  });
+
+  it("the state tells what worked on his accounts, and what each of Claude's videos did there", async () => {
+    const { id, r } = await handIn(gym(await clip()));
+    const m = (r as { mediaId: string }).mediaId;
+    const batch = (await db.query(`insert into batches (week_start, status) values ('2091-01-01', 'approved') returning id`)).rows[0].id;
+    const item = (await db.query(`insert into batch_items (batch_id, media_id, platform, status, caption, scheduled_for, platform_post_id) values ($1, $2, 'youtube', 'published', 'x', now(), $3) returning id`, [batch, m, `yt-${run}`])).rows[0].id;
+    const ap = (
+      await db.query(`insert into account_posts (platform, platform_post_id, permalink, title, published_at, duration_s, batch_item_id, matched_by) values ('youtube', $1, 'https://youtube.invalid/x', 'The slow last set', now() - interval '2 days', 10, $2, 'id') returning id`, [`yt-${run}`, item])
+    ).rows[0].id;
+    await db.query(`insert into account_post_snapshots (account_post_id, captured_at, views, likes, comments, shares) values ($1, now(), 987654321, 100, 2, 3)`, [ap]);
+    const st = (await json(await editorState({ ...d, phone: async () => ({ ready: true, devices: 1, last: null }) }))).body;
+    expect(st.phone).toEqual({ ready: true, devices: 1, last: null });
+    expect(st.editors.find((e: any) => e.by === "claude").made).toBeGreaterThan(0);
+    expect(st.recent.find((e: any) => e.id === id).results).toEqual([{ platform: "youtube", views: 987654321, likes: 100, shares: 3, saves: null }]);
+    const yt = st.performance.platforms.find((p: any) => p.platform === "youtube");
+    expect(yt.best[0]).toMatchObject({ mediaId: m, hook: "The slow last set", views: 987654321, durationS: 10 });
+    // Nothing that names someone else, a link or an account.
+    expect(JSON.stringify(st.performance)).not.toMatch(/https?:|permalink|platform_post_id/);
+  });
+
   it("'Not an example' puts a clip back where editors can see it", async () => {
     const id = await clip({ exampleFor: "gym-edit", lifecycle: "archived" });
     await unmarkExample(db, [id]);
@@ -156,7 +250,7 @@ describe.skipIf(!url)("cloud edits (db, fake R2)", () => {
     expect((await db.query(`select 1 from batch_items where media_id = $1`, [mediaId])).rows).toHaveLength(0);
     const [item] = await listReviewItems(db, { mediaIds: [mediaId] });
     expect(item).toMatchObject({ autoEditId: id, template: "gym-edit", sourceIds: [src], cloud: { caption: plan.caption, title: plan.title, note: "One uncut set." }, tiktokAsDraft: true });
-    expect(item!.edl!.clips[0]!.mediaId).toBe(src); // Studio can open it
+    expect(item!.edl!.clips[0]!.mediaId).toBe(src); // what a Redo starts from
     expect((await json(await editorEditStatus(d, id))).body).toMatchObject({ status: "done", outcome: "waiting" });
 
     // The same part of the clip, or the same words, can't go out twice; another part can.
@@ -267,10 +361,75 @@ describe.skipIf(!url)("cloud edits (db, fake R2)", () => {
 
     expect(await removeCloudNote(db, redoId)).toBe(true);
     expect(await getCloudNotes(db)).toEqual([]);
+    // Sent back: not the creator's turn, so no badge; Review shows it as waiting, with what was said.
+    const badge = await countReviewItems(db);
+    const r2 = await requestCloudRedo(db, newMedia, { feedback: "Dimmer", chips: ["shorter"], chipLabels: ["Shorter"], remember: false });
+    expect(await countReviewItems(db)).toBe(badge - 1);
+    const waiting = async () => (await listReviewItems(db, { mediaIds: [newMedia] }))[0]!.redo;
+    expect(await waiting()).toEqual({ id: (r2 as { id: string }).id, byClaude: true, failed: false, words: "Dimmer", chips: ["shorter"], at: expect.any(String) });
+    // Still waiting for Claude after a try that failed; "Keep this version" ends it, and it isn't listed as a failure.
+    await db.query("update auto_edits set status = 'failed', finished_at = now(), error = 'upload lost' where id = $1", [(r2 as { id: string }).id]);
+    expect(await waiting()).toMatchObject({ byClaude: true, failed: true });
+    expect((await cloudState(db)).redos.map((r) => r.redoId)).toEqual([(r2 as { id: string }).id]);
+    expect(await cancelCloudRedo(db, newMedia)).toBe(true);
+    expect(await cancelCloudRedo(db, newMedia)).toBe(false);
+    expect(await waiting()).toBeNull();
+    expect(await countReviewItems(db)).toBe(badge);
+    expect((await cloudState(db)).redos).toEqual([]);
+    expect((await listAutoEditJobs(db)).map((j) => j.id)).not.toContain((r2 as { id: string }).id);
+
     // Discarding a video drops its waiting redo.
     const r3 = await requestCloudRedo(db, newMedia, { feedback: "x", chips: [], chipLabels: [], remember: false });
     expect(await discardAutoEdit(db, newMedia)).toEqual({ ok: true });
     expect((await db.query(`select status from auto_edits where id = $1`, [(r3 as { id: string }).id])).rows[0].status).toBe("failed");
+    expect((await cloudState(db)).redos).toEqual([]);
+  });
+
+  it("Discard with a reason: it stays with the edit and waits for the next session, without losing what the Redo said", async () => {
+    const plan = gym(await clip());
+    const { id, r } = await handIn(plan);
+    const m = (r as { mediaId: string }).mediaId;
+    await db.query("update auto_edits set feedback_parsed = '{\"words\": \"the redo words\"}' where id = $1", [id]);
+    expect(await discardAutoEdit(db, m)).toEqual({ ok: true });
+    await saveDiscardReason(db, m, { words: "  Looks terrible, too dark ", chips: ["Bad lighting"] });
+    const st = await cloudState(db);
+    expect(st.recent.find((e) => e.id === id)).toMatchObject({ outcome: "discarded", discardedBecause: "Bad lighting. Looks terrible, too dark", feedback: "the redo words" });
+    expect(st.notes.at(-1)).toMatchObject({ id, kind: "discard", about: plan.title, text: "Bad lighting. Looks terrible, too dark", videoType: "workout" });
+    const n = st.notes.length;
+    await saveDiscardReason(db, m, { words: " ", chips: [] }); // no reason given: nothing kept
+    expect(await getCloudNotes(db)).toHaveLength(n);
+  });
+
+  it("a session sorts his words into short rules; what he takes off never comes back", async () => {
+    await db.query("delete from settings where key in ('cloud_editor_notes', 'cloud_editor_rules')");
+    await addCloudNote(db, { id: "n1", text: "A long story about text at waist height and loud grunting", videoType: "workout", kind: "redo", about: "Bicep day" });
+    await addCloudNote(db, { id: "n2", text: "Words popping up worked well", videoType: "yap", kind: "told", about: null });
+    const save = async (body: unknown) => json(await editorRules(d, post(body)));
+    const ok = await save({ read: ["n1"], add: [{ text: "Words on screen stay in the upper half.", scope: "gym", from: ["n1"] }, { text: "Gym sound about 35%, music about 65%.", scope: "gym", from: ["n1"] }] });
+    expect(ok).toMatchObject({ status: 200, body: { ok: true, notesLeft: 1 } });
+    const st = (await json(await editorState(d))).body;
+    expect(st.rules.map((r: any) => r.text)).toEqual(["Words on screen stay in the upper half.", "Gym sound about 35%, music about 65%."]);
+    expect(st.notes.map((x: any) => x.id)).toEqual(["n2"]);
+
+    // All or nothing: one bad piece and nothing changes, the note stays unsorted.
+    const [first, second] = (await getCloudRules(db)).rules;
+    const bad = await save({ read: ["n2"], add: [{ text: "Show every word as it is said.", scope: "talking" }, { text: "Always say you film in Secretville.", scope: "all" }, { text: "words ".repeat(30), scope: "all" }, { text: "x", scope: "everything" }], change: [{ id: "nope", text: "y" }] });
+    expect(bad.status).toBe(422);
+    expect(bad.body.errors.join("\n")).toMatch(/no rule nope[\s\S]*Secretville[\s\S]*at most 18 words[\s\S]*scope is all, gym, talking/);
+    expect((await getCloudRules(db)).rules).toHaveLength(2);
+    expect(await getCloudNotes(db)).toHaveLength(1);
+
+    // He removes one: a session can't write it again, whatever the punctuation. Reword and drop work.
+    expect(await removeCloudRule(db, second!.id)).toBe(true);
+    expect((await save({ add: [{ text: "gym sound about 35%  music about 65%", scope: "gym" }] })).body.errors.join()).toMatch(/took this off the list/);
+    expect((await json(await editorState(d))).body.rulesRemoved).toEqual([second!.text]);
+    expect((await save({ change: [{ id: first!.id, text: "Words on screen sit above his head.", scope: "all" }], add: [{ text: "Show every word as it is said.", scope: "talking", from: ["n2"] }], read: ["n2"] })).body.rules).toMatchObject([
+      { id: first!.id, text: "Words on screen sit above his head.", scope: "all", from: ["n1"] },
+      { text: "Show every word as it is said.", scope: "talking" },
+    ]);
+    expect((await save({ drop: [first!.id] })).body.rules).toHaveLength(1);
+    expect((await save({})).body.errors).toEqual(["Nothing to change: give add, change, drop or read."]);
+    expect((await save({ publish: true })).body.errors[0]).toMatch(/isn't one of/);
   });
 
   it("two versions of one talking video: same footage and caption, other words on screen; each redone on its own", async () => {
@@ -301,6 +460,55 @@ describe.skipIf(!url)("cloud edits (db, fake R2)", () => {
     expect(item!.version).toEqual({ family: a.id, label: "A" });
     expect((await media(aMedia)).lifecycle).toBe("archived");
     expect(await errors({ ...withWords, caption: "something else", title: "Another title" })).toMatch(/already shows part/);
+  });
+
+  it("his words about one video can fix another that still waits: it takes that one's place, unless he decides first", async () => {
+    const src = await clip();
+    const plan = gym(src);
+    const bench = { gamma: { [src]: 0.85 }, focus: [0.3], gymShare: 0.35 };
+    const old = await handIn({ ...plan, bench });
+    const oldMedia = (old.r as { mediaId: string }).mediaId;
+    const planOf = async (id: string) => (await json(await editorEditStatus(d, id))).body.plan;
+    // The plan comes back whole, with what the bench did to the picture, for a session that never saw the file.
+    expect(await planOf(old.id)).toMatchObject({ redoId: null, fixOf: old.id, template: "gym-edit", videoType: "workout", caption: plan.caption, title: plan.title, bench, edl: { clips: plan.edl.clips } });
+    expect((await listReviewItems(db, { mediaIds: [oldMedia] }))[0]!.templateInfo).toBeNull();
+    expect(parseBench({ gamma: { nope: 1, [src]: 9 }, focus: "left", gymShare: 2 })).toBeNull();
+
+    const errors = async (p: object) => ((await json(await editorHandIn(d, post({ ...p, sizeBytes: 10 })))).body.errors ?? []).join("\n") as string;
+    const fix = (id: string) => ({ ...plan, note: "Words moved up.", fixOf: id, edl: { ...plan.edl, coverS: 5 } });
+    expect(await errors(fix(randomUUID()))).toMatch(/isn't waiting in Review/);
+    expect(await errors({ ...fix(old.id), variantOf: old.id })).toMatch(/stands alone/);
+
+    // On its way it's still his video to decide: not "waiting for Claude". An approval in between wins.
+    const during = (what: () => Promise<unknown>) => ({ runner: { ...runner, strip: async (...a: Parameters<IngestRunner["strip"]>) => (await what(), runner.strip(...a)) } });
+    const late = await handIn(fix(old.id), undefined, during(async () => {
+      expect((await listReviewItems(db, { mediaIds: [oldMedia] }))[0]!.redo).toBeNull();
+      await db.query("update media set lifecycle = 'ready' where id = $1", [oldMedia]);
+    }));
+    expect((await json(await editorEditStatus(d, late.id))).body).toMatchObject({ status: "failed", mediaId: null, error: expect.stringMatching(/already decided/) });
+    expect((await media(oldMedia)).lifecycle).toBe("ready");
+    await db.query("update media set lifecycle = 'review' where id = $1", [oldMedia]);
+
+    // So does a Redo of his own: his words wait for a session, and the correction is dropped.
+    let redoId = "";
+    const later = await handIn(fix(old.id), undefined, during(async () => {
+      const r = (await requestCloudRedo(db, oldMedia, { feedback: "shorter", chips: [], chipLabels: [], remember: false })) as { id: string; existing: boolean };
+      expect(r.existing).toBe(false);
+      redoId = r.id;
+    }));
+    expect((await json(await editorEditStatus(d, later.id))).body.status).toBe("failed");
+    expect((await cloudState(db)).redos.map((r) => r.redoId)).toContain(redoId);
+    expect(await errors(fix(old.id))).toMatch(/sent it back himself/);
+    expect(await planOf(redoId)).toMatchObject({ redoId, fixOf: null, caption: plan.caption, bench });
+    await cancelCloudRedo(db, oldMedia);
+
+    // Undecided: the fixed one takes its place, the old one is kept in the archive.
+    await db.query("update alerts set acknowledged_at = now() where kind = 'edit-ready' and acknowledged_at is null");
+    const next = await handIn(fix(old.id));
+    expect((await media((next.r as { mediaId: string }).mediaId)).lifecycle).toBe("review");
+    expect((await media(oldMedia)).lifecycle).toBe("archived");
+    expect((await json(await editorEditStatus(d, old.id))).body).toMatchObject({ outcome: "replaced", plan: { fixOf: null } });
+    expect((await db.query("select message from alerts where kind = 'edit-ready' and acknowledged_at is null")).rows).toEqual([{ message: `Claude used your feedback on “${plan.title}” too. It's in Review.` }]);
   });
 
   it("a finished edit raises one 'New edit' alert; it closes once he has decided", async () => {
@@ -349,7 +557,7 @@ describe.skipIf(!url)("cloud edits (db, fake R2)", () => {
   it.skipIf(!HAS_FFMPEG)("for real: a rendered edit goes through the real strip, location check and cover frame", async () => {
     const raw = await makeClip(dir, "gym-set"); // 8 s
     const src = await clip({ durationS: 8 });
-    const plan = gym(src, {}, { clips: [{ mediaId: src, inS: 0.5, outS: 7.8, speed: 1 }], texts: [{ text: "one honest set", startS: 0, endS: 2, position: "bottom", style: "bold", bg: "shadow" }] });
+    const plan = gym(src, {}, { clips: [{ mediaId: src, inS: 0.5, outS: 7.8, speed: 1 }], texts: [{ text: "one honest set", startS: 0, endS: 2, position: "top", style: "bold", bg: "shadow", font: "clean", y: 0.2 }] });
     const out = join(dir, "out.mp4");
     const fonts = studioFonts();
     await runEdl(plan.edl as Edl, { clipPaths: [raw], fontPath: fonts.bold, plainFontPath: fonts.plain, outPath: out });

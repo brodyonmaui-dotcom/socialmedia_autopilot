@@ -17,6 +17,14 @@ export function urlBase64ToUint8Array(s: string): Uint8Array<ArrayBuffer> {
   return out;
 }
 
+/** Was this subscription made for the server's current key? A browser that doesn't say counts as yes. */
+export function sameServerKey(made: ArrayBuffer | null | undefined, vapidKey: string): boolean {
+  if (!made) return true;
+  const a = new Uint8Array(made);
+  const b = urlBase64ToUint8Array(vapidKey);
+  return a.length === b.length && a.every((x, i) => x === b[i]);
+}
+
 /** A coarse device label for the subscription list (no model, no version, nothing identifying). */
 export function deviceLabel(ua: string): string {
   if (/iPhone/.test(ua)) return "iPhone";

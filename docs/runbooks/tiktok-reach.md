@@ -5,7 +5,7 @@ Symptom: many TikTok posts end near 20 views while the same content works on Ins
 ## What the app changed (F29)
 - **Posting 2 a day at most** on TikTok by default (was 7). Zernio's own guidance is 1 to 2 a day. Your saved limit in Settings still wins; change it under Settings, Daily posts.
 - **Duet and Stitch are now allowed** (they were off).
-- **Cover frame:** when a clip has a Studio cover time, TikTok uses that frame. Otherwise TikTok's default (1 second).
+- **Cover frame:** when an edit has a cover time, TikTok uses that frame. Otherwise TikTok's default (1 second).
 - **Reach check** on the TikTok page: your last 20 posts with views, the For You share and the post time. A post gets the badge "No For You reach" when under 5 % of its views came from For You, 48 hours or more after posting. When 3 of the last 5 posts have it, a banner suggests the Account check below.
 - The same video can no longer go out twice (lineage and fingerprint guard, deployed 2026-11-28).
 
@@ -25,7 +25,7 @@ Two videos were posted twice (an original and its touch-up copy). TikTok treats 
 3. Do not re-upload deleted videos.
 
 ## Other likely causes (the diagnostic shows them)
-- Raw clips with no hook and template captions. The Studio and auto-edit make each post different.
+- Raw clips with no hook and template captions. Edits make each post different.
 - Posting bursts (section 3 of the diagnostic shows posts per day).
 - Hashtags outside 3 to 5 (section 4).
 

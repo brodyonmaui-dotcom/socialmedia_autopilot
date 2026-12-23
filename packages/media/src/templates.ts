@@ -852,7 +852,7 @@ export function trimDeadAir(durationS: number, silences: ReadonlyArray<{ start: 
 
 const tooLong = (T: number) =>
   new AutoEditPlanError(
-    `This take runs ${Math.floor(T / 60)}:${String(Math.round(T % 60)).padStart(2, "0")}, longer than the 3 minutes Instagram Reels and YouTube Shorts take. Trim it in Studio first.`,
+    `This take runs ${Math.floor(T / 60)}:${String(Math.round(T % 60)).padStart(2, "0")}, longer than the 3 minutes Instagram Reels and YouTube Shorts take. Make it shorter first.`,
   );
 
 export interface TalkingInput {

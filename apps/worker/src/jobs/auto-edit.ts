@@ -4,7 +4,7 @@
 //    sources → motion profiles (cached in media_analysis.summary.motion) → the sound's beats (cached on sounds) →
 //    plan (packages/media autoedit.ts) → runEdl (metadata stripped, location re-checked) → QA → poster + fingerprint
 //    → a media row (role 'final', lifecycle 'review', video_type, derived_from = the first source) + a media_edits
-//    row (kind 'auto', params = the EDL) so Studio can open it and lifecycle sync marks the sources used once posted.
+//    row (kind 'auto', params = the EDL) so a Redo can start from it and lifecycle sync marks the sources used once posted.
 //    Then one "Learn from examples" request, if any. Every ffmpeg step runs under the shared ffmpeg gate.
 //  - `auto-edit-plan` cron (03:30 creator-local): when Review + Ready hold fewer than auto_edit_min_queue videos
 //    (settings, default 4, 0 = off), queues auto-pick requests up to that number. They land in Review.
@@ -851,7 +851,7 @@ async function makeEdit(d: AutoEditDeps, job: Job, failed: (reason: string) => P
         [job.id, m.id, info ? JSON.stringify(info) : null],
       );
       if (done.rows.length !== 1) throw new Error("auto edit no longer running");
-      await raiseEditReady(q, null, job.replaces !== null);
+      await raiseEditReady(q, null, job.replaces ? "redo" : "new");
       if (job.replaces) {
         // Redo: the video it replaces leaves Review (archived, never deleted) now that the new one is there.
         await q.query(

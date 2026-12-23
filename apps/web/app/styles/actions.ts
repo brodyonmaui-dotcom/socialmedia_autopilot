@@ -1,6 +1,8 @@
 "use server";
 
-import { removeCloudNote } from "@autopilot/media/src/cloud-edits.js";
+import { randomUUID } from "node:crypto";
+import { addCloudNote, removeCloudNote, removeCloudRule } from "@autopilot/media/src/cloud-memory.js";
+import { parseFeedbackInput } from "@autopilot/media/src/feedback.js";
 import {
   acceptStyleProposal,
   acceptTemplateProposal,
@@ -326,15 +328,31 @@ export async function acceptTemplateProposalAction(template: string): Promise<Re
   }
 }
 
-/** "What Claude remembers": forget one note. Claude no longer sees it from its next session on. */
-export async function removeClaudeNoteAction(id: string): Promise<Result> {
+/** "What Claude remembers": take one rule (or one note Claude hasn't sorted yet) off. Its next session no longer follows it. */
+export async function forgetClaudeAction(kind: "rule" | "note", id: string): Promise<Result> {
   await requireSession();
   try {
-    const ok = await removeCloudNote(getPool(), String(id ?? "").slice(0, 60));
+    const ok = await (kind === "rule" ? removeCloudRule : removeCloudNote)(getPool(), String(id ?? "").slice(0, 60));
     revalidatePath("/styles");
     return ok ? { ok: true } : { ok: false, error: "That's already gone. Reload the page." };
   } catch (err) {
-    console.error(`styles remove-claude-note failed: ${(err as Error).name}`);
+    console.error(`styles forget-claude failed: ${(err as Error).name}`);
+    return { ok: false, error: FAILED };
+  }
+}
+
+/** "Tell Claude something": words that aren't about one video (what worked, what to do more of). Claude sorts them next session. */
+export async function tellClaudeAction(words: string, type?: string): Promise<Result> {
+  await requireSession();
+  const fb = parseFeedbackInput({ feedback: words });
+  if (!fb.ok) return fb;
+  if (!fb.feedback) return { ok: false, error: "Say or type something first." };
+  try {
+    await addCloudNote(getPool(), { id: randomUUID(), text: fb.feedback, videoType: isStyleType(type) || isTalkingType(type) ? type : null, kind: "told", about: null });
+    revalidatePath("/styles");
+    return { ok: true };
+  } catch (err) {
+    console.error(`styles tell-claude failed: ${(err as Error).name}`);
     return { ok: false, error: FAILED };
   }
 }

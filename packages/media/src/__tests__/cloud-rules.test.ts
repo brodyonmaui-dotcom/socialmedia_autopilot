@@ -1,16 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { checkCloudEdit, readTimeS, type CloudEditPlan } from "../cloud-rules.js";
+import { checkCloudEdit, mentionsWeight, mixVolumes, readTimeS, type CloudEditPlan } from "../cloud-rules.js";
 import type { Edl, EdlText } from "../edl.js";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const text = (t: string, startS: number, endS: number, over: Partial<EdlText> = {}): EdlText => ({ text: t, startS, endS, position: "center", style: "bold", bg: "shadow", ...over });
+const text = (t: string, startS: number, endS: number, over: Partial<EdlText> = {}): EdlText => ({ text: t, startS, endS, position: "center", style: "bold", bg: "shadow", font: "clean", y: 0.3, ...over });
+const said = (t: string, startS: number, endS: number, over: Partial<EdlText> = {}) => text(t, startS, endS, { font: "classic", ...over });
 const edl = (over: Partial<Edl> = {}): Edl => ({ v: 1, fit: "fill", clips: [{ mediaId: id(1), inS: 2, outS: 12, speed: 1 }], texts: [], sound: null, originalVolume: 1, coverS: 2, ...over });
 const day = (over: Partial<Edl> = {}): CloudEditPlan => ({
   template: "day-breakdown",
   videoType: "workout",
   edl: edl({
     clips: [1, 2, 3, 4].map((n) => ({ mediaId: id(n), inS: 0, outS: 6, speed: 1 as const })),
-    texts: [text("Push day", 0, 3), text("Bench press\n4 x 8", 6.2, 11, { y: 0.74 })],
+    texts: [text("Push day", 0, 3), text("Bench press\n4 x 8", 6.2, 11, { y: 0.36 })],
     ...over,
   }),
 });
@@ -50,14 +51,15 @@ describe("checkCloudEdit", () => {
   it("captions: only on talking videos, clear of the buttons and of the other words", () => {
     const words: Array<[string, number, number]> = [["you", 0.2, 0.4], ["obviously", 0.4, 0.9]];
     const talk = (over: Partial<Edl>) => errs({ template: "talking", videoType: "yap", edl: edl({ audio: "voice", captions: { words }, ...over }) });
-    expect(talk({ texts: [text("you can't kill a belief", 0, 3, { y: 0.2 })] })).toBe("");
-    expect(talk({ texts: [text("you can't kill a belief", 0, 3, { y: 0.72 })] })).toMatch(/on top of the captions/);
+    expect(talk({ texts: [said("you can't kill a belief", 0, 3, { y: 0.2 })] })).toBe("");
+    expect(talk({ texts: [said("you can't kill a belief", 0, 3, { y: 0.72 })] })).toMatch(/on top of the captions/);
     expect(talk({ captions: { words, y: 0.85 } })).toMatch(/under the app's buttons/);
     expect(errs(day({ captions: { words } }))).toMatch(/for talking videos/);
   });
   it("one look: his font, white text, no shouting, readable, clear of the buttons, never overlapping", () => {
     const bad = (t: EdlText) => errs(day({ texts: [text("Push day", 0, 3, { y: 0.3 }), t] }));
-    expect(bad(text("Bench", 6, 9, { font: "neon" }))).toMatch(/font is always classic/);
+    expect(bad(text("Bench", 6, 9, { font: "neon" }))).toMatch(/font here is always clean/);
+    expect(bad(text("Bench", 6, 9, { font: undefined }))).toMatch(/font here is always clean/);
     expect(bad(text("Bench", 6, 9, { color: "#FFD60A" }))).toMatch(/white/);
     expect(bad(text("BENCH PRESS", 6, 9))).toMatch(/all-caps/);
     expect(bad(text("New PR!", 6, 9))).toMatch(/exclamation/);
@@ -66,11 +68,37 @@ describe("checkCloudEdit", () => {
     expect(bad(text("Bench", 1, 4, { y: 0.31 }))).toMatch(/overlap/);
     expect(errs(day({ texts: [text("Push day", 2, 5)] }))).toMatch(/title on the first frame/);
   });
-  it("the real sound stays in, music under it, and a cover is picked", () => {
-    const e = errs(day({ originalVolume: 0, sound: { soundId: id(9), offsetS: 0, volume: 1 }, coverS: null }));
+  it("gym videos: words in the upper half, never at waist height; talking videos may go lower", () => {
+    const at = (y: number) => errs(day({ texts: [text("Push day", 0, 3), text("Bench to failure", 6.2, 9, { y })] }));
+    expect(at(0.3)).toBe("");
+    expect(at(0.45)).toBe("");
+    expect(at(0.62)).toMatch(/hangs at waist height.*upper half/);
+    expect(errs({ template: "talking", videoType: "yap", edl: edl({ audio: "voice", texts: [said("say it", 0, 3, { y: 0.7 })] }) })).toBe("");
+  });
+  it("never the weight on the bar; reps, days and years are fine", () => {
+    for (const t of ["Bench, 225", "225 on bench", "100 kg x 5", "45lb plates", "two plates", "3 plates a side", "315 for a double"]) expect(mentionsWeight(t), t).toBe(true);
+    for (const t of ["Bench to failure", "4 x 8", "last two reps", "100 reps", "day 120 of this", "300 days in", "in 2026", "15 min", "12-15 reps", "set 3 of 4", "at 10:30"]) expect(mentionsWeight(t), t).toBe(false);
+    expect(errs(day({ texts: [text("Push day", 0, 3), text("Bench, 225", 6.2, 9)] }))).toMatch(/never the weight/);
+  });
+  it("the real sound stays in; the song leads in a gym video and stays under the voice in a talking one", () => {
+    const song = { soundId: id(9), offsetS: 0, volume: 1 };
+    const e = errs(day({ originalVolume: 0, sound: song, coverS: null }));
     expect(e).toMatch(/Keep the real sound/);
-    expect(e).toMatch(/music is too loud/);
+    expect(e).toMatch(/audio to "gym"/);
     expect(e).toMatch(/cover frame/);
+    expect(errs(day({ originalVolume: 0.15, sound: song, audio: "gym" }))).toBe("");
+    expect(errs({ template: "talking", videoType: "yap", edl: edl({ audio: "voice", sound: { ...song, volume: 0.4 } }) })).toMatch(/music is too loud/);
+  });
+  it("the mix goes by how loud each one really is", () => {
+    const db = (v: { gym: number; song: number }, gym: number, song: number) => song + 20 * Math.log10(v.song) - (gym + 20 * Math.log10(v.gym));
+    for (const [gym, song] of [[-14, -25.5], [-14, -13], [-30, -13], [-14, -14]] as const) {
+      const v = mixVolumes(gym, song);
+      expect(db(v, gym, song)).toBeCloseTo(5.4, 0); // 65 to 35
+      expect(Math.max(v.gym, v.song)).toBe(1);
+    }
+    expect(mixVolumes(-14, -14, 0.4).gym).toBeGreaterThan(mixVolumes(-14, -14, 0.3).gym);
+    expect(mixVolumes(-Infinity, -14)).toEqual({ gym: 0.05, song: 1 }); // a clip without sound
+    expect(mixVolumes(-14, -60).gym).toBe(0.05); // his real sound never leaves
   });
   it("read time grows with the words", () => expect(readTimeS("one two three four")).toBe(1.8));
 });

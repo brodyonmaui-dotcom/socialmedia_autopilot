@@ -50,5 +50,5 @@ Single-creator tool: phone-first dashboard + always-on worker that posts approve
 
 ## Commands
 - `pnpm install` · `pnpm typecheck` · `pnpm test`
-- Cloud editing: `pnpm -s editor state|clips|look|render|submit` (`docs/runbooks/cloud-editor.md`)
+- Cloud editing: `pnpm -s editor todo|state|clips|look|render|submit|notes|rules` (`docs/runbooks/cloud-editor.md`)
 - On the VPS: `./infra/probe.sh <ig|yt|tiktok|ai> [flags]`, `cd infra && docker compose up -d`

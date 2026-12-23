@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cardState, fmtLength, hasBusy, jobChip, jobsSummary, judgeChip, parseApproveInput, pollShouldRefresh, toggleIn, typeName } from "../view.js";
+import { fmtLength, hasBusy, jobChip, jobsSummary, judgeChip, parseApproveInput, pollShouldRefresh, toggleIn, typeName, videoFileName } from "../view.js";
 import { dayLabelOf, editsButtonLabel } from "../make.js";
 
 const fd = (o: Record<string, string[]>) => ({ get: (k: string) => o[k]?.[0] ?? null, getAll: (k: string) => o[k] ?? [] });
@@ -11,6 +11,12 @@ describe("labels", () => {
     expect(fmtLength(null)).toBe("");
     expect(typeName("workout")).toBe("Workout");
     expect(typeName(null)).toBe("Video");
+  });
+  it("a saved video is named after its title", () => {
+    expect(videoFileName("Rows until the lights went out")).toBe("rows-until-the-lights-went-out.mp4");
+    expect(videoFileName("  Leg day… mostly regret!  ")).toBe("leg-day-mostly-regret.mp4");
+    expect(videoFileName("")).toBe("video.mp4");
+    expect(videoFileName("a".repeat(90))).toBe(`${"a".repeat(60)}.mp4`);
   });
   it("make-edits labels", () => {
     expect(editsButtonLabel(0)).toBe("Make edits");
@@ -40,10 +46,6 @@ describe("edit jobs", () => {
     expect(pollShouldRefresh(prev, [{ id: "a", status: "running" }])).toBe(false);
     expect(pollShouldRefresh(prev, [{ id: "a", status: "done" }])).toBe(true);
     expect(pollShouldRefresh(prev, [{ id: "z", status: "done" }])).toBe(false);
-  });
-  it("card state shows a pending redo", () => {
-    expect(cardState(true)?.label).toMatch(/new version/);
-    expect(cardState(false)).toBeNull();
   });
 });
 

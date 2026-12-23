@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { charCount, REDO_CHIPS, REDO_MAX_CHARS, redoNote, toggleChip } from "../redo.js";
+import { discardLabels } from "@autopilot/media/src/feedback.js";
+import { charCount, DISCARD_REASONS, REDO_CHIPS, REDO_MAX_CHARS, redoNote, toggleChip } from "../redo.js";
 
 describe("Redo sheet helpers (F31)", () => {
   it("the eight chips, ≤ 2,000 characters", () => {
@@ -8,8 +9,11 @@ describe("Redo sheet helpers (F31)", () => {
   });
 
   it("toggleChip keeps the sheet's order; charCount shows only once typing starts", () => {
-    expect(toggleChip(["faster"], "reps")).toEqual(["reps", "faster"]);
-    expect(toggleChip(["reps", "faster"], "reps")).toEqual(["faster"]);
+    expect(toggleChip(["faster"], "reps", REDO_CHIPS)).toEqual(["reps", "faster"]);
+    expect(toggleChip(["reps", "faster"], "reps", REDO_CHIPS)).toEqual(["faster"]);
+    expect(toggleChip(["sound"], "lighting", DISCARD_REASONS)).toEqual(["lighting", "sound"]);
+    expect(discardLabels(["sound", "lighting", "made-up"])).toEqual(["Bad lighting", "Wrong sound"]);
+    expect(discardLabels(undefined)).toEqual([]);
     expect(charCount("")).toBeNull();
     expect(charCount("abc")).toBe("3/2000");
   });

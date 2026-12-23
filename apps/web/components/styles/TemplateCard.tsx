@@ -46,7 +46,7 @@ export function TemplateCard({ template, name, options, sounds, learn }: { templ
           <option value="in-app">Add the sound in the app instead</option>
         </Select>
         {choice === "library" ? (
-          <Select label="Which sound" value={soundId} onChange={(e) => setSoundId(e.target.value)} helper={sounds.length ? "Any sound = one of yours per video." : "No sounds yet: add one in Studio."}>
+          <Select label="Which sound" value={soundId} onChange={(e) => setSoundId(e.target.value)} helper={sounds.length ? "Any sound = one of yours per video." : "No sounds yet: add one under Sounds."}>
             <option value="">Any of my sounds</option>
             {sounds.map((s) => (
               <option key={s.id} value={s.id}>

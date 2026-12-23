@@ -165,7 +165,7 @@ describe.skipIf(!url)("auto-edit job (db, fake storage, real ffmpeg when present
     // Review lists it with its hook and EDL; the sources are held (not in the pool).
     const items = await listReviewItems(db, { mediaIds: [r.mediaId] });
     expect(items).toHaveLength(1);
-    expect(items[0]).toMatchObject({ autoEditId: q.id, videoType: "workout", hook: r.edl.texts[0]!.text, musicMode: "library", tiktokAsDraft: false, redoPending: false });
+    expect(items[0]).toMatchObject({ autoEditId: q.id, videoType: "workout", hook: r.edl.texts[0]!.text, musicMode: "library", tiktokAsDraft: false, redo: null });
     expect(await loadAutoEditPool(db, { onlyIds: sources })).toHaveLength(sources.length - a.source_ids.length);
   }, 300_000);
 
@@ -174,7 +174,7 @@ describe.skipIf(!url)("auto-edit job (db, fake storage, real ffmpeg when present
     expect(q.ok).toBe(true);
     if (!q.ok) return;
     expect((await redoAutoEdit(db, resultId)).ok && (await redoAutoEdit(db, resultId) as { id: string }).id).toBe(q.id); // double tap
-    expect((await listReviewItems(db, { mediaIds: [resultId] }))[0]!.redoPending).toBe(true);
+    expect((await listReviewItems(db, { mediaIds: [resultId] }))[0]!.redo).toMatchObject({ byClaude: false, words: null });
     const row = (await db.query(`select origin, replaces, seed from auto_edits where id = $1`, [q.id])).rows[0];
     expect(row).toMatchObject({ origin: "redo" });
     expect(row.seed).not.toBe(1234);

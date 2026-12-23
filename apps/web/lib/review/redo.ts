@@ -3,16 +3,19 @@
  * The chip list comes from packages/media feedback.ts (pure zod, so safe in the browser; auto-edit-store pulls
  * ffmpeg code since F33 and is server-only), so the sheet and the interpretation always agree.
  */
-import { FEEDBACK_CHIPS, FEEDBACK_MAX_CHARS, type FeedbackChipId } from "@autopilot/media/src/feedback.js";
+import { DISCARD_CHIPS, FEEDBACK_CHIPS, FEEDBACK_MAX_CHARS, type DiscardChipId, type FeedbackChipId } from "@autopilot/media/src/feedback.js";
 
 export const REDO_CHIPS: ReadonlyArray<{ id: FeedbackChipId; label: string }> = FEEDBACK_CHIPS;
 export const REDO_MAX_CHARS = FEEDBACK_MAX_CHARS;
 export const REDO_PLACEHOLDER = "For example: show the actual sets, skip me walking to the next machine.";
 
+export const DISCARD_REASONS: ReadonlyArray<{ id: DiscardChipId; label: string }> = DISCARD_CHIPS;
+export const DISCARD_PLACEHOLDER = "For example: the lighting is bad and nothing happens for ten seconds.";
+
 /** Toggles one chip, keeping the sheet's order (pure). */
-export function toggleChip(list: readonly FeedbackChipId[], id: FeedbackChipId): FeedbackChipId[] {
+export function toggleChip<T extends string>(list: readonly T[], id: T, order: ReadonlyArray<{ id: T }>): T[] {
   const on = !list.includes(id);
-  return REDO_CHIPS.map((c) => c.id).filter((c) => (c === id ? on : list.includes(c)));
+  return order.map((c) => c.id).filter((c) => (c === id ? on : list.includes(c)));
 }
 
 /** "120/2000" under the box; null until something is typed. */

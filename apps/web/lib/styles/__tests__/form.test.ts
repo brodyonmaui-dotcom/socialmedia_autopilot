@@ -38,7 +38,7 @@ describe("formValues ↔ styleFromForm", () => {
     expect(styleFromForm("workout", getter({ ...base(), hookFont: "neon" }))).toMatchObject({ ok: true, style: { hookText: { font: "neon" } } });
     expect(styleFromForm("workout", getter({ ...base(), hookFont: "" }))).toMatchObject({ ok: true, style: { hookText: { font: "classic" } } });
     expect(styleFromForm("workout", getter({ ...base(), hookFont: "comic" }))).toEqual({ ok: false, error: "Pick a text font from the list." });
-    expect(HOOK_FONT_OPTIONS.map((f) => f.id)).toEqual(["classic", "modern", "strong", "typewriter", "neon", "serif"]);
+    expect(HOOK_FONT_OPTIONS.map((f) => f.id)).toEqual(["classic", "modern", "strong", "typewriter", "neon", "serif", "clean"]);
   });
   it("accepts a decimal comma", () => {
     expect(styleFromForm("workout", getter({ ...base(), shotMin: "0,8" }))).toMatchObject({ ok: true, style: { shotS: [0.8, 2.2] } });

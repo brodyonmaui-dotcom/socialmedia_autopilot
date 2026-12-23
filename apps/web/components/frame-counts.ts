@@ -1,5 +1,6 @@
 // Server-only: the cheap, read-only counts behind the shell's badges, plus the newest open alerts for
 // the Notifications pop-over.
+import { SENT_BACK_SQL } from "@autopilot/core";
 import type { Pool } from "pg";
 import { UNSORTED_COUNT_SQL } from "../lib/library/data.js";
 import type { FrameCounts } from "./app-nav.js";
@@ -13,7 +14,7 @@ export const FRAME_COUNT_SQL = {
   /** Same predicate as the Sort your library queue. */
   unsorted: UNSORTED_COUNT_SQL,
   /** Same predicate as listReviewItems / countReviewItems (@autopilot/media auto-edit-store). */
-  review: "select count(*)::int as n from media where lifecycle = 'review' and role = 'final' and status <> 'archived'",
+  review: `select count(*)::int as n from media m where m.lifecycle = 'review' and m.role = 'final' and m.status <> 'archived' and not ${SENT_BACK_SQL("m")}`,
 } as const;
 
 const n = (rows: Array<Record<string, unknown>>): number => Number(rows[0]?.n ?? 0);

@@ -1,7 +1,7 @@
 /**
- * Studio edit decision list (F24, docs/design/F24.md). Pure and import-free on purpose, like reel-plan.ts: the web
- * app (server action AND the browser editor) deep-imports `@autopilot/media/src/edl.js` to validate with the exact
- * rules the worker applies. The ffmpeg runner (`runEdl`) lives in edl-run.ts so this file never pulls in node:*.
+ * Edit decision list (F24, docs/design/F24.md): what Claude and the app's own editor hand to the renderer. Pure and
+ * import-free on purpose, like reel-plan.ts: the web app deep-imports `@autopilot/media/src/edl.js` to validate with
+ * the exact rules the worker applies. The ffmpeg runner (`runEdl`) lives in edl-run.ts so this file never pulls in node:*.
  *
  * `edlArgs` builds the whole ffmpeg encode as an argv array (never a shell string): user text only ever reaches
  * ffmpeg as one escaped drawtext option value, with `expansion=none` so `%` sequences are not expanded.
@@ -22,7 +22,7 @@ export const TEXT_COLORS = ["#FFFFFF", "#000000", "#FFD60A", "#FF3B30", "#34C759
 export const EDL_TEXT_BGS = ["none", "shadow", "outline", "box"] as const;
 export const EDL_TEXT_ALIGNS = ["left", "center", "right"] as const;
 /** Text fonts (F32): open-licensed lookalikes of Instagram's editor styles, shipped in assets/fonts. */
-export const EDL_FONTS = ["classic", "modern", "strong", "typewriter", "neon", "serif"] as const;
+export const EDL_FONTS = ["classic", "modern", "strong", "typewriter", "neon", "serif", "clean"] as const;
 export type FontId = (typeof EDL_FONTS)[number];
 export const EDL_TEXT_SIZE = { min: 0.03, max: 0.16 } as const;
 export interface EdlText {
@@ -50,7 +50,7 @@ export interface EdlText {
  * Average glyph width of each font relative to classic (Poppins = 1), so the shared wrap/shrink rules keep the
  * browser preview close to the render. Rough on purpose: the preview and ffmpeg shape text on their own.
  */
-export const EDL_FONT_WIDTH: Record<FontId, number> = { classic: 1, modern: 0.68, strong: 0.76, typewriter: 1, neon: 0.88, serif: 0.84 };
+export const EDL_FONT_WIDTH: Record<FontId, number> = { classic: 1, modern: 0.68, strong: 0.76, typewriter: 1, neon: 0.88, serif: 0.84, clean: 0.89 };
 /** Resolved layout, shared by the renderer AND the browser preview so they match exactly. */
 export interface TextLayout {
   lines: string[];
@@ -107,9 +107,10 @@ export interface Edl {
   long?: true;
   /**
    * F33: "voice" = the clip's sound is a voice: highpass ~80 Hz and a gentle compressor before loudness, and the
-   * sound bed (if any) ducked under it (sidechain). Missing = the sound as it is.
+   * sound bed (if any) ducked under it (sidechain). "gym" = the room's sound evened out, so a grunt or a dropped
+   * plate doesn't jump over the song. Missing = the sound as it is.
    */
-  audio?: "voice";
+  audio?: "voice" | "gym";
   /** 2026-12-22: words that come up as he says them (talking videos). Missing = none. */
   captions?: EdlCaptions;
 }
@@ -119,9 +120,9 @@ export const EDL_CAPTIONS = { y: 0.72, size: 0.076, maxWords: 600, maxWordChars:
 export const EDL_LIMITS = {
   minDurationS: 3,
   maxDurationS: 90,
-  /** F33: an EDL marked `long` (one kept take: overlay mode, talking). Studio's own limits stay 90 s. */
+  /** F33: an EDL marked `long` (one kept take: overlay mode, talking). Any other edit stops at 90 s. */
   maxLongDurationS: 180,
-  /** Pieces on the timeline (Studio and auto edits alike, F27: a beat-cut edit has one per shot). */
+  /** Pieces on the timeline (F27: a beat-cut edit has one per shot). */
   maxClips: 40,
   /** F33: a split breakdown's running tally needs up to ~45 (titles, day headers, pills, one per tally line). */
   maxTexts: 60,
@@ -173,10 +174,10 @@ export function parseEdl(raw: unknown): { ok: true; edl: Edl } | { ok: false; er
     try {
       v = JSON.parse(raw);
     } catch {
-      return no("The edit couldn't be read. Reload Studio and try again.");
+      return no("The edit couldn't be read.");
     }
   }
-  if (!isObj(v) || v.v !== 1) return no("The edit couldn't be read. Reload Studio and try again.");
+  if (!isObj(v) || v.v !== 1) return no("The edit couldn't be read.");
   if (v.fit !== "fill" && v.fit !== "fit") return no("Pick Fit or Fill.");
 
   if (!Array.isArray(v.clips) || v.clips.length === 0) return no("Add at least one clip.");
@@ -262,7 +263,7 @@ export function parseEdl(raw: unknown): { ok: true; edl: Edl } | { ok: false; er
   if (v.grade != null && !(EDL_GRADES as readonly unknown[]).includes(v.grade)) return no("Pick a colour look from the list.");
   // Only a real grade (and the F33 flags when set) are kept, so an EDL without them reads back exactly as before.
   const grade = v.grade === "moody" ? { grade: "moody" as const } : {};
-  if (v.audio != null && v.audio !== "voice") return no("The sound treatment couldn't be read.");
+  if (v.audio != null && v.audio !== "voice" && v.audio !== "gym") return no("The sound treatment couldn't be read.");
   let captions: EdlCaptions | null = null;
   if (v.captions != null) {
     const c = v.captions;
@@ -280,7 +281,7 @@ export function parseEdl(raw: unknown): { ok: true; edl: Edl } | { ok: false; er
     }
     captions = { words, ...(c.y != null ? { y: r3(c.y as number) } : {}) };
   }
-  const extra = { ...(captions ? { captions } : {}), ...(v.long === true ? { long: true as const } : {}), ...(v.audio === "voice" ? { audio: "voice" as const } : {}) };
+  const extra = { ...(captions ? { captions } : {}), ...(v.long === true ? { long: true as const } : {}), ...(v.audio === "voice" || v.audio === "gym" ? { audio: v.audio as "voice" | "gym" } : {}) };
   return { ok: true, edl: { v: 1, fit: v.fit, clips, texts, sound, originalVolume: r3(v.originalVolume), coverS, ...grade, ...extra } };
 }
 
@@ -548,6 +549,8 @@ function captionDraws(c: EdlCaptions, fontPath: string): string[] {
 
 /** F33 voice polish: rumble off below ~80 Hz, a gentle compressor (loudnorm then brings it to −14 LUFS). */
 export const EDL_VOICE_FILTER = "highpass=f=80,acompressor=threshold=0.125:ratio=3:attack=15:release=250:makeup=1.5";
+/** 2026-12-22: grunts and dropped plates held down to near the rest of the room, before the volume and the mix. */
+export const EDL_GYM_FILTER = "acompressor=threshold=0.1:ratio=4:attack=5:release=150";
 /** F33: the bed ducks about 10 dB while the voice talks, and comes back slowly. */
 export const EDL_DUCK_FILTER = "sidechaincompress=threshold=0.02:ratio=6:attack=20:release=600";
 
@@ -587,7 +590,7 @@ export function edlGraph(edl: Edl, inputs: Omit<EdlInputs, "outPath">): { video:
   video.push(`${pairs}concat=n=${n}:v=1:a=1[v_cat][a_cat]`, `[v_cat]${look.length ? look.join(",") : "null"}[v_out]`);
 
   const voice = edl.audio === "voice";
-  audio.push(`[a_cat]volume=${f(edl.originalVolume)}${voice ? `,${EDL_VOICE_FILTER}` : ""}[a_orig]`);
+  audio.push(`[a_cat]${edl.audio === "gym" ? `${EDL_GYM_FILTER},` : ""}volume=${f(edl.originalVolume)}${voice ? `,${EDL_VOICE_FILTER}` : ""}[a_orig]`);
   if (edl.sound) {
     const s = edl.sound;
     const fadeOutAt = Math.max(0, D - EDL_LIMITS.fadeOutS);
