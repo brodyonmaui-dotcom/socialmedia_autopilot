@@ -20,6 +20,8 @@ export interface BestPost {
   shares: number | null;
   saves: number | null;
   avgWatchS: number | null;
+  /** Percent of first views that were gone within 3 seconds (Instagram, posts the app made). Lower = a better opening. */
+  skippedPct: number | null;
 }
 export interface PerformanceView {
   days: number;
@@ -29,7 +31,11 @@ export interface PerformanceView {
 }
 const r1 = (n: number) => Math.round(n * 10) / 10;
 
-export function performanceView(posts: AccountPostRecord[], opts: { days: number; timeZone?: string }): PerformanceView {
+/** Skip rate per calendar item; only what the app posted has one. */
+export type SkipRates = ReadonlyMap<string, number>;
+const skipped = (p: AccountPostRecord, skips: SkipRates) => (p.batchItemId ? (skips.get(p.batchItemId) ?? null) : null);
+
+export function performanceView(posts: AccountPostRecord[], opts: { days: number; timeZone?: string; skips?: SkipRates }): PerformanceView {
   const seen = posts.filter((p) => p.metrics?.views != null);
   const platforms = [...new Set(seen.map((p) => p.platform))].sort().map((platform) => {
     const mine = seen.filter((p) => p.platform === platform);
@@ -50,6 +56,7 @@ export function performanceView(posts: AccountPostRecord[], opts: { days: number
           shares: p.metrics!.shares,
           saves: p.metrics!.saves,
           avgWatchS: p.metrics!.avgWatchS == null ? null : r1(p.metrics!.avgWatchS),
+          skippedPct: skipped(p, opts.skips ?? new Map()),
         };
       });
     return { platform, posts: mine.length, medianViews: Math.round(mid), best };
@@ -60,11 +67,29 @@ export function performanceView(posts: AccountPostRecord[], opts: { days: number
   return { days: opts.days, platforms, findings };
 }
 
-export async function loadPerformance(db: Queryable, opts: { timeZone?: string; now?: Date }): Promise<{ view: PerformanceView; posts: AccountPostRecord[] }> {
+export async function loadPerformance(db: Queryable, opts: { timeZone?: string; now?: Date }): Promise<{ view: PerformanceView; posts: AccountPostRecord[]; skips: SkipRates }> {
   const posts = await loadAccountPosts(db as never, { since: new Date((opts.now ?? new Date()).getTime() - PERFORMANCE_DAYS * 86_400_000) });
-  return { view: performanceView(posts, { days: PERFORMANCE_DAYS, timeZone: opts.timeZone }), posts };
+  const items = posts.flatMap((p) => (p.platform === "instagram" && p.batchItemId ? [p.batchItemId] : []));
+  const { rows } = items.length
+    ? await db.query(`select distinct on (batch_item_id) batch_item_id, metrics->>'skipRate' as skip from post_metrics where batch_item_id = any($1::uuid[]) and jsonb_typeof(metrics->'skipRate') = 'number' order by batch_item_id, captured_at desc`, [items])
+    : { rows: [] };
+  const skips = new Map((rows as Array<{ batch_item_id: string; skip: string }>).map((r) => [r.batch_item_id, Math.round(Number(r.skip))]));
+  return { view: performanceView(posts, { days: PERFORMANCE_DAYS, timeZone: opts.timeZone, skips }), posts, skips };
 }
 
+export interface VideoResult {
+  platform: string;
+  views: number | null;
+  likes: number | null;
+  shares: number | null;
+  saves: number | null;
+  avgWatchS: number | null;
+  skippedPct: number | null;
+}
 /** How one video of the app did, per platform it went out on. */
-export const resultsFor = (posts: AccountPostRecord[], mediaId: string | null): Array<{ platform: string; views: number | null; likes: number | null; shares: number | null; saves: number | null }> =>
-  mediaId ? posts.filter((p) => p.mediaId === mediaId && p.metrics).map((p) => ({ platform: p.platform, views: p.metrics!.views, likes: p.metrics!.likes, shares: p.metrics!.shares, saves: p.metrics!.saves })) : [];
+export const resultsFor = (posts: AccountPostRecord[], mediaId: string | null, skips: SkipRates = new Map()): VideoResult[] =>
+  mediaId
+    ? posts
+        .filter((p) => p.mediaId === mediaId && p.metrics)
+        .map((p) => ({ platform: p.platform, views: p.metrics!.views, likes: p.metrics!.likes, shares: p.metrics!.shares, saves: p.metrics!.saves, avgWatchS: p.metrics!.avgWatchS == null ? null : r1(p.metrics!.avgWatchS), skippedPct: skipped(p, skips) }))
+    : [];

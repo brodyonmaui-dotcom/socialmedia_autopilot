@@ -31,6 +31,29 @@ describe("createInstagramAdapter", () => {
     expect(r.calls.some((c) => hasLocationKey(c.form) || /location_id/.test(c.url))).toBe(false);
   });
 
+  it("the cover he saw in Review goes along in milliseconds; a refused one never costs the post", async () => {
+    const rest = [
+      [isStatus, () => json(fixture("ig-status-finished"))],
+      [isPublish, () => json(fixture("ig-publish"))],
+      [isPermalink, () => json(fixture("ig-media-permalink"))],
+    ] as Parameters<typeof router>[0];
+    const ok = router([[isCreate, () => json(fixture("ig-container-created"))], ...rest]);
+    await createInstagramAdapter({ ...cfg, fetch: ok.fetch }).publish({ ...samplePost, coverS: 1.234 });
+    expect(ok.calls[0]!.form!.thumb_offset).toBe("1234");
+
+    let creates = 0;
+    const refused = (code: number) => router([[isCreate, () => (++creates === 1 ? json({ error: { message: "Invalid parameter", code } }, 400) : json(fixture("ig-container-created")))], ...rest]);
+    const r = refused(100);
+    expect((await createInstagramAdapter({ ...cfg, fetch: r.fetch }).publish({ ...samplePost, coverS: 2 })).platformPostId).toBe("17944070922377356");
+    expect(creates).toBe(2);
+    expect(r.calls[1]!.form).not.toHaveProperty("thumb_offset");
+    expect(r.calls.filter((c) => isPublish(c.url))).toHaveLength(1);
+
+    creates = 0; // any other refusal is not about the cover
+    await expect(createInstagramAdapter({ ...cfg, fetch: refused(4).fetch }).publish({ ...samplePost, coverS: 2 })).rejects.toBeInstanceOf(PlatformRequestError);
+    expect(creates).toBe(1);
+  });
+
   it("trial reel: sends trial_params; a 2207081 refusal falls back to a plain reel and flags it", async () => {
     const r = router([
       [(u, i) => isCreate(u, i) && new URLSearchParams(i!.body as URLSearchParams).has("trial_params"), () => json(fixture("ig-trial-refused"), 400)],

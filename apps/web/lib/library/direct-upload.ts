@@ -101,6 +101,7 @@ export async function sendDirect<B>(d: DirectDeps<B>, o: SendOptions): Promise<s
   const expected = (p: Part) => p.end - p.start;
   const markHeld = async () => {
     const held = await d.listParts(o.uploadId);
+    if (held.parts.length > 0) o.session.succeeded = true; // R2 has taken parts of it: from here on it's the connection
     done.clear();
     for (const h of held.parts) {
       const p = parts[h.n - 1];

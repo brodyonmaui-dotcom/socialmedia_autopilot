@@ -97,7 +97,6 @@ function StartNow() {
 }
 
 function Row({ row, n, only }: { row: ListRow; n: number; only: boolean }) {
-  const router = useRouter();
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, start] = useTransition();
@@ -106,8 +105,7 @@ function Row({ row, n, only }: { row: ListRow; n: number; only: boolean }) {
     start(async () => {
       setError(null);
       const r = await fn().catch(() => ({ ok: false, error: undefined }));
-      if (r.ok) router.refresh();
-      else setError(r.error ?? "That didn't work. Reload the page and try again.");
+      if (!r.ok) setError(r.error ?? "That didn't work. Reload the page and try again.");
     });
   const line = row.stage ? `${row.stage}. ${row.when}` : row.when;
   return (

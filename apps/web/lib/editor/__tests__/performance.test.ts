@@ -1,6 +1,7 @@
+import pg from "pg";
 import { describe, expect, it } from "vitest";
 import type { AccountPostRecord } from "@autopilot/analytics";
-import { performanceView, resultsFor } from "../performance.js";
+import { loadPerformance, performanceView, resultsFor } from "../performance.js";
 
 let n = 0;
 const post = (views: number | null, over: Partial<AccountPostRecord> = {}): AccountPostRecord => ({
@@ -29,7 +30,7 @@ describe("what worked, for the editing session", () => {
       ["instagram", 3, 100],
       ["youtube", 1, 9000],
     ]);
-    expect(v.platforms[0]!.best[0]).toEqual({ mediaId: "m1", hook: "The good one", day: "2026-11-14", durationS: 20, views: 300, timesMedian: 3, engagementPct: 3.3, shares: 1, saves: null, avgWatchS: 6.4 });
+    expect(v.platforms[0]!.best[0]).toEqual({ mediaId: "m1", hook: "The good one", day: "2026-11-14", durationS: 20, views: 300, timesMedian: 3, engagementPct: 3.3, shares: 1, saves: null, avgWatchS: 6.4, skippedPct: null });
     expect(v.findings).toEqual([]); // five posts prove nothing
     expect(JSON.stringify(v)).not.toContain("https:");
   });
@@ -47,5 +48,24 @@ describe("what worked, for the editing session", () => {
       ["youtube", 20],
     ]);
     expect(resultsFor(posts, null)).toEqual([]);
+  });
+
+  it("how long people stayed goes with it: watch time, and who was gone within 3 seconds", () => {
+    const mine = post(300, { mediaId: "m1", batchItemId: "b1" });
+    const skips = new Map([["b1", 41]]);
+    expect(resultsFor([mine], "m1", skips)[0]).toMatchObject({ avgWatchS: 6.4, skippedPct: 41 });
+    expect(performanceView([mine, post(100)], { days: 180, skips }).platforms[0]!.best.map((b) => b.skippedPct)).toEqual([41, null]);
+  });
+});
+
+describe.skipIf(!process.env.DATABASE_URL)("skip rates (db)", () => {
+  it("reads the numbers without tripping over posts that have none", async () => {
+    const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+    try {
+      const r = await loadPerformance(pool, {});
+      for (const v of r.skips.values()) expect(Number.isInteger(v)).toBe(true);
+    } finally {
+      await pool.end();
+    }
   });
 });

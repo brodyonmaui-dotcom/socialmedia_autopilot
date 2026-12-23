@@ -150,3 +150,8 @@ Source: type definitions of `@zernio/node` 0.4.305 on npm (repository zernio-dev
 - A post held by the daily cap or the hourly limit stays `pending` and `scheduledFor` moves; it isn't failed. An unpaid bill holds posts too and fails them 24 h after their time.
 - `removedFromPlatformAt`: set when a published post later disappears from the platform (a few hours' lag). Not used yet.
 - Code: `packages/adapters/src/zernio-status.ts`, `apps/worker/src/jobs/tiktok-verify.ts`.
+
+### Instagram cover frame and skip rate (2026-12-23)
+Meta's docs site isn't reachable from the cloud environment; read in Meta's own sample app (`fbsamples/reels_publishing_apis`, README and code), the official SDK (`facebook_business` 27.0.2) and search excerpts of the reference page.
+- `thumb_offset` on `POST /{ig-user-id}/media` (REELS): the cover frame's place in the video, in **milliseconds**; default 0 = first frame. `cover_url` wins when both are given. Not exercised live yet; if Graph answers code 100 the app asks again without it.
+- `reels_skip_rate`: views gone within the first 3 seconds, divided by initial views; reels only, "estimated" and "in development".

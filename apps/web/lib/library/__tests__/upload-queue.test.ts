@@ -2,6 +2,7 @@ import { MAX_UPLOAD_BYTES } from "@autopilot/core";
 import { describe, expect, it } from "vitest";
 import { scheduleNote } from "../approve-and-schedule.js";
 import {
+  brokenOffText,
   uploadClipHref,
   backoffMs,
   classifyFiles,
@@ -145,6 +146,12 @@ describe("folders and ignore rules", () => {
 });
 
 describe("labels", () => {
+  it("uploads that broke off: what to do about them", () => {
+    const f = (n: number) => ({ name: `IMG_${n}.MOV`, size: 3 * 1024 ** 3 });
+    expect(brokenOffText([])).toBe("");
+    expect(brokenOffText([f(1)])).toBe(`IMG_1.MOV (${formatBytes(f(1).size)}) wasn't finished. Choose it again and it goes on where it stopped.`);
+    expect(brokenOffText([1, 2, 3, 4, 5].map(f))).toMatch(/^Not finished: IMG_1\.MOV .*IMG_3\.MOV .* and 2 more\. Choose them again/);
+  });
   it("status labels", () => {
     expect(statusLabel({ status: "waiting", progress: 0 })).toBe("Waiting");
     expect(statusLabel({ status: "uploading", progress: 0.449 })).toBe("Uploading 45%");

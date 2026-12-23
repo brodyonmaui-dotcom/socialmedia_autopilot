@@ -38,7 +38,9 @@ Code: `apps/web/lib/uploads/` (rules `validate.ts`, data layer `data.ts`, route 
    - Same clean bytes as a clip already in the Library → status `duplicate`, pointing at that clip.
    - Touch-up auto-fix (if on) queues the usual default fix for a newly flagged clip.
 4. The raw `incoming/` object is **deleted** right after done/duplicate, and when an upload is cancelled.
-   After a **failure** it's kept 24 h (to look into it), then the worker deletes it. An upload left
+   After a **failure** it's kept 24 h (to look into it), then the worker deletes it. An upload that broke off (page closed or
+   reloaded, phone locked) goes on where it stopped when the same file is chosen again: the Upload page names it, and only the
+   missing parts are sent. While the page is open it tries again by itself. An upload left
    untouched for 24 h (no part sent, no part link asked for) is closed (`aborted`, "The upload was never finished.") and its parts dropped.
 
 ### Long recordings (podcasts, long talking takes)

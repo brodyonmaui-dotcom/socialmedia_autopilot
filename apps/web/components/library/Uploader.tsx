@@ -6,6 +6,7 @@ import { checkUploadsAction, markUploadedExampleAction, startUploadAction } from
 import { MAX_UPLOAD_LABEL, type MediaRole, type VideoType } from "@autopilot/core";
 import { browserDirectDeps, DirectRefused, sendDirect, ServerError, UploadStopped, type DirectSession } from "../../lib/library/direct-upload.js";
 import {
+  brokenOffText,
   CHOICES_KEY,
   classifyFiles,
   concurrencyFor,
@@ -20,6 +21,7 @@ import {
   parseSavedChoices,
   progressOf,
   PROXY_NOTICE,
+  RESUME_AFTER_S,
   rowStatusFromServer,
   runPool,
   sameFile,
@@ -93,7 +95,8 @@ async function filesFromDrop(e: DragEvent): Promise<Array<{ file: File; relPath:
   return Array.from(e.dataTransfer.files).map((file) => ({ file, relPath: "" }));
 }
 
-export function Uploader() {
+/** `brokenOff` = files an earlier visit to this page didn't finish. */
+export function Uploader({ brokenOff = [] }: { brokenOff?: ReadonlyArray<{ name: string; size: number }> }) {
   const router = useRouter();
   const [rows, setRows] = useState<Row[]>([]);
   const [ignored, setIgnored] = useState(0);
@@ -119,7 +122,9 @@ export function Uploader() {
   const directSession = useRef<DirectSession>({ succeeded: false });
   /** A failure paused a direct upload: don't start the next file until the creator resumes. */
   const haltRef = useRef(false);
-  const autoTried = useRef(new Set<string>());
+  /** How often a paused file was tried again by itself. */
+  const autoTried = useRef(new Map<string, number>());
+  const resuming = useRef(false);
 
   // Remember the last type and role on this device.
   useEffect(() => {
@@ -289,7 +294,7 @@ export function Uploader() {
       uploadId = start.uploadId;
       patch(row.key, { uploadId, partSize: start.partSize });
       if (start.direct && mode === "direct") {
-        const res = await finishDirect(row, uploadId, start.partSize, false);
+        const res = await finishDirect(row, uploadId, start.partSize, start.resumed === true);
         if (res !== "refused") return;
         proxyRef.current = true;
         setProxyNotice(true);
@@ -344,30 +349,42 @@ export function Uploader() {
   /** Resume a paused direct upload from what R2 already holds, then carry on with the rest of the round. */
   const resumeRow = async (key: string) => {
     const r = rowsRef.current.find((x) => x.key === key);
-    if (!r || r.status !== "paused" || !r.uploadId || !r.partSize) return;
+    if (!r || r.status !== "paused" || !r.uploadId || !r.partSize || resuming.current) return;
+    resuming.current = true; // back in view and back online can come in the same moment
     stoppedRef.current = false;
     pausedRef.current = false;
     haltRef.current = false;
     setPaused(false);
-    const res = await finishDirect(r, r.uploadId, r.partSize, true);
+    const res = await finishDirect(r, r.uploadId, r.partSize, true).finally(() => (resuming.current = false));
     if (res === "refused") return patch(key, { status: "failed", error: "Upload failed" });
     if (res !== "ok") return;
     const rest = rowsRef.current.filter((x) => x.queued && x.selected && x.status === "waiting");
     if (rest.length > 0) void run(rest, true);
   };
 
-  // Back in the foreground with an unfinished direct upload: resume it once, on its own.
+  // An upload the connection or a locked screen broke off goes on by itself: at once when the page or the connection is
+  // back, otherwise after a while. It never stands in the way of the files behind it for longer than it has to.
+  const brokenKey = running ? undefined : rows.find((r) => r.status === "paused" && r.uploadId)?.key;
   useEffect(() => {
-    const onVisible = () => {
-      if (document.visibilityState !== "visible") return;
-      const p = rowsRef.current.find((r) => r.status === "paused" && r.uploadId && !autoTried.current.has(r.key));
-      if (!p || pausedRef.current) return;
-      autoTried.current.add(p.key);
-      void resumeRow(p.key);
+    if (!brokenKey) return;
+    const tries = autoTried.current.get(brokenKey) ?? 0;
+    const go = () => {
+      if (document.visibilityState !== "visible" || pausedRef.current) return;
+      autoTried.current.set(brokenKey, (autoTried.current.get(brokenKey) ?? 0) + 1);
+      void resumeRow(brokenKey);
     };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => document.removeEventListener("visibilitychange", onVisible);
-  }); // re-bound each render so resumeRow sees fresh closures
+    const wait = RESUME_AFTER_S[tries];
+    const t = wait === undefined ? undefined : setTimeout(go, wait * 1000);
+    document.addEventListener("visibilitychange", go);
+    window.addEventListener("online", go);
+    return () => {
+      clearTimeout(t);
+      document.removeEventListener("visibilitychange", go);
+      window.removeEventListener("online", go);
+    };
+    // resumeRow only reads refs and stable setters, so the one from this render stays right.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [brokenKey]);
 
   const togglePause = () => {
     pausedRef.current = !pausedRef.current;
@@ -479,6 +496,7 @@ export function Uploader() {
   const start = startState(choices, selected.length);
   const active = running || uploadingNow;
   const overall = overallProgress(rows);
+  const unfinished = brokenOffText(brokenOff.filter((b) => !rows.some((r) => sameFile(r, b))));
 
   return (
     <section aria-labelledby="uploader-title" className="flex flex-col gap-3 lg:gap-4">
@@ -521,6 +539,7 @@ export function Uploader() {
         </p>
       </div>
 
+      {unfinished ? <InlineNotice>{unfinished}</InlineNotice> : null}
       {message ? <InlineNotice tone="warn">{message}</InlineNotice> : null}
       {proxyNotice ? <InlineNotice>{PROXY_NOTICE}</InlineNotice> : null}
       {ignored > 0 || overLimit > 0 ? (

@@ -119,6 +119,11 @@ describe("sendDirect (direct-to-R2 engine)", () => {
     await expect(sendDirect(f.d, { uploadId: "u", size: 20, partSize: 10, session: session(true) })).rejects.toMatchObject({ kind: "http", status: 500 });
   });
 
+  it("picked up again on a fresh page: parts are there already, so a dropped connection never means 'refused'", async () => {
+    const f = fake({ size: 30, partSize: 10, held: new Map([[1, 10]]), failPut: () => new PutError("network") });
+    await expect(sendDirect(f.d, { uploadId: "u", size: 30, partSize: 10, resume: true, session: session() })).rejects.toBeInstanceOf(PutError);
+  });
+
   it("resume: only parts R2 doesn't hold (or holds with the wrong size) are sent", async () => {
     const held = new Map([
       [1, 10],

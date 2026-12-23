@@ -50,6 +50,9 @@ function ask(a: Any, i: number): string[] {
   return out;
 }
 
+/** How long people stayed: the number that says most about an edit. */
+const held = (r: Any): string => `${r.avgWatchS ? ` watched ${r.avgWatchS}s on average` : ""}${r.skippedPct != null ? ` ${r.skippedPct}% gone in the first 3s` : ""}`;
+
 export function formatState(s: Any): string {
   const L: string[] = [];
   const part = (title: string, lines: string[]) => {
@@ -72,14 +75,14 @@ export function formatState(s: Any): string {
       ...p.findings.map((f: string) => `- ${f}`),
       ...p.platforms.flatMap((pl: Any) => [
         `${pl.platform}: ${pl.posts} posts, middle one ${n(pl.medianViews)} views. Best:`,
-        ...pl.best.map((b: Any) => `- ${n(b.views)} views${b.timesMedian ? ` (${b.timesMedian}x)` : ""} ${secs(b.durationS)} ${b.day} "${one(b.hook, 80)}"${b.engagementPct != null ? ` ${b.engagementPct}% engaged` : ""}${b.saves ? ` ${n(b.saves)} saves` : ""}${b.shares ? ` ${n(b.shares)} shares` : ""}${b.mediaId ? ` video ${b.mediaId}` : ""}`),
+        ...pl.best.map((b: Any) => `- ${n(b.views)} views${b.timesMedian ? ` (${b.timesMedian}x)` : ""} ${secs(b.durationS)} ${b.day} "${one(b.hook, 80)}"${held(b)}${b.engagementPct != null ? ` ${b.engagementPct}% engaged` : ""}${b.saves ? ` ${n(b.saves)} saves` : ""}${b.shares ? ` ${n(b.shares)} shares` : ""}${b.mediaId ? ` video ${b.mediaId}` : ""}`),
       ]),
     ]);
   }
   part(
     "Earlier edits, newest first",
     (s.recent ?? []).map((e: Any) => {
-      const results = (e.results ?? []).map((r: Any) => `${r.platform} ${n(r.views)} views`).join(", ");
+      const results = (e.results ?? []).map((r: Any) => `${r.platform} ${n(r.views)} views${held(r)}`).join(", ");
       return `- ${e.outcome === "waiting" ? e.id : e.id.slice(0, 8)} ${e.template}${e.version ? ` ${e.version}` : ""} ${e.outcome ?? e.status} "${one(e.title, 70)}"${e.soundId ? ` sound ${e.soundId.slice(0, 8)}` : ""}${results ? ` · ${results}` : ""}${e.discardedBecause ? ` · discarded because: ${one(e.discardedBecause, 400)}` : ""}${e.error ? ` · ${one(e.error)}` : ""}`;
     }),
   );

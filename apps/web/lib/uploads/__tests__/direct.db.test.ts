@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { completeUpload, INGEST_CHANNEL, MAX_SIGN_PARTS, putPart, signParts, startUpload, uploadedParts } from "../data.js";
+import { abortUpload, brokenOffUploads, completeUpload, INGEST_CHANNEL, MAX_SIGN_PARTS, putPart, signParts, startUpload, uploadedParts } from "../data.js";
 import type { DirectStorage } from "../direct.js";
 import { PRESIGN_TTL_S } from "../direct.js";
 import { handleParts, handleSign } from "../http.js";
@@ -103,6 +103,27 @@ describe.skipIf(!url)("direct-to-R2 uploads (db, fake R2)", () => {
   it("the proxy route refuses parts of a direct upload (they'd be over the server's body limit)", async () => {
     const { uploadId } = await start();
     expect(await putPart(db, storage, uploadId, 1, bytes(PART_SIZE, 1), quiet)).toMatchObject({ ok: false, status: 409 });
+  });
+
+  it("the same file chosen again after the page went away goes on with the upload that's there", async () => {
+    const name = `again-${run}.mov`;
+    const first = await start({ name, role: "final" });
+    expect((await start({ name })).uploadId).not.toBe(first.uploadId); // only when the picker asks for it
+    const own = `${name}2`.replace(".mov2", "-b.mov");
+    const mine = await start({ name: own, role: "final" });
+    expect(await start({ name: own, resume: true, role: "raw", videoType: "yap", topic: "Patience" })).toMatchObject({ uploadId: mine.uploadId, resumed: true, direct: true, partSize: DIRECT_PART_SIZE });
+    expect(await row(mine.uploadId)).toMatchObject({ role: "raw", video_type: "yap", topic: "Patience", status: "uploading" });
+    for (const over of [{ size: size + 1 }, { mode: "proxy" }, { exampleFor: "gym-edit" }]) expect((await start({ name: own, resume: true, ...over })).resumed).toBeUndefined();
+    // The hint: only what has been quiet for a moment; never one that was cancelled, is old, or belongs to an edit of Claude's.
+    const hinted = async () => (await brokenOffUploads(db)).filter((b) => b.name === own).length;
+    const before = await hinted();
+    await db.query("update uploads set updated_at = now() - interval '5 minutes' where id = $1", [mine.uploadId]);
+    expect(await hinted()).toBe(before + 1);
+    await db.query("update uploads set updated_at = now() - interval '23 hours 30 minutes' where id = $1", [mine.uploadId]);
+    expect(await hinted()).toBe(before);
+    await db.query("update uploads set updated_at = now() - interval '5 minutes' where id = $1", [mine.uploadId]);
+    await abortUpload(db, storage, mine.uploadId, quiet);
+    expect(await hinted()).toBe(before);
   });
 
   it("resume: lists what R2 holds; complete checks R2 (not the client), then wakes the worker", async () => {

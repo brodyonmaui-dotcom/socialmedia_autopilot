@@ -5,6 +5,7 @@ import { Uploader } from "../../../components/library/Uploader.js";
 import { ButtonLink, InlineNotice, PageHeader } from "../../../components/ui/index.js";
 import { requireSession } from "../../../lib/auth/require.js";
 import { getPool } from "../../../lib/db.js";
+import { brokenOffUploads } from "../../../lib/uploads/data.js";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Upload · My Socials" };
@@ -18,7 +19,7 @@ export default async function UploadPage({ searchParams }: { searchParams: Searc
   const sp = await searchParams;
   const note = first(sp.note);
   const error = first(sp.error);
-  const counts = await loadFrameCounts(getPool()).catch(() => ({}));
+  const [counts, brokenOff] = await Promise.all([loadFrameCounts(getPool()).catch(() => ({})), brokenOffUploads(getPool()).catch(() => [])]);
   return (
     <AppFrame active="library/upload" counts={counts}>
       <PageHeader
@@ -40,7 +41,7 @@ export default async function UploadPage({ searchParams }: { searchParams: Searc
           {note}
         </InlineNotice>
       ) : null}
-      <Uploader />
+      <Uploader brokenOff={brokenOff} />
       <ReadyToPost />
     </AppFrame>
   );

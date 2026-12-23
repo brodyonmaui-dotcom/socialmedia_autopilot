@@ -94,7 +94,7 @@ export async function editorState(d: EditorDeps): Promise<Response> {
     ...state,
     // What he asked for, in the order to make it. The ones that couldn't be made wait for him, not for a session.
     asks: asks.filter((a) => !a.cant && !a.filing),
-    recent: state.recent.map((e) => ({ ...e, results: perf ? resultsFor(perf.posts, e.mediaId) : [] })),
+    recent: state.recent.map((e) => ({ ...e, results: perf ? resultsFor(perf.posts, e.mediaId, perf.skips) : [] })),
     // What the creator taught the app's own editor before Claude took over counts too.
     learnedBefore: [...new Set([...rulesSentences(workout), ...rulesSentences(physique)].map((r) => r.text))],
     performance: perf?.view ?? null,

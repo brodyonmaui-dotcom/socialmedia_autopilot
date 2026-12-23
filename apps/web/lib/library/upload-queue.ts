@@ -170,6 +170,16 @@ export function statusLabel(r: RowView): string {
 }
 
 /** Server status (from the status route) → row status; unknown/uploaded/processing → processing. */
+/** Uploads that broke off when the page went away; "" = none. */
+export function brokenOffText(files: ReadonlyArray<{ name: string; size: number }>): string {
+  if (files.length === 0) return "";
+  const names = files.slice(0, 3).map((f) => `${f.name} (${formatBytes(f.size)})`);
+  const all = files.length > 3 ? `${names.join(", ")} and ${files.length - 3} more` : names.join(", ");
+  return files.length === 1 ? `${all} wasn't finished. Choose it again and it goes on where it stopped.` : `Not finished: ${all}. Choose them again and they go on where they stopped.`;
+}
+/** Seconds until a broken-off upload is tried again by itself; after the last one it waits for a tap or the connection. */
+export const RESUME_AFTER_S = [10, 30, 60, 120, 300] as const;
+
 export function rowStatusFromServer(s: string): RowStatus {
   if (s === "done") return "done";
   if (s === "duplicate") return "duplicate";
