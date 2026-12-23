@@ -304,7 +304,9 @@ export async function claimStart(db: AutoEditDb, now: Date, nextRun: Date): Prom
     const t = now.getTime();
     const starts = q.starts.filter((s) => t - Date.parse(s) < 24 * 60 * 60_000);
     if (sessionLive(q, now)) return { q, out: "live" };
-    if (starts.some((s) => t - Date.parse(s) < STARTS.gapMs)) return { q, out: "starting" };
+    // One that came, did its work and left again is no reason to wait for the next one.
+    const left = Date.parse(q.leftAt ?? "");
+    if (starts.some((s) => t - Date.parse(s) < STARTS.gapMs && !(left > Date.parse(s)))) return { q, out: "starting" };
     if (nextRun.getTime() - t < 5 * 60_000) return { q, out: "soon" };
     if (starts.length >= STARTS.perDay) return { q, out: "enough" };
     return { q: { ...q, starts: [...starts, now.toISOString()] }, out: "go" };

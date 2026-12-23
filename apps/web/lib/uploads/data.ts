@@ -38,7 +38,7 @@ export interface StoredPart {
   size: number;
 }
 
-export type Refusal = { ok: false; status: 400 | 404 | 409 | 413 | 502 | 503; error: string };
+export type Refusal = { ok: false; status: 400 | 404 | 409 | 410 | 413 | 502 | 503; error: string };
 
 export const STORAGE_OFF = "Storage (R2) isn't set up on the server, so uploads are off.";
 const STORAGE_FAILED = "Storage didn't accept that. Try again.";
@@ -320,6 +320,11 @@ export async function uploadedParts(
     const listed = await direct!.listParts(open.row.r2_key, open.row.s3_upload_id);
     return { ok: true, partSize: partSizeOf(open.row), parts: listed.map((p) => ({ n: p.n, size: p.size })) };
   } catch (err) {
+    if ((err as { name?: string })?.name === "NoSuchUpload") {
+      // Storage doesn't know it any more, so it can never be finished: closed, and the next try starts a new one.
+      await db.query(`update uploads set status = 'aborted', updated_at = now(), finished_at = now() where id = $1 and status = 'uploading'`, [id]);
+      return refuse(410, "This upload can't go on. Start it again.");
+    }
     log(`upload parts: storage refused (${label(err)})`);
     return refuse(502, STORAGE_FAILED);
   }

@@ -49,6 +49,12 @@ describe("createInstagramAdapter", () => {
     expect(r.calls[1]!.form).not.toHaveProperty("thumb_offset");
     expect(r.calls.filter((c) => isPublish(c.url))).toHaveLength(1);
 
+    creates = 0; // a trial reel keeps being one
+    const trial = refused(100);
+    expect((await createInstagramAdapter({ ...cfg, fetch: trial.fetch }).publish({ ...samplePost, coverS: 2, trial: { graduationStrategy: "MANUAL" } })).trialFellBack).toBe(false);
+    expect(trial.calls[1]!.form).toHaveProperty("trial_params");
+    expect(trial.calls[1]!.form).not.toHaveProperty("thumb_offset");
+
     creates = 0; // any other refusal is not about the cover
     await expect(createInstagramAdapter({ ...cfg, fetch: refused(4).fetch }).publish({ ...samplePost, coverS: 2 })).rejects.toBeInstanceOf(PlatformRequestError);
     expect(creates).toBe(1);

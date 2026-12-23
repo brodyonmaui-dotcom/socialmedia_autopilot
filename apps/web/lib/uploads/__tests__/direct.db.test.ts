@@ -126,6 +126,17 @@ describe.skipIf(!url)("direct-to-R2 uploads (db, fake R2)", () => {
     expect(await hinted()).toBe(before);
   });
 
+  it("storage doesn't know the upload any more: it's closed, and choosing the file again starts a new one", async () => {
+    const name = `gone-${run}.mov`;
+    const { uploadId } = await start({ name });
+    const gone = { ...direct, listParts: async () => Promise.reject(Object.assign(new Error("gone"), { name: "NoSuchUpload" })) };
+    expect(await uploadedParts(db, gone, uploadId, quiet)).toMatchObject({ ok: false, status: 410 });
+    expect((await row(uploadId)).status).toBe("aborted");
+    const again = await start({ name, resume: true });
+    expect(again.uploadId).not.toBe(uploadId);
+    expect(again.resumed).toBeUndefined();
+  });
+
   it("resume: lists what R2 holds; complete checks R2 (not the client), then wakes the worker", async () => {
     // Autocommit pool (not the test transaction), so the NOTIFY is delivered; the row is left aborted (inert).
     const q = pool;

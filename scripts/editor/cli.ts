@@ -440,6 +440,8 @@ export async function main(argv: string[]): Promise<void> {
     const r0 = await localReport(plan, planned);
     if (r0.errors.length) throw new Error(`rules broken:\n- ${r0.errors.join("\n- ")}`);
     await report(plan, "cutting");
+    // A slow render mustn't look like a session that's gone: another one would make the same video.
+    setInterval(() => void progress({ here: true }), 4 * 60_000).unref();
     const took: string[] = [];
     const timed = async <T>(step: string, f: () => Promise<T>): Promise<T> => {
       const t = Date.now();

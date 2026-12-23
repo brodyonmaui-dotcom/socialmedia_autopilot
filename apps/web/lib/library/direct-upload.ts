@@ -108,7 +108,16 @@ export async function sendDirect<B>(d: DirectDeps<B>, o: SendOptions): Promise<s
       if (p && h.size === expected(p)) done.add(p.n); // a short or oversized part is sent again
     }
   };
-  if (o.resume) await markHeld();
+  if (o.resume) {
+    try {
+      await markHeld();
+    } catch (err) {
+      // "It takes no more parts": it may have been finished already, with the answer lost on the way (a locked screen).
+      // Completing again says so; it never closes a finished one.
+      if (err instanceof ServerError && err.status === 409) return d.complete(o.uploadId);
+      throw err;
+    }
+  }
   report();
 
   // `useUntil` = when to stop using a URL: its expiry minus the margin (at most half its life, for short-lived URLs).

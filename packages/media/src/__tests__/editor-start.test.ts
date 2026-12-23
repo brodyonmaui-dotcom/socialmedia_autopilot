@@ -51,6 +51,14 @@ describe("starting an editing session from the app", () => {
     expect(t.sent).toHaveLength(1);
     expect(await t.go("10:20")).toBe("go");
   });
+  it("one that came, had nothing left to do and went again doesn't hold up the next", async () => {
+    const t = setUp();
+    expect(await t.go("10:00")).toBe("go");
+    await sessionSeen(t.db, { by: "session-one", now: at("10:03") });
+    await sessionSeen(t.db, { left: true, by: "session-one", now: at("10:05") });
+    expect(await t.go("10:06")).toBe("go");
+    expect(await t.go("10:07")).toBe("starting");
+  });
   it("refused: it's logged without the token, and doesn't count; no answer in time may have started one, so it does", async () => {
     const t = setUp(async () => new Response("no", { status: 401 }));
     expect(await t.go("10:00")).toBe("go");

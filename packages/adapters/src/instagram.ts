@@ -79,6 +79,14 @@ export function createInstagramAdapter(cfg: InstagramAdapterConfig): PlatformAda
     return getJson<ContainerStatus>(fetchImpl, `${base}/${cfg.igUserId}/media`, { method: "POST", headers: auth, body: new URLSearchParams(fields) }, signal);
   }
 
+  /** A refused cover ("invalid parameter") must never cost the post. Nothing exists yet, so asking again without it is safe. */
+  async function createWithCover(fields: Record<string, string>, signal?: AbortSignal) {
+    const r = await createContainer(fields, signal);
+    if (r.body.id || r.body.error?.code !== 100 || !fields.thumb_offset) return r;
+    const { thumb_offset: _cover, ...rest } = fields;
+    return createContainer(rest, signal);
+  }
+
   return {
     platform: "instagram",
 
@@ -94,7 +102,7 @@ export function createInstagramAdapter(cfg: InstagramAdapterConfig): PlatformAda
       let container: string | undefined;
 
       if (post.trial) {
-        const trial = await createContainer({ ...baseFields, trial_params: JSON.stringify({ graduation_strategy: post.trial.graduationStrategy }) }, signal);
+        const trial = await createWithCover({ ...baseFields, trial_params: JSON.stringify({ graduation_strategy: post.trial.graduationStrategy }) }, signal);
         if (trial.body.id) container = trial.body.id;
         else {
           const e = trial.body.error;
@@ -104,12 +112,7 @@ export function createInstagramAdapter(cfg: InstagramAdapterConfig): PlatformAda
         }
       }
       if (!container) {
-        let plain = await createContainer(baseFields, signal);
-        if (!plain.body.id && plain.body.error?.code === 100 && baseFields.thumb_offset) {
-          // "Invalid parameter": a cover must never cost the post. Nothing exists yet, so asking again without it is safe.
-          const { thumb_offset: _cover, ...rest } = baseFields;
-          plain = await createContainer(rest, signal);
-        }
+        const plain = await createWithCover(baseFields, signal);
         if (!plain.body.id) {
           const e = plain.body.error;
           throw new PlatformRequestError("instagram", plain.status, plain.body, `instagram container rejected: ${e?.message ?? JSON.stringify(plain.body)} (code ${e?.code}/${e?.error_subcode})`);

@@ -199,7 +199,8 @@ export async function runOutboxTick(store: OutboxStore, cfg: EngineConfig): Prom
   const result: TickResult = { considered: 0, published: 0, queued: 0, failed: 0, unknown: 0, recovered: 0, skipped: 0, missed: 0, dryRun: cfg.dryRun, alerts: [] };
 
   const raise = async (raw: OutboxAlert): Promise<void> => {
-    const alert: OutboxAlert = { ...raw, message: sanitizeForLog(raw.message) };
+    // The time it's raised, not the start of the tick (minutes earlier when posts take long): "Acknowledge all" goes by it.
+    const alert: OutboxAlert = { ...raw, at: (cfg.now?.() ?? new Date()).toISOString(), message: sanitizeForLog(raw.message) };
     const isNew = await store.recordAlert(alert);
     if (!isNew) return;
     result.alerts.push(alert);

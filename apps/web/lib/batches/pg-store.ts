@@ -30,7 +30,9 @@ export interface ApplyExtra {
  */
 async function ackMissedSlot(client: Pick<PoolClient, "query">, itemId: string, now: Date, sessionId: string | null): Promise<void> {
   await client.query(
-    `update alerts set acknowledged_at = $2, acknowledged_session = $3
+    // A hold closed here says so: held again at the new time, it differs from the new notice and opens again (recordAlert).
+    `update alerts set acknowledged_at = $2, acknowledged_session = $3,
+            message = case when kind in ('cap-breach', 'duplicate-held') then message || ' (settled: the post changed)' else message end
       where kind in ('missed-slot', 'cap-breach', 'duplicate-held', 'ready-for-approval') and batch_item_id = $1 and acknowledged_at is null`,
     [itemId, now, sessionId],
   );

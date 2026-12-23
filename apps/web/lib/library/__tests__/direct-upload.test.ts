@@ -135,6 +135,19 @@ describe("sendDirect (direct-to-R2 engine)", () => {
     expect(f.calls.put.sort()).toEqual([3, 4, 5]);
   });
 
+  it("resume of one that was finished already (the answer got lost): completes, never fails or closes it", async () => {
+    const f = fake({ size: 30, partSize: 10, held: new Map([[1, 10], [2, 10], [3, 10]]) });
+    f.d.listParts = async () => {
+      throw new ServerError(409, "This upload is uploaded, so it takes no more parts.");
+    };
+    expect(await sendDirect(f.d, { uploadId: "u", size: 30, partSize: 10, resume: true, session: session(true) })).toBe("uploaded");
+    expect(f.calls.put).toEqual([]);
+    f.d.complete = async () => {
+      throw new ServerError(409, "This upload is aborted.");
+    };
+    await expect(sendDirect(f.d, { uploadId: "u", size: 30, partSize: 10, resume: true, session: session(true) })).rejects.toMatchObject({ status: 409 });
+  });
+
   it("complete says a part is missing → asks R2, resends exactly those, completes again", async () => {
     const f = fake({ size: 30, partSize: 10 });
     const put = f.d.put;
