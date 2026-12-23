@@ -20,6 +20,10 @@ A reel or Studio export with **≥ 3 s of new edits** (text on screen, a new/mix
 *derived footage*, not the same video: a warning only ("Uses footage you posted on Instagram on Fri Nov 20"). On Instagram the
 warning adds "not as a trial reel": trial reels need new content.
 
+**A new try of a posted reel** ("Remake this trial", 2026-12-23) may go out on Instagram soon after the first one: he asked for
+it, and the hand-in check makes sure it differs in at least two ways (`packages/media/src/cloud-remake.ts`). On YouTube
+and TikTok the same footage is still the same video and is blocked as before. The link is `auto_edits.template_info.remakeOf`.
+
 ## The rule
 - Same video scheduled or posted within **90 days** of this post → **block** (the calendar line can't be approved):
   "This video was already posted on Instagram on Fri Nov 20", or "…is already scheduled on Instagram for …".

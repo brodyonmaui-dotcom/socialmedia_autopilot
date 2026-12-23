@@ -32,6 +32,7 @@ import { abortUpload, completeUpload, signParts, startUpload, type Queryable } f
 import type { DirectStorage } from "../uploads/direct.js";
 import { isUuid } from "../uploads/validate.js";
 import { editorJson as json } from "./auth.js";
+import { remakeBriefs } from "../platforms/ig-remakes.js";
 import { loadPerformance, resultsFor } from "./performance.js";
 
 /** A finished edit is at most 90 s of 1080x1920: far below this. */
@@ -90,10 +91,15 @@ export async function editorState(d: EditorDeps): Promise<Response> {
     }),
     d.db.query(`select caption from (select caption, max(created_at) as at from batch_items where platform = 'instagram' and caption <> '' group by caption) c order by at desc limit 25`),
   ]);
+  // He asked for a new try of a posted reel: how the old one was cut and how it did.
+  const briefs = await remakeBriefs(d.db, asks).catch((err: unknown) => {
+    console.error(`editor state: remakes failed: ${(err as Error).name}`);
+    return new Map();
+  });
   return json(200, {
     ...state,
     // What he asked for, in the order to make it. The ones that couldn't be made wait for him, not for a session.
-    asks: asks.filter((a) => !a.cant && !a.filing),
+    asks: asks.filter((a) => !a.cant && !a.filing).map((a) => (briefs.has(a.id) ? { ...a, remakeBrief: briefs.get(a.id) } : a)),
     recent: state.recent.map((e) => ({ ...e, results: perf ? resultsFor(perf.posts, e.mediaId, perf.skips) : [] })),
     // What the creator taught the app's own editor before Claude took over counts too.
     learnedBefore: [...new Set([...rulesSentences(workout), ...rulesSentences(physique)].map((r) => r.text))],

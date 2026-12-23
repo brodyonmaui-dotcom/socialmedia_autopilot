@@ -9,6 +9,7 @@ import { registerTokenHealthJob, tokenHealthConfigFromEnv } from "./jobs/token-h
 import { registerTikTokVerifyJob } from "./jobs/tiktok-verify.js";
 import { registerAlertPushJob } from "./jobs/alert-push.js";
 import { accountStartupLine, analyticsSourcesFromEnv, registerAccountIngestJob } from "./jobs/account-ingest.js";
+import { registerPostNumbersJob } from "./jobs/post-numbers.js";
 import { registerResearchRefreshJob, researchEnvFromEnv, researchStartupLine } from "./jobs/research-refresh.js";
 import { commentCredentialsFromEnv, createInstagramDmSource, credentialsFromEnv, prepareCommentSources } from "@autopilot/adapters";
 import { killEnvFromEnv } from "@autopilot/engagement";
@@ -82,6 +83,8 @@ await registerTikTokVerifyJob(boss, pool, credentials.tiktok ?? null);
 const analyticsCfg = analyticsSourcesFromEnv(process.env);
 // Account-wide analytics (all recent IG/YT posts, incl. ones posted by hand): read-only, every 6 h.
 await registerAccountIngestJob(boss, pool, analyticsCfg, timeZone);
+// Each Instagram post of the app by its id, 1 to 28 days after it went out (trial reels too): read-only, hourly.
+await registerPostNumbersJob(boss, pool, analyticsCfg);
 // Research refresh: ideas + hooks every 3 days (read-only on Instagram, own tables only), so it runs in dry-run too.
 await registerResearchRefreshJob(boss, pool, researchEnvFromEnv(process.env)).then(() => console.log(researchStartupLine(researchEnvFromEnv(process.env))));
 // Alert push (F8): private notifications to the creator, so it runs in dry-run too. No VAPID → one log line, not registered.

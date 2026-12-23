@@ -1,4 +1,4 @@
-import { classifyVideoUse, extractHashtags, judgeWarnings, findCapBreaches, localDate, videoUseMessage, type CadenceSettings, type ClipSibling, type Platform, type VideoMatchWhy, type VideoRelation } from "@autopilot/core";
+import { classifyVideoUse, extractHashtags, judgeWarnings, findCapBreaches, localDate, videoUseMessage, type CadenceSettings, type ClipSibling, type Platform, type VideoMatch } from "@autopilot/core";
 import { isPillar, lintText } from "@autopilot/research";
 import type { BatchItemView, Warning } from "./types.js";
 
@@ -19,7 +19,7 @@ export interface WarningContext {
    */
   clipSiblings?: ClipSibling[];
   /** media id → its same-video / derived media (@autopilot/db videoFamily). Absent = only the same media id matches. */
-  videoFamilies?: Map<string, Map<string, { relation: VideoRelation; why: VideoMatchWhy }>>;
+  videoFamilies?: Map<string, Map<string, VideoMatch>>;
   /** F26 judge: other posts' captions (last 30 days, any batch). Absent = only this batch is compared. */
   recentPosts?: Array<{ id: string; platform: Platform; caption: string }>;
 }

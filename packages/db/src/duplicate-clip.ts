@@ -1,5 +1,6 @@
 import {
   buildVideoIndex,
+  relationOn,
   classifyVideoUse,
   editSecondsOf,
   VIDEO_REPEAT,
@@ -9,8 +10,7 @@ import {
   type Platform,
   type VideoIdentity,
   type VideoIndex,
-  type VideoMatchWhy,
-  type VideoRelation,
+  type VideoMatch,
   type VideoUse,
 } from "@autopilot/core";
 import type { Queryable } from "./auth-admin.js";
@@ -32,7 +32,8 @@ export const CLIP_PUBLISHED_AT_SQL = (alias = "bi") => `coalesce(${alias}.schedu
 
 /** Every media row's identity: lineage (derived_from + the Studio edit's clips), fingerprint, name, duration, new edits. */
 export const VIDEO_INDEX_SQL = `select m.id, m.derived_from, m.fingerprint, m.source_path, m.duration_s,
-       e.kind as edit_kind, e.params as edit_params, e.sound_id as edit_sound_id, src.duration_s as edit_source_duration_s
+       e.kind as edit_kind, e.params as edit_params, e.sound_id as edit_sound_id, src.duration_s as edit_source_duration_s,
+       (select a.template_info->>'remakeOf' from auto_edits a where a.result_media_id = m.id and a.template_info->>'remakeOf' is not null limit 1) as remake_of
   from media m
   left join (select distinct on (me.result_media_id) me.result_media_id, me.kind, me.params, me.sound_id, me.source_media_id from media_edits me
               where me.result_media_id is not null order by me.result_media_id, (me.status = 'done') desc, me.finished_at desc nulls last) e on e.result_media_id = m.id
@@ -65,6 +66,7 @@ export function videoIdentityOf(r: Record<string, unknown>): VideoIdentity {
     durationS,
     newEdits,
     ...(cuts?.length ? { cuts } : {}),
+    ...(typeof r.remake_of === "string" ? { remakeOf: r.remake_of } : {}),
   };
 }
 
@@ -101,7 +103,7 @@ export async function loadVideoUses(db: Queryable, q: { mediaIds: readonly strin
   return (rows as Array<Record<string, unknown>>).map(clipSiblingOf);
 }
 
-export type VideoFamily = Map<string, { relation: VideoRelation; why: VideoMatchWhy }>;
+export type VideoFamily = Map<string, VideoMatch>;
 
 export interface VideoUseQuery {
   platform: Platform;
@@ -168,7 +170,7 @@ export async function blockedVideoIds(db: Queryable, q: { platform: Platform; no
     if (!useStatus(s) || (s.scheduledFor == null && s.status !== "published")) continue;
     if (seen.has(s.mediaId)) continue;
     seen.add(s.mediaId);
-    for (const [m, r] of videoFamily(ix, s.mediaId)) if (r.relation === "same") out.add(m);
+    for (const [m, r] of videoFamily(ix, s.mediaId)) if (relationOn(q.platform, r) === "same") out.add(m);
   }
   return out;
 }

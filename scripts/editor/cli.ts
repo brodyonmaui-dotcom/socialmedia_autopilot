@@ -208,6 +208,9 @@ const report = (plan: Plan, stage: "looking" | "cutting" | "checking" | "sending
 
 /** A plan to fill in for something he asked for: his style, his clips. */
 export function askFile(a: Record<string, any>): Plan {
+  // A new try starts from the version he posted, light and hidden signs included.
+  const old = a.remakeBrief?.previous;
+  if (old?.edl) return { askId: a.id, template: old.template ?? a.style ?? "gym-edit", videoType: old.videoType ?? "workout", caption: "", title: "", note: "", ...(old.bench ?? {}), edl: old.edl } as Plan;
   const speaks = a.clips[0]?.videoType === "yap" || a.clips[0]?.videoType === "trading" || a.style === "talking" || a.style === "montage";
   const cuts = a.part ? [a.part] : a.clips.map((c: Record<string, any>) => ({ mediaId: c.id, inS: 0, outS: Math.round((c.durationS ?? 10) * 100) / 100 }));
   return {
@@ -431,7 +434,7 @@ export async function main(argv: string[]): Promise<void> {
     const file = join(ROOT, `${(pos[1] ?? pos[0]!.slice(0, 8)).replace(/\.json$/i, "").replace(/[^\w-]+/g, "-")}.json`);
     mkdirSync(ROOT, { recursive: true });
     writeFileSync(file, `${JSON.stringify(ask ? plan : planFile(plan), null, 1)}\n`, { flag: "wx" }); // never over a plan that's there
-    return say(`${file} (${ask ? "what he asked for: his clips whole, now cut it" : plan.redoId ? "answers his redo" : plan.fixOf ? "takes the place of the one in Review" : "a copy: handing it in makes a new video"})`);
+    return say(`${file} (${ask ? ask.remakeBrief?.previous?.edl ? "the reel he posted: now make it differ in at least two ways" : "what he asked for: his clips whole, now cut it" : plan.redoId ? "answers his redo" : plan.fixOf ? "takes the place of the one in Review" : "a copy: handing it in makes a new video"})`);
   }
   if (cmd === "status") return say(JSON.stringify(await get(`/edits/${pos[0]}`)));
   const file = pos[0];

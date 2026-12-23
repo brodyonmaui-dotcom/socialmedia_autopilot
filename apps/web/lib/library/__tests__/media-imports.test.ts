@@ -13,7 +13,7 @@ import { describe, expect, it } from "vitest";
  * and `cloud-edits`, `cloud-memory`, `cloud-clips`, `cloud-sounds` (2026-12-22: SQL + cloud-rules + edl only; Claude's cloud
  * editor, what it remembers, what it saw in each clip and heard in each sound), and `cloud-queue`, `cloud-moments`,
  * `cloud-rules`, `cloud-words`, `editor-start`, `settings-row` (2026-12-23: the same; Claude's list, moments from long
- * talks, the rules, transcripts, starting a session, one settings row).
+ * talks, the rules, transcripts, starting a session, one settings row), and `cloud-remake` (a new try of a posted reel).
  */
 const web = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const SKIP = new Set(["node_modules", "__tests__", "public"]);
@@ -42,7 +42,7 @@ describe("web imports of @autopilot/media", () => {
     let ok = 0;
     for (const f of files) {
       for (const m of readFileSync(f, "utf8").matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)["'](@autopilot\/media(?:\/[^"']*)?)["']/g)) {
-        if (/^@autopilot\/media\/src\/(qa-types|reel-plan|edl|storage|auto-edit-store|style|template-settings|split-import|cloud-edits|cloud-memory|cloud-clips|cloud-sounds|cloud-queue|cloud-moments|cloud-words|editor-start|cloud-rules|settings-row|edit-alerts|feedback)(\.js|\.ts)?$/.test(m[1]!)) ok++;
+        if (/^@autopilot\/media\/src\/(qa-types|reel-plan|edl|storage|auto-edit-store|style|template-settings|split-import|cloud-edits|cloud-memory|cloud-clips|cloud-sounds|cloud-queue|cloud-remake|cloud-moments|cloud-words|editor-start|cloud-rules|settings-row|edit-alerts|feedback)(\.js|\.ts)?$/.test(m[1]!)) ok++;
         else bad.push(`${relative(web, f)}: ${m[1]}`);
       }
     }
@@ -60,11 +60,12 @@ describe("web imports of @autopilot/media", () => {
 
   it("cloud-edits and cloud-rules import no node module and nothing with ffmpeg", () => {
     const deps = (f: string) => [...readFileSync(resolve(web, "../../packages/media/src", f), "utf8").matchAll(/(?:^import|^export|^\}) ?[^;]*?from ["']([^"']+)["']/gm)].map((m) => m[1]);
-    expect([...new Set(deps("cloud-edits.ts"))].sort()).toEqual(["./cloud-clips.js", "./cloud-memory.js", "./cloud-queue.js", "./cloud-rules.js", "./cloud-sounds.js", "./edit-alerts.js", "./edl.js", "./sessions.js", "@autopilot/core"]);
+    expect([...new Set(deps("cloud-edits.ts"))].sort()).toEqual(["./cloud-clips.js", "./cloud-memory.js", "./cloud-queue.js", "./cloud-remake.js", "./cloud-rules.js", "./cloud-sounds.js", "./edit-alerts.js", "./edl.js", "./sessions.js", "@autopilot/core"]);
     expect([...new Set(deps("cloud-memory.ts"))].sort()).toEqual(["./sessions.js", "./settings-row.js"]);
     expect([...new Set(deps("cloud-clips.ts"))].sort()).toEqual(["./cloud-rules.js", "./sessions.js", "./settings-row.js"]);
     expect([...new Set(deps("cloud-sounds.ts"))].sort()).toEqual(["./sessions.js", "./settings-row.js"]);
     expect([...new Set(deps("cloud-queue.ts"))].sort()).toEqual(["./cloud-rules.js", "./sessions.js", "./settings-row.js"]);
+    expect([...new Set(deps("cloud-remake.ts"))].sort()).toEqual(["./cloud-queue.js", "./cloud-rules.js", "./edl.js", "./sessions.js"]);
     expect([...new Set(deps("cloud-moments.ts"))].sort()).toEqual(["./cloud-queue.js", "./sessions.js", "./settings-row.js"]);
     for (const f of ["settings-row.ts", "cloud-memory.ts", "cloud-clips.ts", "cloud-sounds.ts", "cloud-queue.ts", "cloud-moments.ts"]) expect(readFileSync(resolve(web, "../../packages/media/src", f), "utf8")).toContain('import type { AutoEditDb } from "./sessions.js"');
     expect(deps("settings-row.ts")).toEqual(["./sessions.js"]);

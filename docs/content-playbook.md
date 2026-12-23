@@ -41,7 +41,8 @@ Hook formulas:
 
 ## 4. Trial Reels "Manage Versions" (later)
 - Up to **5 versions** of one reel (different hooks or instrumentals), one per day; the winner graduates (damianappice: https://www.instagram.com/reel/Dco8DB2oRRt/).
-- Status: our API trials are refused (subcode 2207081, a permission-level refusal at ~137 followers; research.md 2026-11-12). Use this only once the daily re-probe passes; until then, run the same test as regular-reel re-hooks (§3) spaced a week apart.
+- **2026-12-23: the app does this now.** Instagram page → Trial reels → a reel → "Remake this trial" (docs/runbooks/trial-reels.md). Make the versions different in picture, not only in text or song: Instagram says it limits repeats.
+- Status in November: our API trials were refused (subcode 2207081, a permission-level refusal at ~137 followers; research.md 2026-11-12). Use this only once the daily re-probe passes; until then, run the same test as regular-reel re-hooks (§3) spaced a week apart.
 
 ## 5. The listicle method (mix it in, don't build on it)
 - Describe a *person*, with progressive intrigue: surface trait → detailed trait. Each item is one sentence trait + one sentence why (nicktarmo: https://www.instagram.com/reel/DdAFS1PRxQO/).

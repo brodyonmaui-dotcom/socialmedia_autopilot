@@ -24,6 +24,7 @@ import type { ClipText } from "../../lib/library/add-to-calendar.js";
 import { approveAndSchedule, scheduleNote } from "../../lib/library/approve-and-schedule.js";
 import { isUuid } from "../../lib/library/data.js";
 import { judgeCaption } from "../../lib/review/load.js";
+import { getIgTrialReels, trialAllowed, trialNote } from "../../lib/settings/ig-trial.js";
 import { cloudRedoNote, redoNote } from "../../lib/review/redo.js";
 import { editorNow } from "../../lib/review/start-editor.js";
 import { parseApproveInput } from "../../lib/review/view.js";
@@ -59,6 +60,9 @@ export async function approveReviewAction(fd: FormData): Promise<Result<{ note: 
     const pool = getPool();
     const [item] = await listReviewItems(pool, { mediaIds: [input.mediaId], limit: 1 });
     if (!item) return { ok: false, error: "That video isn't waiting in Review any more." };
+    // A new try of a reel he already posted never goes to his followers by accident: as a trial reel, or not at all.
+    const ig = item.remakeOf && input.trial !== false && input.platforms.includes("instagram") ? await getIgTrialReels(pool) : null;
+    if (ig && !trialAllowed(ig)) return { ok: false, error: `${trialNote(ig)} It's still in Review.` };
     const moved = (await applyCreatorLifecycle(pool, [input.mediaId], { kind: "approve" }))[0];
     if (!moved?.ok) return { ok: false, error: moved?.reason ?? "It couldn't be approved." };
     approved = true;
@@ -72,6 +76,7 @@ export async function approveReviewAction(fd: FormData): Promise<Result<{ note: 
       sessionId: session.id,
       approve: true,
       tiktokInbox: item.tiktokAsDraft ? [input.mediaId] : [],
+      instagramAs: input.trial === false ? "regular" : item.remakeOf ? "only" : input.trial ? "trial" : undefined,
     });
     // Nothing got onto the calendar: an approved video nobody scheduled would just disappear from here.
     if (r.scheduled === 0 && r.stayed.length === 0 && (await backToReview(pool, input.mediaId))) return { ok: false, error: `${scheduleNote(r, true)}. It's still in Review.` };

@@ -155,3 +155,12 @@ Source: type definitions of `@zernio/node` 0.4.305 on npm (repository zernio-dev
 Meta's docs site isn't reachable from the cloud environment; read in Meta's own sample app (`fbsamples/reels_publishing_apis`, README and code), the official SDK (`facebook_business` 27.0.2) and search excerpts of the reference page.
 - `thumb_offset` on `POST /{ig-user-id}/media` (REELS): the cover frame's place in the video, in **milliseconds**; default 0 = first frame. `cover_url` wins when both are given. Not exercised live yet; if Graph answers code 100 the app asks again without it.
 - `reels_skip_rate`: views gone within the first 3 seconds, divided by initial views; reels only, "estimated" and "in development".
+
+### Trial reels: rules, numbers, taking one down (2026-12-23)
+Meta's docs and help sites aren't reachable from the cloud environment; read as search excerpts of their own pages.
+- **Official (Help Center, "About trial reels"):** professional accounts need 200 followers or more, personal ones 1,000. Shown only to people who don't follow you, not on the profile grid, until shared with everyone. Key numbers about 24 h after sharing. **Reach may be limited when Instagram detects content that was already shared; it advises making a new reel.**
+- **Official (developer docs):** `trial_params.graduation_strategy` = `MANUAL` or `SS_PERFORMANCE`, reels only; a manual trial is shared with everyone in the Instagram app, not through the API.
+- **Official (changelog, 2025-12-03):** `DELETE /{ig-media-id}` deletes posts, reels and stories; Facebook Login path; needs `instagram_basic` + `instagram_manage_contents`. Our token has no `instagram_manage_contents`. Not used.
+- **Second-hand (blogs):** Instagram's head said in September 2026 that repeated trial reels can be recognized and limited; a creator test saw no gain from changing only hook, song or voice, but did from other footage. Hence the app's rule: a new try differs in at least two of opening, song, words, footage.
+- **Not documented:** whether trials are listed in `/media`, and whether insights answer for them. The app asks for each post by its id (`apps/worker/src/jobs/post-numbers.ts`) and gives up after 6 tries per checkpoint. Check the first real trial 24 h after it went out.
+- No source shows that deleting a trial helps the next one. Deleting can't be undone.

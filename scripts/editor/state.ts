@@ -33,6 +33,13 @@ function redo(r: Any): string[] {
   if (r.chips?.length) out.push(`    tapped: ${r.chips.join(", ")}`);
   out.push(`    his words: ${r.feedback ? String(r.feedback).trim() : "(none: just a fresh version)"}`);
   out.push(`    was: title "${one(r.previous?.title, 100)}" · caption "${one(r.previous?.caption, 300)}"`);
+  out.push(...cutLines(e));
+  return out;
+}
+
+/** How an earlier version was made. */
+function cutLines(e: Any | null | undefined): string[] {
+  const out: string[] = [];
   if (e) {
     out.push(`    cuts: ${e.clips.map((c: Any) => `${c.mediaId} ${c.inS}-${c.outS}${c.speed !== 1 ? ` x${c.speed}` : ""}`).join(" | ")}`);
     for (const t of e.texts ?? []) out.push(`    text: "${one(t.text, 90)}" ${t.startS}-${t.endS} y=${t.y ?? t.position} ${t.font ?? "classic"}${t.size ? ` ${t.size}` : ""}`);
@@ -45,6 +52,13 @@ function redo(r: Any): string[] {
 function ask(a: Any, i: number): string[] {
   const out = [`- ${i + 1}. ${a.id} ${a.style ?? "style: you decide"}${a.first ? " · FIRST, before the redos" : ""}${a.lastError ? ` (last try failed: ${one(a.lastError)})` : ""}`];
   out.push(`    his words: ${a.words ? String(a.words).trim() : "(none)"}`);
+  const b = a.remakeBrief as Any | undefined;
+  if (a.remake) {
+    out.push(`    A NEW TRY (number ${(b?.tries ?? 1) + 1}) of his posted reel "${one(a.remake.title, 100)}"${b?.postedAt ? `, posted ${String(b.postedAt).slice(0, 10)}` : ""}: at least two of opening, song, words, footage must differ from every earlier try`);
+    if (b?.views != null) out.push(`    it got: ${n(b.views)} views${held(b)}. ${b.judged ?? ""}`.trimEnd());
+    if (b?.caption) out.push(`    its caption: "${one(b.caption, 300)}"`);
+    out.push(...cutLines(b?.previous?.edl));
+  }
   if (a.part) out.push(`    this part of it: ${a.part.mediaId} ${a.part.inS}-${a.part.outS}`);
   out.push(...(a.clips.length ? a.clips.map((c: Any) => `    clip ${c.id} ${secs(c.durationS)} ${c.videoType ?? "untyped"} ${c.lifecycle} ${c.name ?? ""}`) : ["    clips: you pick"]));
   return out;

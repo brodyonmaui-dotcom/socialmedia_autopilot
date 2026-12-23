@@ -6,7 +6,7 @@ import type { Metrics } from "./types.js";
  * (GETs only), so it isn't gated by DRY_RUN, but real sources need tokens and live on the
  * worker; tests and the report run on fakes.
  */
-export const SNAPSHOT_AGES_H = [24, 72, 168, 672] as const;
+export const SNAPSHOT_AGES_H = [24, 48, 72, 168, 672] as const;
 
 export interface MetricsSource {
   platform: Platform;

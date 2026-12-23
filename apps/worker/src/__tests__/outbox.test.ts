@@ -9,7 +9,7 @@ interface FakeRow {
   platform: string;
   caption: string;
   title: string | null;
-  trial: null | { tiktokDraft?: boolean };
+  trial: null | { tiktokDraft?: boolean; graduationStrategy?: string; only?: boolean; regular?: boolean };
   scheduled_for: string;
   status: string;
   attempts: number;
@@ -221,6 +221,12 @@ describe("PgOutboxStore", () => {
     const pool = fakePool([{ ...base, platform: "tiktok", trial: { tiktokDraft: true }, status: "queued", attempts: 2, next_attempt_at: NOW }]);
     const [post] = await new PgOutboxStore(pool, "https://m").listDue(new Date(NOW));
     expect(post).toMatchObject({ id: "item-1", platform: "tiktok", tiktokDraft: true, status: "queued", attempts: 2, nextAttemptAt: "2026-11-01T09:30:00.000Z", mediaId: "media-1", mediaUrl: "https://m/library/abc.mp4" });
+  });
+  it("Instagram: a reel he set to regular stays regular with trials on, and a new try is a trial or nothing", async () => {
+    const pool = fakePool([{ ...base, platform: "instagram", trial: { regular: true } }, { ...base, id: "item-2", platform: "instagram", trial: { graduationStrategy: "MANUAL", only: true } }], { settings: { ig_trial_reels: { on: true } } });
+    const [regular, again] = await new PgOutboxStore(pool, "https://m").listDue(new Date(NOW));
+    expect(regular!.trial).toBeFalsy();
+    expect(again!.trial).toEqual({ graduationStrategy: "MANUAL", only: true });
   });
   it("listDue SQL carries the approval gate: approved batch and a stamped item", async () => {
     const pool = fakePool([base]);

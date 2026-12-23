@@ -67,7 +67,8 @@ interface Row {
   platform: Platform;
   caption: string;
   title: string | null;
-  trial: { tiktokDraft?: boolean; graduationStrategy?: "MANUAL" | "SS_PERFORMANCE"; graduation_strategy?: "MANUAL" | "SS_PERFORMANCE" } | null;
+  /** `regular` = he chose a regular reel in Review: the Settings default leaves it alone. */
+  trial: { tiktokDraft?: boolean; regular?: boolean; only?: boolean; graduationStrategy?: "MANUAL" | "SS_PERFORMANCE"; graduation_strategy?: "MANUAL" | "SS_PERFORMANCE" } | null;
   scheduled_for: string | Date;
   status: OutboxPost["status"];
   attempts: number;
@@ -144,7 +145,7 @@ export class PgOutboxStore implements OutboxStore {
       mediaId: r.media_id,
       tiktokDraft: r.trial?.tiktokDraft === true,
       coverS: r.cover_s != null && Number.isFinite(Number(r.cover_s)) ? Number(r.cover_s) : undefined,
-      trial: r.platform === "instagram" && (r.trial?.graduationStrategy ?? r.trial?.graduation_strategy) ? { graduationStrategy: (r.trial.graduationStrategy ?? r.trial.graduation_strategy)! } : undefined,
+      trial: r.platform === "instagram" && (r.trial?.graduationStrategy ?? r.trial?.graduation_strategy) ? { graduationStrategy: (r.trial.graduationStrategy ?? r.trial.graduation_strategy)!, ...(r.trial.only === true ? { only: true } : {}) } : undefined,
     };
   }
 

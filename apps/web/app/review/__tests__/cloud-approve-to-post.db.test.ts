@@ -3,13 +3,16 @@ import { copyFileSync, writeFileSync } from "node:fs";
 import type { OutboxPost, Platform, PlatformAdapter } from "@autopilot/core";
 import type { QaResult } from "@autopilot/media";
 import { requestCloudRedo } from "@autopilot/media/src/cloud-edits.js";
+import { askRemake } from "@autopilot/media/src/cloud-remake.js";
 import pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { runMediaIngestOnce, type IngestRunner } from "../../../../worker/src/jobs/media-ingest.js";
 import { runOutboxWith, type OutboxPool } from "../../../../worker/src/jobs/outbox.js";
 import { PgBatchStore } from "../../../lib/batches/pg-store.js";
 import { planTransition } from "../../../lib/batches/transitions.js";
-import { editorComplete, editorHandIn, editorSign, type EditorDeps } from "../../../lib/editor/api.js";
+import { editorComplete, editorHandIn, editorSign, editorState, type EditorDeps } from "../../../lib/editor/api.js";
+import { judgePost, loadIgPosts } from "../../../lib/platforms/ig-posts.js";
+import { loadTries } from "../../../lib/platforms/ig-remakes.js";
 import { fakeStorage } from "../../../lib/uploads/__tests__/fake-storage.js";
 
 /**
@@ -28,7 +31,7 @@ vi.mock("next/navigation", () => ({ redirect: vi.fn() }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 const { approveReviewAction } = await import("../actions.js");
 
-type Item = { id: string; platform: Platform; status: string; caption: string; title: string | null; scheduled_for: Date; trial: { tiktokDraft?: boolean } | null };
+type Item = { id: string; platform: Platform; status: string; caption: string; title: string | null; scheduled_for: Date; trial: { tiktokDraft?: boolean; graduationStrategy?: string; only?: boolean; regular?: boolean } | null };
 
 describe.skipIf(!url)("a cloud edit from Approve to posted (db, fake adapters)", () => {
   let pool: pg.Pool;
@@ -94,12 +97,13 @@ describe.skipIf(!url)("a cloud edit from Approve to posted (db, fake adapters)",
     if (r.kind !== "done") throw new Error(JSON.stringify(r));
     return r.mediaId;
   };
-  const approve = async (mediaId: string, plan: { caption: string; title: string }, platforms = ["instagram", "tiktok", "youtube"]) => {
+  const approve = async (mediaId: string, plan: { caption: string; title: string }, platforms = ["instagram", "tiktok", "youtube"], trial?: "on" | "off") => {
     const fd = new FormData();
     fd.set("mediaId", mediaId);
     fd.set("caption", plan.caption);
     fd.set("title", plan.title);
     for (const p of platforms) fd.append("platform", p);
+    if (trial) fd.set("trial", trial);
     return approveReviewAction(fd);
   };
   const items = async (mediaId: string): Promise<Item[]> => {
@@ -235,6 +239,61 @@ describe.skipIf(!url)("a cloud edit from Approve to posted (db, fake adapters)",
     expect(await approve(second, b)).toEqual({ ok: false, error: "Nothing scheduled · 3 skipped (already scheduled). It's still in Review." });
     expect(await items(second)).toEqual([]);
     expect(await lifecycle(second)).toBe("review");
+  });
+
+  it("remake this trial: onto the list with its numbers, too-similar cuts are refused, and the new try goes out as a trial reel only", async () => {
+    const take = await clip();
+    const a = gym(take, 2);
+    const first = await file(a);
+    expect(await approve(first, a, ["instagram"], "on")).toMatchObject({ ok: true });
+    const [item] = await items(first);
+    expect(item!.trial).toEqual({ graduationStrategy: "MANUAL" });
+    expect(await askRemake(db, { itemId: item!.id, words: "", chips: [] })).toEqual({ ok: false, error: "That reel wasn't found." }); // not out yet
+    await tick(new Date(item!.scheduled_for.getTime() + 60_000));
+    expect(sent.at(-1)!.post.trial).toEqual({ graduationStrategy: "MANUAL" });
+    const later = new Date(item!.scheduled_for.getTime() + 30 * HOUR);
+    vi.setSystemTime(later);
+    await db.query(`insert into post_metrics (batch_item_id, age_hours, metrics, captured_at) values ($1, 24, '{"views": 312, "avgWatchTime": 4200, "skipRate": 61}', $2)`, [item!.id, later]);
+
+    const asked = await askRemake(db, { itemId: item!.id, words: "start on the last rep", chips: ["sound", "nonsense"] });
+    if (!asked.ok) throw new Error(asked.error);
+    expect(await askRemake(db, { itemId: item!.id, words: "again", chips: [] })).toMatchObject({ ok: false });
+    const state = await (await editorState(d)).json();
+    const ask = state.asks.find((x: { id: string }) => x.id === asked.id);
+    expect(ask).toMatchObject({ words: "Different song. start on the last rep", clipIds: [take], remake: { itemId: item!.id, mediaId: first }, remakeBrief: { views: 312, avgWatchS: 4.2, skippedPct: 61, tries: 1, previous: { template: "gym-edit" } } });
+    expect(ask.remakeBrief.previous.edl.clips[0]).toMatchObject({ mediaId: take, inS: 2 });
+    const [out] = await loadIgPosts(db, { now: later, itemIds: [item!.id] });
+    expect(out).toMatchObject({ trial: true, points: [{ views: 312 }] });
+    expect(judgePost(out!, [], later).verdict).toBe("early");
+    expect((await loadTries(nested() as never, out!, later, "UTC")).next?.text).toMatch(/on Claude's list/);
+
+    // One second of another opening isn't a new reel: only the opening differs.
+    const refused = await (await editorHandIn(d, post({ ...gym(take, 4), askId: asked.id, sizeBytes: 9 }))).json();
+    expect(JSON.stringify(refused)).toContain("So far only the opening is different");
+    const b = { ...gym(take, 40, { sound: { soundId: await sound(), offsetS: 0, volume: 0.5 }, audio: "gym" }), askId: asked.id };
+    const second = await file(b);
+    expect((await loadTries(nested() as never, out!, later, "UTC")).next?.text).toMatch(/in Review/);
+    expect(await approve(second, b, ["instagram"], "on")).toMatchObject({ ok: true }); // a day after the first, same take
+    const [again] = await items(second);
+    expect((await loadTries(nested() as never, out!, later, "UTC")).next?.text).toMatch(/^A new try is planned for/);
+    expect(again!.trial).toEqual({ graduationStrategy: "MANUAL", only: true });
+    await tick(new Date(again!.scheduled_for.getTime() + 60_000));
+    expect(sent.at(-1)!.post).toMatchObject({ id: again!.id, trial: { graduationStrategy: "MANUAL", only: true } });
+    const tries = await loadTries(nested() as never, out!, new Date(again!.scheduled_for.getTime() + HOUR), "UTC");
+    expect(tries.posted.map((p) => p.itemId)).toEqual([again!.id, item!.id]);
+    expect(tries.next).toBeNull();
+  });
+
+  it("below Instagram's minimum: a new try stays in Review, and nothing is planned", async () => {
+    const a = gym(await clip());
+    const id = await file(a);
+    await db.query(`update auto_edits set template_info = jsonb_build_object('remakeOf', $2::text) where result_media_id = $1`, [id, randomUUID()]);
+    await db.query(`insert into account_snapshots (platform, captured_on, followers) values ('instagram', '2094-03-01', 137)`);
+    const r = await approve(id, a, ["instagram"]);
+    await db.query(`delete from account_snapshots where captured_on = '2094-03-01'`);
+    expect(r).toEqual({ ok: false, error: "Instagram allows trial reels from 200 followers, and you have 137. It's still in Review." });
+    expect(await items(id)).toEqual([]);
+    expect(await lifecycle(id)).toBe("review");
   });
 
   it("no open time on a platform: says so (not 'already scheduled'); none anywhere: the video stays in Review", async () => {

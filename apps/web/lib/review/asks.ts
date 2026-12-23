@@ -98,7 +98,8 @@ export function whenText(t: JobTime, now: Date, timeZone: string): string {
 /** A file name without its folder and ending. */
 export const clipName = (name: string | null): string => (name ?? "a clip").replace(/^.*[\\/]/, "").replace(/\.[^.]*$/, "");
 
-export function askTitle(a: Pick<OpenAsk, "style" | "clips">): string {
+export function askTitle(a: Pick<OpenAsk, "style" | "clips" | "remake">): string {
+  if (a.remake) return `New try of “${a.remake.title}”`;
   const what = a.style ? askStyle(a.style).label : "An edit";
   if (a.clips.length === 0) return a.style ? what : "Claude picks the clips and the style";
   return `${what} from ${a.clips.length === 1 ? clipName(a.clips[0]!.name) : `${a.clips.length} clips`}`;

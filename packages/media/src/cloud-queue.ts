@@ -16,6 +16,14 @@ export interface AskPart {
   inS: number;
   outS: number;
 }
+/** "Make this trial again, differently": the post it starts from. */
+export interface AskRemake {
+  /** The post (batch_items) whose numbers he looked at. */
+  itemId: string;
+  /** Its video. */
+  mediaId: string;
+  title: string;
+}
 export interface CloudAsk {
   id: string;
   at: string;
@@ -25,6 +33,7 @@ export interface CloudAsk {
   /** What to make it from; empty = Claude picks. */
   clipIds: string[];
   part: AskPart | null;
+  remake: AskRemake | null;
   /** "Do this first". */
   first: boolean;
   /** Edits handed in for it. */
@@ -78,6 +87,7 @@ export function asQueue(v: unknown): CloudQueue {
               words: String(a.words ?? ""),
               clipIds: arr(a.clipIds).filter(isUuid),
               part: a.part && isUuid(a.part.mediaId) && Number.isFinite(a.part.inS) && Number.isFinite(a.part.outS) ? { mediaId: a.part.mediaId, inS: a.part.inS, outS: a.part.outS } : null,
+              remake: a.remake && isUuid(a.remake.itemId) && isUuid(a.remake.mediaId) ? { itemId: a.remake.itemId, mediaId: a.remake.mediaId, title: String(a.remake.title ?? "") } : null,
               first: a.first === true,
               editIds: arr(a.editIds).filter(isUuid),
               cant: str(a.cant),
@@ -108,6 +118,7 @@ export interface AskInput {
   words?: unknown;
   clipIds?: unknown;
   part?: AskPart | null;
+  remake?: AskRemake | null;
 }
 export type AskResult = { ok: true; id: string; existing: boolean } | { ok: false; error: string };
 
@@ -131,8 +142,8 @@ export async function addAsk(db: AutoEditDb, input: AskInput, o: { now?: Date; i
   }
   const open = new Set((await openAsks(db)).map((a) => a.id));
   const now = o.now ?? new Date();
-  const ask: CloudAsk = { id: o.id ?? globalThis.crypto.randomUUID(), at: now.toISOString(), style, words, clipIds, part: input.part ?? null, first: false, editIds: [], cant: null, gone: false };
-  const same = (a: CloudAsk) => open.has(a.id) && a.style === style && a.words === words && a.clipIds.join() === clipIds.join() && a.part?.inS === ask.part?.inS && now.getTime() - Date.parse(a.at) < 10 * 60_000;
+  const ask: CloudAsk = { id: o.id ?? globalThis.crypto.randomUUID(), at: now.toISOString(), style, words, clipIds, part: input.part ?? null, remake: input.remake ?? null, first: false, editIds: [], cant: null, gone: false };
+  const same = (a: CloudAsk) => open.has(a.id) && a.style === style && a.words === words && a.clipIds.join() === clipIds.join() && a.part?.inS === ask.part?.inS && a.remake?.itemId === ask.remake?.itemId && now.getTime() - Date.parse(a.at) < 10 * 60_000;
   const r = await change<AskResult>(db, (q) => {
     const twice = q.asks.find(same);
     if (twice) return { q, out: { ok: true, id: twice.id, existing: true } };

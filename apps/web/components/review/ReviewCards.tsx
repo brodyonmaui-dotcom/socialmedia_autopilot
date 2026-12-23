@@ -6,19 +6,20 @@ import { approveReviewAction, judgeCaptionAction } from "../../app/review/action
 import type { ReviewCard } from "../../lib/review/load.js";
 import { cardTemplateLines } from "../../lib/review/make.js";
 import { fmtLength, REVIEW_PLATFORMS, toggleIn, typeName, videoFileName, WRITE_CAPTION_NOTE, type ReviewPlatform } from "../../lib/review/view.js";
-import { Badge, Chip, ChipButton, ConfirmSheet, Icon, InlineNotice, Input, PlatformLogo, Textarea } from "../ui/index.js";
+import { Badge, Chip, ChipButton, ConfirmSheet, Icon, InlineNotice, Input, PlatformLogo, Textarea, Toggle } from "../ui/index.js";
 import { DiscardSheet } from "./DiscardSheet.js";
 import { RedoSheet } from "./RedoSheet.js";
 import { SaveVideo } from "./SaveVideo.js";
 
 /** One card per edit waiting in Review: player, caption, platforms with their next open times, judge chip, the four buttons. */
-export function ReviewCardView({ card, first = false }: { card: ReviewCard; first?: boolean }) {
+export function ReviewCardView({ card, first = false, trial }: { card: ReviewCard; first?: boolean; /** `note` = why Instagram won't take a trial reel now. */ trial: { on: boolean; note: string | null } }) {
   const { item } = card;
   const router = useRouter();
-  const [platforms, setPlatforms] = useState<ReviewPlatform[]>(["instagram", "tiktok", "youtube"]);
+  const [platforms, setPlatforms] = useState<ReviewPlatform[]>(item.remakeOf ? ["instagram"] : ["instagram", "tiktok", "youtube"]);
   const [caption, setCaption] = useState(card.suggestion);
   const [title, setTitle] = useState(card.title);
   const [judge, setJudge] = useState(card.judge);
+  const [asTrial, setAsTrial] = useState(trial.on || !!item.remakeOf);
   const [error, setError] = useState<string | null>(null);
   const [busy, start] = useTransition();
   const seq = useRef(0);
@@ -44,6 +45,7 @@ export function ReviewCardView({ card, first = false }: { card: ReviewCard; firs
       fd.set("mediaId", item.mediaId);
       fd.set("caption", caption);
       fd.set("title", title);
+      if (!trial.note) fd.set("trial", asTrial ? "on" : "off");
       for (const p of platforms) fd.append("platform", p);
       const r = await approveReviewAction(fd).catch(() => ({ ok: false as const, error: "Something went wrong. Check the calendar before trying again." }));
       // The card leaves Review with the video, so what happened (also a post left as a draft) goes to the top of the page.
@@ -75,6 +77,7 @@ export function ReviewCardView({ card, first = false }: { card: ReviewCard; firs
           <span className="text-[14px] text-ds-muted">· {item.sourceIds.length === 1 ? "1 clip" : `${item.sourceIds.length} clips`}</span>
           {card.version ? <Badge tone="neutral">{card.version}</Badge> : null}
           {item.cloud ? <Badge tone="accent">Made by Claude</Badge> : null}
+          {item.remakeOf ? <Badge tone="neutral">New try</Badge> : null}
         </header>
         {item.cloud?.note ? <p className="text-[14px] text-ds-muted">{item.cloud.note}</p> : null}
         {card.version ? <p className="text-[14px] text-ds-muted">Same video, different words on screen. Put each version on a different platform, or discard the one you like less.</p> : null}
@@ -109,6 +112,18 @@ export function ReviewCardView({ card, first = false }: { card: ReviewCard; firs
               </li>
             ))}
           </ul>
+          {platforms.includes("instagram") ? (
+            trial.note ? (
+              <p className="text-[13px] text-ds-muted">{trial.note} {item.remakeOf ? "A new try only goes out as a trial reel, so it has to wait." : "Until then it goes out as a regular reel."}</p>
+            ) : (
+              <Toggle
+                label="Instagram: as a trial reel"
+                description={asTrial ? "Only people who don't follow you see it." : "It goes to your followers and your profile."}
+                checked={asTrial}
+                onChange={setAsTrial}
+              />
+            )
+          ) : null}
           {platforms.includes("tiktok") && item.tiktokAsDraft ? (
             <p className="flex items-start gap-1.5 text-[13px] text-ds-text">
               <Icon name="alert" size={14} className="mt-0.5 shrink-0 text-ds-warn" />
@@ -158,7 +173,10 @@ export function ReviewCardView({ card, first = false }: { card: ReviewCard; firs
                   {slotLines.map((p) => (
                     <li key={p.id} className="flex items-center gap-3 px-3 py-2 text-[14px]">
                       <PlatformLogo platform={p.id} size={16} />
-                      <span className="min-w-0 flex-1 text-ds-text">{p.label}</span>
+                      <span className="min-w-0 flex-1 text-ds-text">
+                        {p.label}
+                        {p.id === "instagram" && asTrial && !trial.note ? <span className="text-ds-muted"> · trial reel</span> : null}
+                      </span>
                       <span className="ds-num shrink-0 text-ds-muted">{card.slots[p.id] ?? "no open time"}</span>
                     </li>
                   ))}
