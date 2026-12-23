@@ -1,7 +1,7 @@
 {
   "date": "2026-12-23",
   "startedAt": "2026-12-23T06:10:00Z",
-  "endedAt": "2026-12-23T07:55:00Z",
+  "endedAt": "2026-12-23T07:36:00Z",
   "model": "see session",
   "session": "cloud · overnight work session",
   "backlogItem": "Speed, production capacity, notifications",
@@ -48,9 +48,9 @@
     "Not tried live: Instagram cover, starting an editing session from the app"
   ],
   "tests": {
-    "passed": 0,
+    "passed": 3578,
     "failed": 0,
-    "notes": "Final run in progress; the full run before it: 3575 passed."
+    "notes": "1 skipped. Web build, typecheck, leak check and simulate-week pass."
   },
   "commits": 8,
   "prUrl": null,
