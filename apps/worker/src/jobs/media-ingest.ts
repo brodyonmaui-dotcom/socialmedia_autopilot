@@ -6,8 +6,9 @@
 // folder NAME as folder; role / video type / topic copied from the upload; on conflict content_hash → 'duplicate')
 // → delete the raw object → 'done'. QA (360p, 2 fps) runs afterwards in the background and never fails an upload.
 // Nothing here publishes anything. The raw object is only ever deleted: after done/duplicate, on abort (cleanup),
-// and 24 h after a failure.
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+// and 24 h after a failure. A file whose processing was cut short (restart, network, storage) goes back to 'uploaded'
+// and is claimed again, twice at most; a file refused for what it is fails at once.
+import { lstatSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { statfs } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -37,12 +38,14 @@ import {
   failCloudEdit,
   finishCloudEdit,
   isCloudUpload,
+  isTransientStorageError,
   makeCoverPoster,
   type MediaStorage,
   type MultipartStorage,
   type ProbeResult,
   type QaResult,
 } from "@autopilot/media";
+import { changeSettingRow, readSettingRow } from "@autopilot/media/src/settings-row.js";
 import pg from "pg";
 import { QUEUES } from "../queue.js";
 import { inTransaction, raiseMediaConfigAlert, type Queryable } from "./media-common.js";
@@ -58,8 +61,15 @@ export const UPLOAD_NEVER_FINISHED = "The upload was never finished.";
 /** The pg channel the web app notifies (`select pg_notify('media_ingest', <upload id>)`) once an upload completes. */
 export const MEDIA_INGEST_CHANNEL = "media_ingest";
 /** A 'processing' row not touched for this long lost its worker. A working one touches it every HEARTBEAT_MS, however long the file. */
-const STALE_PROCESSING = "2 hours";
+const STALE_PROCESSING = "15 minutes";
 const HEARTBEAT_MS = 60_000;
+/** A file whose processing was cut short is tried again this often, then it fails. */
+export const MAX_RETRIES = 2;
+/** After a storage or network error a file rests this long times its try, so a short outage doesn't use up both. */
+const RETRY_WAIT_MS = 5 * 60_000;
+/** settings: { "<upload id>": { n: tries used, after: not before } }, only for files on their way to another try. */
+export const RETRIES_KEY = "media_ingest_retries";
+const RETRIES_KEPT = 200;
 /** Longest one tick may run before pg-boss calls it expired, and the longest one file keeps its heartbeat (a hung transfer must go stale). */
 const MAX_JOB_S = 6 * 60 * 60;
 /** Slow-server speed the time limits are worked out for. */
@@ -144,12 +154,92 @@ export type MediaIngestOutcome =
   | { kind: "paused"; reason: string }
   | { kind: "done"; uploadId: string; mediaId: string }
   | { kind: "duplicate"; uploadId: string; mediaId: string }
+  | { kind: "retry"; uploadId: string }
   | { kind: "failed"; uploadId: string; reason: string };
+
+type Retries = Record<string, { n: number; after: string }>;
+const asRetries = (v: unknown): Retries =>
+  Object.fromEntries(
+    Object.entries((v && typeof v === "object" ? v : {}) as Retries).filter(([id, r]) => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id) && Number.isInteger(r?.n) && typeof r.after === "string"),
+  );
+
+/** A 'processing' row back to 'uploaded' for another try; false = its tries are used up, or it isn't processing any more. */
+async function giveBack(q: Queryable, id: string, now: Date, waitMs: number): Promise<boolean> {
+  const live = new Set((await q.query(`select id from uploads where status in ('uploaded','processing')`)).rows.map((r) => String(r.id)));
+  const n = await changeSettingRow(q, RETRIES_KEY, (cur) => {
+    const all = asRetries(cur);
+    const n = (all[id]?.n ?? 0) + 1;
+    if (n > MAX_RETRIES) return null;
+    const others = Object.entries(all).filter(([k]) => k !== id && live.has(k)); // cancelled ones go
+    others.sort((a, b) => b[1].after.localeCompare(a[1].after)).splice(RETRIES_KEPT - 1);
+    return { value: Object.fromEntries([...others, [id, { n, after: new Date(now.getTime() + n * waitMs).toISOString() }]]), out: n };
+  });
+  if (!n) return false;
+  return (await q.query(`update uploads set status = 'uploaded', updated_at = now() where id = $1 and status = 'processing' returning id`, [id])).rows.length > 0;
+}
+
+/** The file is finished with, one way or the other: its tries are forgotten. */
+const forgetRetries = (db: Queryable, id: string) =>
+  changeSettingRow(db, RETRIES_KEY, (cur) => {
+    const { [id]: mine, ...rest } = asRetries(cur);
+    return mine ? { value: rest, out: true } : null;
+  });
+
+/** Storage, network, or the database going away under the job: nothing wrong with the file. */
+const isTransient = (err: unknown): boolean => {
+  const e = err as { code?: unknown; message?: unknown } | null | undefined;
+  return isTransientStorageError(err) || /^(08|57P0)/.test(String(e?.code)) || /^Connection terminated/.test(String(e?.message));
+};
 
 const fail = async (db: Queryable, id: string, reason: string) => {
   await db.query(`update uploads set status = 'failed', error = $2, updated_at = now(), finished_at = now() where id = $1 and status = 'processing'`, [id, reason]);
   await failCloudEdit(db, id, reason);
+  await forgetRetries(db, id);
 };
+
+/** Rows whose worker is gone (no heartbeat): another try, or 'failed' once those are used up. */
+async function rescueStale(d: MediaIngestDeps, log: (l: string) => void): Promise<void> {
+  const stale = `status = 'processing' and updated_at < now() - interval '${STALE_PROCESSING}'`;
+  const { rows } = await d.db.query(`select id from uploads where ${stale} and ($1::uuid[] is null or id = any($1))`, [d.onlyUploadIds ?? null]);
+  for (const { id } of rows as Array<{ id: string }>) {
+    await inTransaction(d.db, async (q) => {
+      // Looked at again under the row lock: another worker may have rescued it, or its own just said it's alive.
+      if (!(await q.query(`select id from uploads where id = $1 and ${stale} for update skip locked`, [id])).rows[0]) return;
+      const again = await giveBack(q, id, d.now?.() ?? new Date(), 0);
+      if (!again) await fail(q, id, INGEST_INTERRUPTED);
+      log(`[media-ingest] interrupted ${id.slice(0, 8)} · ${again ? "it's tried again" : "no tries left"}`);
+    });
+  }
+}
+
+/** The mkdtemp names of the worker's own jobs (this file, media-fingerprint, auto-edit, ig-catchup, and fingerprint.ts in packages/media). */
+const TEMP_DIR = /^autopilot-(ingest|qa|fp|fpf|vision|autoedit|stylelearn|templatelearn|igc)-[A-Za-z0-9]{6}$/;
+
+/**
+ * At worker start: temp folders an earlier life of this container left behind (a killed job never reaches its own
+ * clean-up; a restart keeps /tmp). Only real folders with those names, last changed before this process started.
+ */
+export function clearLeftoverTempDirs(o: { dir?: string; startedAtMs?: number; log?: (line: string) => void } = {}): number {
+  const dir = o.dir ?? tmpdir();
+  const before = o.startedAtMs ?? Date.now() - process.uptime() * 1000;
+  let cleared = 0;
+  try {
+    for (const name of readdirSync(dir).filter((n) => TEMP_DIR.test(n))) {
+      try {
+        const st = lstatSync(join(dir, name)); // lstat: a link is not a folder, so it's never followed
+        if (!st.isDirectory() || st.mtimeMs >= before) continue;
+        rmSync(join(dir, name), { recursive: true, force: true });
+        cleared++;
+      } catch {
+        // Not removable: the next start tries again.
+      }
+    }
+  } catch {
+    // No temp folder to read: nothing to clear.
+  }
+  if (cleared) (o.log ?? console.log)(`[media] cleared ${cleared} leftover temp folder(s)`);
+  return cleared;
+}
 
 /**
  * Raw objects no longer needed: done/duplicate/aborted rows still holding one (any age), failed rows after 24 h.
@@ -196,11 +286,7 @@ export async function runMediaIngestOnce(d: MediaIngestDeps): Promise<MediaInges
   const log = d.log ?? ((l: string) => console.log(l));
   const runner = d.runner ?? ffmpegIngestRunner;
   const only = d.onlyUploadIds ?? null;
-  await d.db.query(
-    `update uploads set status = 'failed', error = $2, updated_at = now(), finished_at = now()
-      where status = 'processing' and updated_at < now() - interval '${STALE_PROCESSING}' and ($1::uuid[] is null or id = any($1))`,
-    [only, INGEST_INTERRUPTED],
-  );
+  await rescueStale(d, log);
   await cleanupIncoming({ ...d, log });
 
   // Config first, without claiming: a missing R2/ffmpeg must not fail (and lose) a big upload.
@@ -215,12 +301,15 @@ export async function runMediaIngestOnce(d: MediaIngestDeps): Promise<MediaInges
     return { kind: "paused", reason: FFMPEG_MISSING_MESSAGE };
   }
 
+  const nowIso = (d.now?.() ?? new Date()).toISOString();
+  const resting = Object.entries(asRetries(await readSettingRow(d.db, RETRIES_KEY))).flatMap(([id, r]) => (r.after > nowIso ? [id] : []));
+  // Claude's finished edits first (isCloudUpload): one never waits behind a batch of the creator's own files.
   const claimed = await d.db.query(
     `update uploads set status = 'processing', updated_at = now()
-      where id = (select id from uploads where status = 'uploaded' and ($1::uuid[] is null or id = any($1))
-                   order by updated_at for update skip locked limit 1)
+      where id = (select u.id from uploads u where u.status = 'uploaded' and ($1::uuid[] is null or u.id = any($1)) and u.id <> all($2::uuid[])
+                   order by exists (select 1 from auto_edits a where a.upload_id = u.id) desc, u.updated_at for update of u skip locked limit 1)
       returning id, original_name, size_bytes, folder, r2_key, role, video_type, topic, example_for`,
-    [only],
+    [only, resting],
   );
   const job = claimed.rows[0] as
     | {
@@ -290,7 +379,9 @@ export async function runMediaIngestOnce(d: MediaIngestDeps): Promise<MediaInges
     let inserted = false;
     // A video Claude made in a cloud session: it goes to Review with its edit, never to the unsorted clips.
     const cloud = await cloudEditForUpload(d.db, job.id);
-    if (!cloud && (await isCloudUpload(d.db, job.id))) throw new CloudEditError("The edit was closed before its video arrived. Hand it in again.");
+    // Cut short right after its edit was filed: the video is in Review already, only this row still has to close.
+    const filed = !cloud && existing && (await d.db.query("select 1 from auto_edits where upload_id = $1 and status = 'done' and result_media_id = $2", [job.id, existing.id])).rows.length > 0;
+    if (!cloud && !filed && (await isCloudUpload(d.db, job.id))) throw new CloudEditError("The edit was closed before its video arrived. Hand it in again.");
     if (existing && cloud) {
       mediaId = String(existing.id);
       await inTransaction(d.db, (q) => finishCloudEdit(q, cloud, mediaId, false));
@@ -380,6 +471,7 @@ export async function runMediaIngestOnce(d: MediaIngestDeps): Promise<MediaInges
       status,
       mediaId,
     ]);
+    await forgetRetries(d.db, job.id).catch(() => {}); // else the next retry drops it from the list
     // The raw object is no longer needed; if storage refuses now, the next tick's cleanup retries.
     await cleanupIncoming({ db: d.db, storage: d.storage, log, onlyUploadIds: [job.id] });
     log(summary(status));
@@ -394,6 +486,11 @@ export async function runMediaIngestOnce(d: MediaIngestDeps): Promise<MediaInges
     }
     return inserted ? { kind: "done", uploadId: job.id, mediaId } : { kind: "duplicate", uploadId: job.id, mediaId };
   } catch (err) {
+    // Not the file's fault: the raw object is still there, so it goes back in the queue.
+    if (isTransient(err) && (await inTransaction(d.db, (q) => giveBack(q, job.id, d.now?.() ?? new Date(), RETRY_WAIT_MS)))) {
+      log(summary("interrupted") + ` · step ${step} · ${(err as Error)?.name ?? "error"} · it's tried again`);
+      return { kind: "retry", uploadId: job.id };
+    }
     // Plain words only; never echo paths, keys or upstream bodies. The raw object stays 24 h, then cleanup deletes it.
     const reason = err instanceof CloudEditError ? err.message : err instanceof FixError ? (err.code === "unsafe" && /Location/.test(err.message) ? LOCATION_SURVIVED : err.message) : INGEST_FAILED;
     if (err instanceof FixError && err.code === "ffmpeg-missing") await raiseMediaConfigAlert(d.db, INGEST_FFMPEG_ALERT, d.now?.());
@@ -465,6 +562,8 @@ export interface DrainSummary {
   processed: number;
   done: number;
   duplicate: number;
+  /** Cut short by storage or the network, waiting for another try. */
+  retried: number;
   failed: number;
   qaChecked: number;
   paused: string | null;
@@ -475,7 +574,7 @@ export interface DrainSummary {
  * clips still waiting for it (checking for new uploads again between each QA, so ingest always goes first).
  */
 export async function drainMediaIngest(d: MediaIngestDeps): Promise<DrainSummary> {
-  const s: DrainSummary = { processed: 0, done: 0, duplicate: 0, failed: 0, qaChecked: 0, paused: null };
+  const s: DrainSummary = { processed: 0, done: 0, duplicate: 0, retried: 0, failed: 0, qaChecked: 0, paused: null };
   for (;;) {
     const r = await runMediaIngestOnce(d);
     if (r.kind === "paused") {
@@ -486,6 +585,7 @@ export async function drainMediaIngest(d: MediaIngestDeps): Promise<DrainSummary
       s.processed++;
       if (r.kind === "done") s.done++;
       else if (r.kind === "duplicate") s.duplicate++;
+      else if (r.kind === "retry") s.retried++;
       else s.failed++;
       continue;
     }

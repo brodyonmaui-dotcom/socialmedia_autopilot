@@ -154,21 +154,44 @@ async function earlierRanges(db: AutoEditDb, ids: string[], skip: readonly strin
 const NEWNESS_SQL = `case when m.video_type in ('yap','trading') or m.duration_s > ${LONG_TAKE_S} or m.created_at > now() - interval '14 days'
             then greatest(coalesce(m.captured_at, m.created_at), m.created_at) else coalesce(m.captured_at, m.created_at) end`;
 
+export const CLIPS_MAX = 1000;
+export interface CloudClipQuery {
+  sinceDays?: number;
+  limit?: number;
+  /** Leave out this many of the newest first (the next page). */
+  skip?: number;
+  videoType?: string | null;
+  includeUsed?: boolean;
+  /** Only the ones no session has written a line about. */
+  unseen?: boolean;
+  onlyIds?: string[];
+}
 /** Clips a session may cut from, newest first. Untyped and Ready clips are included on purpose, and so are used talking takes. */
-export async function listCloudClips(db: AutoEditDb, opts: { sinceDays?: number; limit?: number; videoType?: string | null; includeUsed?: boolean; onlyIds?: string[] } = {}): Promise<CloudClip[]> {
+export const listCloudClips = async (db: AutoEditDb, opts: CloudClipQuery = {}): Promise<CloudClip[]> => (await pageCloudClips(db, opts)).clips;
+
+/** The same, with how many there are in all: a full library never fits in one list, so a session has to know there's more. */
+export async function pageCloudClips(db: AutoEditDb, opts: CloudClipQuery = {}): Promise<{ clips: CloudClip[]; total: number }> {
+  const notes = await getClipNotes(db);
   const { rows } = await db.query(
-    `select m.id, m.source_path, m.folder, m.video_type, m.topic, m.role, m.lifecycle, m.duration_s, m.width, m.height,
+    `select m.id, m.source_path, m.folder, m.video_type, m.topic, m.role, m.lifecycle, m.duration_s, m.width, m.height, count(*) over ()::int as total,
             coalesce(m.qa->'probe'->>'rotation', '0') in ('90','270') as turned, ${REUSABLE_SQL} as reusable, coalesce(m.captured_at, m.created_at) as at
        from media m
       where ${SOURCE_SQL} and (m.lifecycle = any($1::text[]) or (${REUSABLE_SQL} and (m.video_type is not null or m.duration_s > ${LONG_TAKE_S}))) and ${NEWNESS_SQL} > now() - make_interval(days => $2::int)
-        and ($3::text is null or m.video_type = $3) and ($5::uuid[] is null or m.id = any($5::uuid[]))
-      order by ${NEWNESS_SQL} desc, m.id limit $4`,
-    [opts.includeUsed ? ["new", "ready", "used"] : ["new", "ready"], Math.max(1, Math.min(3650, opts.sinceDays ?? 60)), opts.videoType ?? null, Math.max(1, Math.min(300, opts.limit ?? 150)), opts.onlyIds ?? null],
+        and ($3::text is null or m.video_type = $3) and ($5::uuid[] is null or m.id = any($5::uuid[])) and ($6::uuid[] is null or m.id <> all($6::uuid[]))
+      order by ${NEWNESS_SQL} desc, m.id limit $4 offset $7`,
+    [
+      opts.includeUsed ? ["new", "ready", "used"] : ["new", "ready"],
+      Math.max(1, Math.min(3650, opts.sinceDays ?? 60)),
+      opts.videoType ?? null,
+      Math.max(1, Math.min(CLIPS_MAX, opts.limit ?? 150)),
+      opts.onlyIds ?? null,
+      opts.unseen ? Object.keys(notes) : null,
+      Math.max(0, opts.skip ?? 0),
+    ],
   );
-  const notes = await getClipNotes(db);
   const idsOf = (reusable: boolean) => (rows as Array<{ id: string; reusable: boolean }>).filter((r) => r.reusable === reusable).map((r) => String(r.id));
   const shown = new Map([...(await shownRanges(db, idsOf(false))), ...(await earlierRanges(db, idsOf(true)))]);
-  return (rows as Array<Record<string, unknown>>).map((r) => ({
+  const clips = (rows as Array<Record<string, unknown>>).map((r) => ({
     id: String(r.id),
     name: fileName(r.source_path),
     folder: (r.folder as string | null) ?? null,
@@ -183,6 +206,7 @@ export async function listCloudClips(db: AutoEditDb, opts: { sinceDays?: number;
     shown: shown.get(String(r.id)) ?? [],
     note: notes[String(r.id)] ?? null,
   }));
+  return { clips, total: Number(rows[0]?.total ?? 0) };
 }
 
 export interface CloudSound {

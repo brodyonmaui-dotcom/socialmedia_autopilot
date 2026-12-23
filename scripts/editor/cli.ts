@@ -2,7 +2,7 @@
 // files under logs/editor (gitignored). Nothing here can approve, schedule, post or delete: `submit` puts a finished
 // video in Review; `notes` and `rules` keep what was learned. That's all the app's editor API allows.
 //   pnpm -s editor todo                 one line: is there anything to do?
-//   pnpm -s editor state [--json] | clips [--days 60] [--type workout] [--used] [--all]
+//   pnpm -s editor state [--json] | clips [--days 60] [--type workout] [--new: nobody looked at them] [--used] [--all] [--skip 150]
 //   pnpm -s editor sounds | listen <sound id…> | listen --new           measures a sound once and keeps it in the app
 //   pnpm -s editor add-sounds <file.json>   { "sounds": [{ file, name, use: gym|talk|any, text? }] }: cuts from audio he sent, into Sounds
 //   pnpm -s editor get <id…> | get-sound <id…>
@@ -17,6 +17,7 @@
 //   pnpm -s editor cant <request id> "why"                             it can't be made; he reads why in Review
 //   pnpm -s editor leave                                               done for now: Review stops saying Claude is at work
 import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { checkCloudEdit, CLOUD_FORMATS, edlLoudnessArgs, GYM_SOUND, hashtagProblem, isCloudTemplate, isCloudVideoType, mixVolumes, outputDuration, parseEdl, parseLoudnormMeasurement, parseSilenceSegments, runEdl, runQa, SILENCE_DB, SILENCE_MIN_S, studioFontFor, studioFonts, type Edl } from "../../packages/media/src/index.js";
@@ -155,10 +156,15 @@ async function writeWords(sound: string, kept: string): Promise<Words> {
   return JSON.parse(readFileSync(kept, "utf8")) as Words;
 }
 
-/** What was said, with word times. Listened to once per clip, then kept in logs/editor/words. */
+/** What was said, with word times. Listened to once per clip: kept here in logs/editor/words, and in the app for the next session. */
 async function hear(id: string): Promise<Words> {
   const kept = wordsFile(id);
   if (existsSync(kept)) return JSON.parse(readFileSync(kept, "utf8")) as Words;
+  const before = await api<{ phrases?: Words | null }>("GET", `/words?id=${id}`).catch(() => null);
+  if (before?.status === 200 && before.body?.phrases) {
+    writeFileSync(kept, JSON.stringify(before.body.phrases));
+    return before.body.phrases;
+  }
   const { src, info } = await openClip(id);
   if (!info.hasAudio) throw new Error("This clip has no sound.");
   const wav = join(dir("audio"), `${id.toLowerCase()}.wav`);
@@ -166,19 +172,36 @@ async function hear(id: string): Promise<Words> {
     await sh("ffmpeg", ["-hide_banner", "-nostdin", "-loglevel", "error", "-y", ...src.pre, "-i", src.input, "-vn", "-ac", "1", "-ar", "16000", `${wav}.part.wav`]);
     renameSync(`${wav}.part.wav`, wav);
   }
-  return writeWords(wav, kept);
+  // A long talk takes minutes: Review keeps showing that Claude is at work.
+  const alive = setInterval(() => void progress({ here: true }), 4 * 60_000);
+  try {
+    const words = await writeWords(wav, kept);
+    const r = await api("POST", "/words/save", { id, phrases: words }).catch(() => null);
+    if (r?.status !== 200) say("(heard, but the app didn't keep it: another session will have to listen again)");
+    return words;
+  } finally {
+    clearInterval(alive);
+  }
 }
 
-/** Pauses in a stretch of a take, from the sound `hear` kept. */
+/** Pauses in a stretch of a take, from the sound `hear` kept, or (the words came from the app) from the clip itself. */
 async function pauses(id: string, from: number, to: number): Promise<Array<{ start: number; end: number }>> {
   const wav = join(dir("audio"), `${id.toLowerCase()}.wav`);
-  const r = spawnSync("ffmpeg", ["-hide_banner", "-nostats", "-ss", String(from), "-t", String(to - from), "-i", wav, "-af", `silencedetect=n=${SILENCE_DB}dB:d=${SILENCE_MIN_S}`, "-f", "null", "-"], { encoding: "utf8" });
+  const { src } = existsSync(wav) ? { src: localSource(wav) } : await openClip(id);
+  const r = spawnSync("ffmpeg", ["-hide_banner", "-nostats", "-nostdin", ...src.pre, "-ss", String(from), "-t", String(to - from), "-i", src.input, "-vn", "-ac", "1", "-ar", "16000", "-af", `silencedetect=n=${SILENCE_DB}dB:d=${SILENCE_MIN_S}`, "-f", "null", "-"], { encoding: "utf8" });
   if (r.status !== 0) throw new Error("The pauses couldn't be measured.");
   return parseSilenceSegments(r.stderr, to - from).map((x) => ({ start: from + x.start, end: from + x.end }));
 }
 
 /** Tells the app how far this video is, for the bar he sees. Never a reason to stop. */
-const progress = (body: Record<string, unknown>) => api("POST", "/progress", body).catch(() => null);
+const progress = (body: Record<string, unknown>) => api<{ busy?: boolean }>("POST", "/progress", { ...body, by: sessionName() }).catch(() => null);
+/** A name for this machine's session, made up once: two sessions at the same time must not make the same videos. */
+function sessionName(): string {
+  const f = join(dir("."), "session");
+  if (!existsSync(f)) writeFileSync(f, randomUUID());
+  return readFileSync(f, "utf8").trim();
+}
+const BUSY = "another editing session is at work on his list. Leave it to that one and stop here.";
 const report = (plan: Plan, stage: "looking" | "cutting" | "checking" | "sending") => progress(plan.redoId || plan.askId ? { id: plan.redoId ?? plan.askId, stage } : { id: "own", stage, name: plan.title || "An idea of its own" });
 
 /** A plan to fill in for something he asked for: his style, his clips. */
@@ -259,8 +282,8 @@ export async function main(argv: string[]): Promise<void> {
     return say(opt.json ? JSON.stringify(s, null, 1) : formatState(s));
   }
   if (cmd === "todo") {
-    const [s, c] = await Promise.all([get<Record<string, any>>("/state"), get<{ clips: Array<Record<string, any>> }>("/clips?days=60&limit=300")]);
-    if (!opt.quiet) await progress({ here: true });
+    const [s, c] = await Promise.all([get<Record<string, any>>("/state"), get<{ clips: Array<Record<string, any>> }>("/clips?days=60&limit=1000")]);
+    if (!opt.quiet && (await progress({ here: true }))?.body?.busy) return say(`nothing to do: ${BUSY}`);
     return say(todoLine(s, c.clips));
   }
   if (cmd === "leave") {
@@ -334,14 +357,15 @@ export async function main(argv: string[]): Promise<void> {
     return say(`${added} sounds added`);
   }
   if (cmd === "clips") {
-    const p = new URLSearchParams({ days: opt.days ?? "60", ...(opt.type ? { type: opt.type } : {}), ...(opt.used ? { used: "1" } : {}), ...(opt.limit ? { limit: opt.limit } : {}) });
-    const { clips } = await get<{ clips: Array<Record<string, any>> }>(`/clips?${p}`);
+    const p = new URLSearchParams({ days: opt.days ?? "60", ...(opt.type ? { type: opt.type } : {}), ...(opt.used ? { used: "1" } : {}), ...(opt.new ? { new: "1" } : {}), ...(opt.skip ? { skip: opt.skip } : {}), ...(opt.limit ? { limit: opt.limit } : {}) });
+    const { clips, total } = await get<{ clips: Array<Record<string, any>>; total?: number }>(`/clips?${p}`);
     // Finished videos and clips set aside aren't footage; what an earlier session saw saves looking again.
     const shown = opt.all ? clips : clips.filter((c) => !c.note || c.note.kind === "footage");
     const long = new Set(longTakes(clips).map((c) => c.id));
     for (const c of shown)
       say(`${c.id} ${c.day} ${c.recordedAt.slice(11, 16)}Z ${c.durationS ? `${Math.round(c.durationS)}s` : "?s"} ${c.width && c.height ? `${c.width}x${c.height} ` : ""}${c.videoType ?? "untyped"} ${c.role} ${c.lifecycle}${c.topic ? ` topic="${c.topic}"` : ""}${c.folder ? ` folder="${c.folder}"` : ""}${c.shown.length ? ` shown=${JSON.stringify(c.shown)}` : ""} ${c.name ?? ""}${c.note ? ` | ${c.note.kind === "footage" ? "" : `${c.note.kind.toUpperCase()}${c.note.format ? ` ${c.note.format}` : ""}: `}${c.note.text}` : ""}${long.has(c.id) ? " · long talk, not gone through" : ""}`);
-    return say(`${shown.length} clips${shown.length < clips.length ? ` (${clips.length - shown.length} finished or set aside: --all)` : ""}`);
+    const upTo = num(opt.skip, 0) + clips.length;
+    return say(`${shown.length} clips${shown.length < clips.length ? ` (${clips.length - shown.length} finished or set aside: --all)` : ""}${total && total > upTo ? ` · THERE ARE MORE: this goes up to number ${upTo} of ${total}, newest first. Next: --skip ${upTo}` : ""}`);
   }
   if (cmd === "get" || cmd === "get-sound") {
     for (let i = 0; i < pos.length; i += 3)
@@ -397,10 +421,10 @@ export async function main(argv: string[]): Promise<void> {
     const ask = ((await get<{ asks?: Array<Record<string, any>> }>("/state")).asks ?? []).find((a) => a.id === pos[0]?.toLowerCase());
     const { plan } = ask ? { plan: { ...askFile(ask) } as Record<string, any> } : await get<{ plan: Record<string, any> | null }>(`/edits/${pos[0]}`);
     if (!plan?.edl) throw new Error("That edit has no plan to start from.");
+    if ((plan.redoId || ask) && (await report(plan as Plan, "looking"))?.body?.busy) throw new Error(BUSY);
     const file = join(ROOT, `${(pos[1] ?? pos[0]!.slice(0, 8)).replace(/\.json$/i, "").replace(/[^\w-]+/g, "-")}.json`);
     mkdirSync(ROOT, { recursive: true });
     writeFileSync(file, `${JSON.stringify(ask ? plan : planFile(plan), null, 1)}\n`, { flag: "wx" }); // never over a plan that's there
-    if (plan.redoId || ask) await report(plan as Plan, "looking");
     return say(`${file} (${ask ? "what he asked for: his clips whole, now cut it" : plan.redoId ? "answers his redo" : plan.fixOf ? "takes the place of the one in Review" : "a copy: handing it in makes a new video"})`);
   }
   if (cmd === "status") return say(JSON.stringify(await get(`/edits/${pos[0]}`)));

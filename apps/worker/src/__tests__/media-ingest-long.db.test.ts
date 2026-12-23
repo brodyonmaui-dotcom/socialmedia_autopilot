@@ -114,7 +114,7 @@ describe.skipIf(!url)("ingest of long recordings (db, fake storage + runner)", (
     expect((await runMediaIngestOnce(deps(r, [unknown], { freeBytes: async () => null }))).kind).toBe("done");
   });
 
-  it("a file worked on for over 2 h stays with its worker; a dead worker's file still goes stale", async () => {
+  it("a file worked on for over 2 h stays with its worker", async () => {
     const id = await uploaded();
     let second: unknown;
     const r = runner(30, {
@@ -129,11 +129,6 @@ describe.skipIf(!url)("ingest of long recordings (db, fake storage + runner)", (
     expect((await runMediaIngestOnce(deps(r, [id], { heartbeatMs: 10 }))).kind).toBe("done");
     expect(second).toEqual({ kind: "idle" });
     expect(await row(id)).toMatchObject({ status: "done", error: null });
-
-    const dead = await uploaded();
-    await db.query("update uploads set status = 'processing', updated_at = now() - interval '3 hours' where id = $1", [dead]);
-    await runMediaIngestOnce(deps(runner(30), [dead]));
-    expect((await row(dead)).status).toBe("failed");
   });
 
   it("asking for part links keeps a slow direct upload open past 24 h; an abandoned one is closed and takes no more", async () => {

@@ -5,7 +5,7 @@ import { askedNote, askTitle, buildClaudeList, type RedoInput } from "../asks.js
 const now = new Date("2026-12-22T16:00:00Z");
 const ask = (id: string, over: Partial<OpenAsk> = {}): OpenAsk => ({ id, at: "2026-12-22T15:50:00Z", style: "gym-edit", words: "30 seconds", clipIds: ["c"], part: null, first: false, editIds: [], cant: null, gone: false, clips: [{ id: "c", name: "curls-fixed.mp4", durationS: 40, videoType: "workout", lifecycle: "ready", hasPoster: true }], filing: false, lastError: null, ...over });
 const redo = (id: string, over: Partial<RedoInput> = {}): RedoInput => ({ id, mediaId: `m-${id}`, title: "Bicep day", style: "gym-edit", said: "Text higher up", chips: [], clipUrl: "/x", posterUrl: null, byClaude: true, failed: false, at: "2026-12-22T15:40:00Z", sent: "20 min ago", ...over });
-const list = (o: { asks?: OpenAsk[]; redos?: RedoInput[]; queue?: object; now?: Date }) => buildClaudeList({ asks: o.asks ?? [], redos: o.redos ?? [], queue: asQueue(o.queue ?? {}), now: o.now ?? now, timeZone: "UTC", agoText: () => "10 min ago" });
+const list = (o: { asks?: OpenAsk[]; redos?: RedoInput[]; queue?: object; now?: Date; startable?: boolean }) => buildClaudeList({ asks: o.asks ?? [], redos: o.redos ?? [], queue: asQueue(o.queue ?? {}), now: o.now ?? now, timeZone: "UTC", agoText: () => "10 min ago", startable: o.startable });
 
 describe("Claude's list", () => {
   it("the one marked first, what he sent back, then what he asked for; what can't be made comes last with the reason", () => {
@@ -36,6 +36,15 @@ describe("Claude's list", () => {
     expect(l).toMatchObject({ late: true, head: "Claude should have started at 3:48 PM and hasn't checked in. The next try is around 4:48 PM." });
     expect(list({ asks: [ask("a")], now: new Date("2026-12-22T23:00:00Z") }).rows[0]!.when).toBe("Starts tomorrow around 8:50 AM, ready around 9:00 AM");
     expect(list({}).head).toMatch(/^Nothing on it right now\./);
+  });
+  it("the app can start Claude: a button while nobody is there, then a start in a minute or two", () => {
+    const idle = list({ asks: [ask("a")], startable: true });
+    expect(idle).toMatchObject({ canStart: true, head: "Claude starts around 4:48 PM." });
+    expect(list({ asks: [ask("a")] }).canStart).toBe(false); // not set up
+    const l = list({ asks: [ask("a")], startable: true, queue: { starts: ["2026-12-22T15:59:30Z"] } });
+    expect(l).toMatchObject({ canStart: false, late: false, head: "Claude is getting ready. It starts in a minute or two." });
+    expect(l.rows[0]!.when).toBe("Starts around 4:04 PM, ready around 4:10 PM");
+    expect(list({ asks: [ask("a")], startable: true, now: new Date("2026-12-22T16:45:00Z") }).canStart).toBe(false); // it comes by itself in 3 minutes
   });
   it("words after sending: its place, the time, and what happened to the clip", () => {
     const l = list({ asks: [ask("a"), ask("b")] });

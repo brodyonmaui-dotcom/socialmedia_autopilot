@@ -19,6 +19,7 @@ import {
   getCloudRules,
   listAutoEditJobs,
   listCloudClips,
+  pageCloudClips,
   listReviewItems,
   openAsks,
   openMoments,
@@ -39,7 +40,7 @@ import {
 } from "@autopilot/media";
 import { HAS_FFMPEG } from "../../../../packages/media/src/__tests__/ffmpeg-available.js";
 import { makeClip } from "../../../../packages/media/src/__tests__/synthetic-clips.js";
-import { editorAddSound, editorCancel, editorClipNotes, editorClips, editorComplete, editorEditStatus, editorFile, editorHandIn, editorMoments, editorProgress, editorRules, editorSign, editorSounds, editorState, type EditorDeps } from "../../../web/lib/editor/api.js";
+import { editorAddSound, editorCancel, editorClipNotes, editorClips, editorComplete, editorEditStatus, editorFile, editorHandIn, editorMoments, editorProgress, editorSaveWords, editorWords, editorRules, editorSign, editorSounds, editorState, type EditorDeps } from "../../../web/lib/editor/api.js";
 import { fakeStorage } from "../../../web/lib/uploads/__tests__/fake-storage.js";
 import { resolveSound, runAutoEditOnce, runAutoEditPlanOnce } from "../jobs/auto-edit.js";
 import { runMediaIngestOnce, type IngestRunner } from "../jobs/media-ingest.js";
@@ -694,6 +695,46 @@ describe.skipIf(!url)("cloud edits (db, fake R2)", () => {
     expect(await open()).not.toContain(b);
     await tell({ left: true });
     expect((await getCloudQueue(db)).leftAt).not.toBeNull();
+  });
+
+  it("two sessions at once: the second is told to stay out, and nothing it says counts", async () => {
+    const tell = async (body: object) => (await json(await editorProgress(d, post(body)))).body;
+    expect(await tell({ here: true, by: "session-one" })).toEqual({ ok: true, busy: false });
+    expect(await tell({ here: true, by: "session-two" })).toEqual({ ok: true, busy: true });
+    expect(await tell({ id: "own", stage: "looking", by: "session-two" })).toEqual({ ok: true, busy: true });
+    expect(await tell({ left: true, by: "session-two" })).toEqual({ ok: true, busy: true });
+    expect(await getCloudQueue(db)).toMatchObject({ work: [], leftAt: null, by: "session-one" });
+    expect(await tell({ left: true, by: "session-one" })).toEqual({ ok: true, busy: false });
+    expect(await tell({ here: true, by: "session-two" })).toEqual({ ok: true, busy: false });
+    await tell({ left: true, by: "session-two" });
+  });
+
+  it("what one session heard in a clip is there for the next, until the file is another one", async () => {
+    const id = await clip({ type: "yap", durationS: 120 });
+    const read = async () => json(await editorWords(d, `http://x/?id=${id}`));
+    const phrases = [{ s: 0.4, e: 1.9, w: [["I", 0.4, 0.5], ["stopped", 0.6, 1], ["counting.", 1.1, 1.9]] }];
+    expect((await read()).body).toEqual({ phrases: null });
+    for (const bad of [null, [{ s: 0, e: 1 }], [{ s: 0, e: 1, w: [["x", "0", 1]] }], [{ s: 0, e: 1, w: [["x".repeat(90), 0, 1]] }]]) expect((await json(await editorSaveWords(d, post({ id, phrases: bad })))).status).toBe(400);
+    expect((await json(await editorSaveWords(d, post({ id: randomUUID(), phrases })))).status).toBe(404);
+    expect((await json(await editorSaveWords(d, post({ id, phrases: [] })))).status).toBe(200);
+    expect((await read()).body).toEqual({ phrases: [] }); // nothing is said in it: known too
+    expect((await json(await editorSaveWords(d, post({ id, phrases })))).status).toBe(200);
+    expect((await read()).body).toEqual({ phrases });
+    expect((await db.query(`select count(*)::int as n from media_analysis where media_id = $1`, [id])).rows[0].n).toBe(1);
+    await db.query(`update media set r2_key = r2_key || '-new' where id = $1`, [id]);
+    expect((await read()).body).toEqual({ phrases: null });
+  });
+
+  it("more clips than one list holds: it says how many there are, goes on from there, and can leave out the known ones", async () => {
+    const onlyIds = [await clip(), await clip(), await clip()];
+    const page = async (o: object) => pageCloudClips(db, { onlyIds, ...o });
+    const all = await page({});
+    expect(all.total).toBe(3);
+    const first = await page({ limit: 2 });
+    expect([first.clips.length, first.total]).toEqual([2, 3]);
+    expect((await page({ limit: 2, skip: 2 })).clips.map((c) => c.id)).toEqual([all.clips[2]!.id]);
+    await editorClipNotes(d, post({ notes: [{ id: onlyIds[0], text: "Rows from the side" }] }));
+    expect((await page({ unseen: true })).clips.map((c) => c.id).sort()).toEqual([onlyIds[1], onlyIds[2]].sort());
   });
 
   it("moments: a session goes through a long talk once, he picks, and the pick goes on the list", async () => {

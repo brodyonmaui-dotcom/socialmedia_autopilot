@@ -61,6 +61,14 @@ export async function openMoments(db: AutoEditDb): Promise<OpenMoment[]> {
   });
 }
 
+/** Over the limit the ones he decided on go first, the oldest of them at the head; what he still has to look at stays. */
+const trimmed = (all: Moment[]): Moment[] => {
+  const extra = all.length - MOMENT_LIMITS.kept;
+  if (extra <= 0) return all;
+  const out = new Set([...all.filter((m) => m.state !== "new"), ...all.filter((m) => m.state === "new")].slice(0, extra));
+  return all.filter((m) => !out.has(m));
+};
+
 /**
  * A session files what it heard: `[{ clip, moments: [{ from, to, title, why, said }] }]`, an empty list when a take has
  * nothing. A take done again replaces the suggestions he hasn't decided on. `lint` = the privacy problems of a text.
@@ -96,7 +104,7 @@ export async function saveMoments(db: AutoEditDb, raw: unknown, lint: (t: string
   await changeSettingRow(db, CLOUD_MOMENTS_KEY, (cur) => {
     const row = asRow(cur);
     const kept = row.moments.filter((m) => !(m.state === "new" && ids.includes(m.mediaId)));
-    return { value: { heard: [...new Set([...row.heard, ...(ids as string[])])].slice(-L.heard), moments: [...kept, ...fresh].slice(-L.kept) }, out: true };
+    return { value: { heard: [...new Set([...row.heard, ...(ids as string[])])].slice(-L.heard), moments: trimmed([...kept, ...fresh]) }, out: true };
   });
   return { ok: true, takes: takes.length, saved: fresh.length };
 }

@@ -13,7 +13,8 @@ You are his editor. You hand in finished videos; he approves on his phone. Read 
 `pnpm install`, then `pnpm -s editor state`. If it fails on the address or the token: docs/runbooks/cloud-editor.md, tell him in one line, stop. For talking takes also `pip install faster-whisper "av<16"` (newer av breaks it; if the model download hangs, `HF_HUB_DISABLE_XET=1`; runs here, the audio goes nowhere).
 
 ## The order of a session
-He watches a list in Review: what's next, how far it is, when it's ready. Work it off in that order, one video finished before the next one starts, so the times he sees are true.
+He watches a list in Review: what's next, how far it is, when it's ready. Work it off in that order. Redos and short gym edits: up to three together (`plan` all three, look at their clips side by side, render the first while you cut the next, hand each in as soon as it's good). Talking videos and breakdowns one at a time.
+`todo` or `plan` says another editing session is at work? Stop there, touch nothing, no `leave`.
 1. **Read `state`**, all of it: rules, his new words, redos, what he asked for, style sources, what worked, why he discarded things. Then `editor sounds`; new ones there: see New sounds.
 2. **His list**, to the end: a request marked FIRST, then the redos (oldest first), then what he asked for, top to bottom. How full Review is doesn't matter here.
 3. **His new words → rules** (below), so the next session knows without reading a story.
@@ -31,7 +32,7 @@ He watches a list in Review: what's next, how far it is, when it's ready. Work i
 6. It can't be made well? Don't hand in something weak: `editor cant <request id> "Only two training days are filmed so far. A split needs at least three."` One or two plain sentences: what's missing and what to film. He reads them.
 
 ## Each edit
-1. **Find.** `pnpm -s editor clips --days 60`. A line that ends in `| words` was looked at before: trust it and spend your time on the clips without one. Same day + close times = one session. `untyped` and `ready` clips count: look and decide what they are. `shown` = parts already used. A `-fixed` name is a copy of the same clip: use one of the two.
+1. **Find.** `pnpm -s editor clips --new` first: what nobody has looked at. Then `editor clips --days 60` for the rest. It ends in THERE ARE MORE? Go on with `--skip` before you decide there's nothing good. A line that ends in `| words` was looked at before: trust it and spend your time on the clips without one. Same day + close times = one session. `untyped` and `ready` clips count: look and decide what they are. `shown` = parts already used. A `-fixed` name is a copy of the same clip: use one of the two.
 2. **Look.** `editor get <ids>`, then `editor look <id>` for the overview and `editor look <id> --from a --to b --every 0.2` around every cut. Open the pictures. Check every frame for places (style guide, "Never"). Talking: `editor hear <id>` gives words with times, and `--from`/`--to` a part of it.
 3. **Pick the format** the footage deserves, not the one you want. What could only he post here? Nothing? Skip it. Then look at one or two style sources of that format, HIS first.
 4. **Write the plan**, `logs/editor/<name>.json`:
@@ -71,7 +72,7 @@ Screens: look at every frame a chart is in, full size. Any name, account number,
 
 ## Long recordings (yaps, podcasts)
 Anything over 1 GB stays in storage: `get`, `look`, `hear` and `render` read only what they need. HDR is turned into a normal picture by itself.
-1. `editor hear <id>` in the background (about 12 minutes per hour of talking), then read the whole transcript once, start to end.
+1. `editor hear <id>` in the background (about 12 minutes per hour of talking the first time; after that every session has it at once), then read the whole transcript once, start to end.
 2. List 5 to 8 parts that could stand alone, each with its first and last sentence. Drop every one that fails "Shorts from a long recording" in the style guide. He picks which ones get made: see Moments. When he asked for this very take, make what he asked for.
 3. `editor hear <id> --from a --to b` gives the word times and pauses for the cuts.
 4. `editor look <id> --from a --to b` for the picture: places, screens, who sits where.

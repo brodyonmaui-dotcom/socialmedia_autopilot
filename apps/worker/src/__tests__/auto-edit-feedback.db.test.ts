@@ -27,7 +27,7 @@ import {
   VISION_VERSION,
 } from "@autopilot/media";
 import { interpretFeedback } from "@autopilot/research";
-import { cachedVision, ensureVisionLabels, labelPoolVisionOnce, runAutoEditOnce, type AutoEditRunner } from "../jobs/auto-edit.js";
+import { cachedVision, drainAutoEdits, ensureVisionLabels, labelPoolVisionOnce, runAutoEditOnce, type AutoEditRunner } from "../jobs/auto-edit.js";
 
 /**
  * F31 Redo with feedback against the dev DB (migrated through 0022) inside ONE rolled-back transaction, with fake
@@ -262,6 +262,12 @@ describe.skipIf(!url)("auto-edit Redo with feedback (db, fake storage and runner
     const more = [await clip("v2"), await clip("v3")];
     expect(await labelPoolVisionOnce({ ...d, onlyIds: more }, 5)).toBe(2);
     expect(calls).toBe(6);
+    // While Claude's cloud sessions edit (EDITOR_API_TOKEN set), the tick labels nothing ahead of time.
+    const later = [await clip("v4")];
+    expect((await drainAutoEdits({ ...d, onlyIds: later }, { cloudEditor: true })).labelled).toBe(0);
+    expect(calls).toBe(6);
+    expect((await drainAutoEdits({ ...d, onlyIds: later })).labelled).toBe(1);
+    expect(calls).toBe(7);
   });
 
   it("vision labels: a storage error or time-out is not remembered as unreadable; that clip rests and is tried again, a broken file is remembered", async () => {

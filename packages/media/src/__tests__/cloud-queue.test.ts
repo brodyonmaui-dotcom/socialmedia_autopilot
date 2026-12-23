@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { asQueue, editorRun, queueTimes, sessionLive, usualS, type CloudQueue } from "../cloud-queue.js";
+import { asQueue, editorRun, queueTimes, sessionLive, startingAt, usualS, type CloudQueue } from "../cloud-queue.js";
 
 const at = (hm: string) => new Date(`2026-06-10T${hm}:00Z`);
-const q = (over: Partial<CloudQueue> = {}): CloudQueue => ({ asks: [], work: [], took: [], seenAt: null, leftAt: null, ...over });
+const q = (over: Partial<CloudQueue> = {}): CloudQueue => ({ asks: [], work: [], took: [], seenAt: null, leftAt: null, by: null, starts: [], ...over });
 const min = (d: Date, from: Date) => Math.round((d.getTime() - from.getTime()) / 60_000);
 
 describe("Claude's list: when", () => {
@@ -44,6 +44,14 @@ describe("Claude's list: when", () => {
     const took = [200, 260, 240].map((s) => ({ style: "gym-edit", s }));
     expect(usualS("gym-edit", took)).toBe(240);
     expect(usualS("talking", took)).toBe(720);
+  });
+  it("a session the app just started: when it should be there, until it checks in or stays away", () => {
+    const starts = [at("09:55").toISOString()];
+    expect(startingAt(q({ starts }), at("09:56"))).toEqual(new Date("2026-06-10T09:57:30Z"));
+    expect(startingAt(q({ starts }), at("10:01"))).toEqual(new Date("2026-06-10T10:01:30Z")); // slow to come
+    expect(startingAt(q({ starts, seenAt: at("09:58").toISOString() }), at("09:59"))).toBeNull();
+    expect(startingAt(q({ starts, seenAt: at("09:50").toISOString() }), at("10:08"))).toBeNull();
+    expect(startingAt(q(), at("10:00"))).toBeNull();
   });
   it("reads whatever is stored without falling over", () => {
     expect(asQueue(null)).toEqual(q());

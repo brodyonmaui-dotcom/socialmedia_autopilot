@@ -53,6 +53,10 @@ export interface CloudQueue {
   /** Last sign of life of an editing session; `leftAt` = when it said it was done. */
   seenAt: string | null;
   leftAt: string | null;
+  /** Which session that was: a second one stays out while the first is at work. */
+  by: string | null;
+  /** When the app itself started a session (editor-start.ts), newest last. */
+  starts: string[];
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -86,6 +90,8 @@ export function asQueue(v: unknown): CloudQueue {
     took: arr(o.took).flatMap((t) => (t && typeof t.style === "string" && Number(t.s) > 0 ? [{ style: t.style, s: Number(t.s) }] : [])),
     seenAt: str(o.seenAt),
     leftAt: str(o.leftAt),
+    by: str(o.by),
+    starts: arr(o.starts).filter((x): x is string => typeof x === "string" && Number.isFinite(Date.parse(x))),
   };
 }
 export const getCloudQueue = async (db: AutoEditDb): Promise<CloudQueue> => asQueue(await readSettingRow(db, CLOUD_QUEUE_KEY));
@@ -205,21 +211,31 @@ export async function getAsk(db: AutoEditDb, id: unknown): Promise<CloudAsk | nu
 const WORK_LOST_MS = 45 * 60_000;
 const fresh = (q: CloudQueue, now: Date) => q.work.filter((w) => now.getTime() - Date.parse(w.stageAt) < WORK_LOST_MS);
 
-/** An editing session is here (`left` = it's done for now). */
-export async function sessionSeen(db: AutoEditDb, o: { left?: boolean; now?: Date } = {}): Promise<void> {
+/** Another session is at work right now. One that doesn't say who it is never counts as another. */
+const taken = (q: CloudQueue, by: string | null | undefined, now: Date) => sessionLive(q, now) && !!q.by && !!by && q.by !== by;
+
+/**
+ * An editing session is here (`left` = it's done for now). `busy` = another one is at work: this one must stay out, or
+ * both make the same videos. Nothing it says counts then.
+ */
+export async function sessionSeen(db: AutoEditDb, o: { left?: boolean; by?: string | null; now?: Date } = {}): Promise<{ busy: boolean }> {
   const now = o.now ?? new Date();
-  await change(db, (q) => ({ q: { ...q, work: o.left ? [] : fresh(q, now), seenAt: now.toISOString(), leftAt: o.left ? now.toISOString() : null }, out: true }));
+  return (await change<{ busy: boolean }>(db, (q) => {
+    if (taken(q, o.by, now)) return { q, out: { busy: true } };
+    return { q: { ...q, work: o.left ? [] : fresh(q, now), seenAt: now.toISOString(), leftAt: o.left ? now.toISOString() : null, by: o.by ?? q.by }, out: { busy: false } };
+  }))!;
 }
 
 /** How far a video is. `id` = a request or a Redo; anything else is Claude's own idea and is kept under its name. */
-export async function noteWork(db: AutoEditDb, w: { id: string; stage: WorkStage; name?: string | null }, now: Date = new Date()): Promise<void> {
+export async function noteWork(db: AutoEditDb, w: { id: string; stage: WorkStage; name?: string | null; by?: string | null }, now: Date = new Date()): Promise<{ busy: boolean }> {
   const at = now.toISOString();
-  await change(db, (q) => {
+  return (await change<{ busy: boolean }>(db, (q) => {
+    if (taken(q, w.by, now)) return { q, out: { busy: true } };
     const work = fresh(q, now);
     const had = work.find((x) => x.id === w.id);
     const next: CloudWork = { id: w.id, name: w.name ?? had?.name ?? null, stage: w.stage, startedAt: had?.startedAt ?? at, stageAt: at };
-    return { q: { ...q, work: [...work.filter((x) => x !== had), next].slice(-10), seenAt: at, leftAt: null }, out: true };
-  });
+    return { q: { ...q, work: [...work.filter((x) => x !== had), next].slice(-10), seenAt: at, leftAt: null, by: w.by ?? q.by }, out: { busy: false } };
+  }))!;
 }
 
 /** A video was handed in: it leaves the work list, its time counts for the next estimate, and its request knows the edit. */
@@ -268,6 +284,34 @@ export function editorRun(now: Date, timeZone: string, back = false): Date {
   for (let i = 0; i < 48 && !(EDITOR_RUNS.hours as readonly number[]).includes(local(new Date(t)).h); i++) t += (back ? -60 : 60) * minute;
   return new Date(t);
 }
+
+/** A session the app started needs about this long to set itself up. */
+const START_UP_MS = 2.5 * 60_000;
+/** Not heard of after this long: it isn't coming. */
+const START_LOST_MS = 12 * 60_000;
+/** The app started a session a moment ago and it hasn't checked in yet: when it should be there. */
+export function startingAt(q: Pick<CloudQueue, "starts" | "seenAt">, now: Date): Date | null {
+  const last = Date.parse(q.starts.at(-1) ?? "");
+  if (!(now.getTime() - last < START_LOST_MS) || Date.parse(q.seenAt ?? "") >= last) return null;
+  return new Date(Math.max(last + START_UP_MS, now.getTime() + 30_000));
+}
+
+const STARTS = { gapMs: 10 * 60_000, perDay: 20 } as const;
+export type StartSay = "go" | "live" | "starting" | "soon" | "enough";
+/** May the app start a session now? "go" is also written down, so two taps start one. */
+export async function claimStart(db: AutoEditDb, now: Date, nextRun: Date): Promise<StartSay> {
+  return (await change<StartSay>(db, (q) => {
+    const t = now.getTime();
+    const starts = q.starts.filter((s) => t - Date.parse(s) < 24 * 60 * 60_000);
+    if (sessionLive(q, now)) return { q, out: "live" };
+    if (starts.some((s) => t - Date.parse(s) < STARTS.gapMs)) return { q, out: "starting" };
+    if (nextRun.getTime() - t < 5 * 60_000) return { q, out: "soon" };
+    if (starts.length >= STARTS.perDay) return { q, out: "enough" };
+    return { q: { ...q, starts: [...starts, now.toISOString()] }, out: "go" };
+  }))!;
+}
+/** The start didn't work: it doesn't count, and the list goes back to the next run. */
+export const dropStart = (db: AutoEditDb, at: Date) => change(db, (q) => ({ q: { ...q, starts: q.starts.filter((s) => s !== at.toISOString()) }, out: true }));
 
 /** Minutes one video takes, before there's enough history. */
 const USUAL_MIN: Record<string, number> = { "gym-edit": 6, talking: 12, montage: 10, "day-breakdown": 12, "split-breakdown": 15, any: 8 };

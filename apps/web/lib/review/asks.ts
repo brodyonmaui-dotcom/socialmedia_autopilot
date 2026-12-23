@@ -1,7 +1,7 @@
 /** Asking Claude for an edit, and the list it works off: plain words, order and times. Pure (no DB, no React). */
 import { localClock12, localDate } from "@autopilot/core";
 import type { CloudTemplate } from "@autopilot/media/src/cloud-rules.js";
-import { editorRun, queueTimes, sessionLive, type CloudQueue, type JobTime, type OpenAsk, type WorkStage } from "@autopilot/media/src/cloud-queue.js";
+import { editorRun, queueTimes, sessionLive, startingAt, type CloudQueue, type JobTime, type OpenAsk, type WorkStage } from "@autopilot/media/src/cloud-queue.js";
 
 export interface AskStyle {
   value: "" | CloudTemplate;
@@ -58,6 +58,8 @@ export interface ClaudeList {
   late: boolean;
   /** Being worked on right now: look again soon. */
   live: boolean;
+  /** "Start now" makes sense: it's set up, and nobody is at work or on the way. */
+  canStart: boolean;
 }
 
 export interface RedoInput {
@@ -103,9 +105,10 @@ export function askTitle(a: Pick<OpenAsk, "style" | "clips">): string {
 }
 
 /** The list in the order it's made: the one marked first, what he sent back, then what he asked for. What can't be made comes last. */
-export function buildClaudeList(o: { asks: readonly OpenAsk[]; redos: readonly RedoInput[]; queue: CloudQueue; now: Date; timeZone: string; agoText: (at: string) => string }): ClaudeList {
+export function buildClaudeList(o: { asks: readonly OpenAsk[]; redos: readonly RedoInput[]; queue: CloudQueue; now: Date; timeZone: string; agoText: (at: string) => string; startable?: boolean }): ClaudeList {
   const { queue: q, now, timeZone } = o;
   const live = sessionLive(q, now);
+  const coming = live ? null : startingAt(q, now);
   const next = editorRun(now, timeZone);
   const redos = o.redos.filter((r) => r.byClaude).sort((a, b) => a.at.localeCompare(b.at));
   const can = o.asks.filter((a) => !a.cant);
@@ -126,7 +129,7 @@ export function buildClaudeList(o: { asks: readonly OpenAsk[]; redos: readonly R
     };
   }
   const filing = new Set(can.filter((a) => a.filing).map((a) => a.id));
-  const times = new Map(queueTimes(ordered.filter((j) => !filing.has(j.id)), q, now, next).map((t) => [t.id, t]));
+  const times = new Map(queueTimes(ordered.filter((j) => !filing.has(j.id)), q, now, coming ?? next).map((t) => [t.id, t]));
   const rows: ListRow[] = ordered.map(({ id, row }) => {
     const t = times.get(id);
     if (!t) return { ...row, share: 0.97, stage: "On its way into Review", when: "Less than a minute left" };
@@ -141,18 +144,20 @@ export function buildClaudeList(o: { asks: readonly OpenAsk[]; redos: readonly R
   // Late: a run should have started, there was work for it, and nobody has been heard of since.
   const last = editorRun(now, timeZone, true);
   const waiting = [...can.map((a) => a.at), ...redos.map((r) => r.at)].some((at) => Date.parse(at) < last.getTime());
-  const late = !live && waiting && q.seenAt !== null && Date.parse(q.seenAt) < last.getTime() - 5 * MIN && now.getTime() - last.getTime() > 20 * MIN;
+  const late = !live && !coming && waiting && q.seenAt !== null && Date.parse(q.seenAt) < last.getTime() - 5 * MIN && now.getTime() - last.getTime() > 20 * MIN;
   const start = aroundText(next, now, timeZone);
   const head = making.length
     ? "Claude is working on it now."
     : live
       ? "Claude is here and starts on the next one in a moment."
+      : coming
+        ? "Claude is getting ready. It starts in a minute or two."
       : late
         ? `Claude should have started at ${localClock12(last, timeZone)} and hasn't checked in. The next try is ${start}.`
         : all.some((r) => !r.cant)
           ? `Claude starts ${start}.`
           : `Nothing on it right now. Claude makes its own picks when it starts, ${start}.`;
-  return { rows: all, head, late, live };
+  return { rows: all, head, late, live, canStart: !!o.startable && !live && !coming && next.getTime() - now.getTime() > 5 * MIN };
 }
 
 function redoRow(r: RedoInput): Omit<ListRow, "share" | "stage" | "when"> {

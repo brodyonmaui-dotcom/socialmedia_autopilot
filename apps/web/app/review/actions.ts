@@ -25,6 +25,7 @@ import { approveAndSchedule, scheduleNote } from "../../lib/library/approve-and-
 import { isUuid } from "../../lib/library/data.js";
 import { judgeCaption } from "../../lib/review/load.js";
 import { cloudRedoNote, redoNote } from "../../lib/review/redo.js";
+import { editorNow } from "../../lib/review/start-editor.js";
 import { parseApproveInput } from "../../lib/review/view.js";
 
 /**
@@ -102,6 +103,7 @@ export async function redoReviewAction(mediaId: string): Promise<Result<{ id: st
   try {
     const cloud = await requestCloudRedo(getPool(), mediaId, { feedback: "", chips: [], chipLabels: [], remember: false });
     const r = cloud ?? (await redoAutoEdit(getPool(), mediaId));
+    if (cloud?.ok) await editorNow();
     await decided(getPool());
     return r.ok ? { ok: true, id: r.id } : { ok: false, error: r.error };
   } catch (err) {
@@ -125,8 +127,9 @@ export async function redoWithFeedbackAction(mediaId: string, input: { feedback?
     // A video Claude made: the words wait for its next session (no AI reading here, Claude reads them itself).
     const cloud = await requestCloudRedo(pool, mediaId, { feedback: fb.feedback, chips: fb.chips, chipLabels: fb.chips.filter(isFeedbackChip).map(chipLabel), remember: input?.remember !== false });
     if (cloud) {
+      const now = cloud.ok ? await editorNow() : "off";
       await decided(pool);
-      return cloud.ok ? { ok: true, id: cloud.id, note: cloudRedoNote(cloud) } : { ok: false, error: cloud.error };
+      return cloud.ok ? { ok: true, id: cloud.id, note: cloudRedoNote({ ...cloud, now: now !== "off" && now !== "enough" }) } : { ok: false, error: cloud.error };
     }
     const ctx = await feedbackContext(pool, mediaId);
     if (!ctx.ok) return { ok: false, error: ctx.error };

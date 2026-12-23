@@ -46,7 +46,10 @@ Code: `apps/web/lib/uploads/` (rules `validate.ts`, data layer `data.ts`, route 
   fails with "Not enough free space on the server for this 9 GB recording…"; others go on, nothing retries.
 - **Storage:** files over 100 MB go to `library/` in 16 MB parts (one PUT stops at 5 GiB); a failure drops the parts.
 - **Time:** the remux limit grows with the size (15 min, about 29 min for 12 GB); the tick may run 6 h. A running file
-  renews its claim every minute, so it's called interrupted only when its worker has been gone for 2 h.
+  renews its claim every minute, so it counts as interrupted once its worker has been silent for 15 min.
+- **Tries:** cut short by a restart, storage or the network → up to two more tries by itself (after 5, then 10 min), then
+  "failed". A file refused for what it is fails at once. A transfer without a byte for 60 s is given up and tried again.
+- **Order:** Claude's finished edits go before the files he uploads himself.
 - **QA:** a raw take over 10 min isn't decoded end to end: three 20 s sound samples (is the mic dead?) + the file's facts.
 - **Many shorts from one take:** a raw talking take stays usable in the cloud editor after it turns `used`, but only
   footage no earlier video showed (posted, in Review or made in Studio). Discarded edits give theirs back.
@@ -82,6 +85,6 @@ Approve & schedule as usual.
 | "Uploads are waiting: ffmpeg is not installed" | Worker image without ffmpeg | Rebuild the worker image |
 | Failed "Not enough free space on the server…" | Temp disk under 2.2x the file | Free space (`df -h /`, old Docker images), then upload it again |
 | Failed "Location details survived the clean-up" | A tag the strip couldn't drop | Export the clip again without location (or screen-record it), re-upload |
-| Failed "Processing was interrupted" | Worker restarted mid-file (after 2 h it's marked failed) | Upload it again |
+| Failed "Processing was interrupted" | The worker stopped mid-file three times | Check the worker's log, then upload it again |
 | Failed "Processing failed (storage error or a damaged file)" | R2 hiccup or an unreadable file | Upload it again; if it repeats, check the file plays on the laptop |
 | A file shows "already in" but isn't in the Library | It was a duplicate of another clip | Look for the clip it points at |
