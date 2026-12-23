@@ -301,6 +301,20 @@ describe.skipIf(!url)("cloud edits (db, fake R2)", () => {
     expect(item).toMatchObject({ templateLabel: "Trading edit", videoType: "trading" });
   });
 
+  it("an old talk he uploads now is new; an old gym clip that came in long ago isn't", async () => {
+    const aged = async (o: Parameters<typeof clip>[0], filmed: number, uploaded: number) => {
+      const id = await clip(o);
+      await db.query(`update media set captured_at = now() - make_interval(days => $2), created_at = now() - make_interval(days => $3) where id = $1`, [id, filmed, uploaded]);
+      return id;
+    };
+    const talk = await aged({ type: "yap", durationS: 300 }, 200, 30);
+    const today = await aged({ type: "workout" }, 200, 0);
+    const old = await aged({ type: "workout" }, 200, 30);
+    const seen = await listCloudClips(db, { onlyIds: [talk, today, old] });
+    expect(seen.map((c) => c.id)).toEqual([today, talk]);
+    expect(Date.parse(seen[0]!.recordedAt)).toBeLessThan(Date.now() - 190 * 86_400_000);
+  });
+
   it("'Not an example' puts a clip back where editors can see it", async () => {
     const id = await clip({ exampleFor: "gym-edit", lifecycle: "archived" });
     await unmarkExample(db, [id]);

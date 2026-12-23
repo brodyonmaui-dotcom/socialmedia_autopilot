@@ -23,7 +23,7 @@ export default async function UploadPage({ searchParams }: { searchParams: Searc
     <AppFrame active="library/upload" counts={counts}>
       <PageHeader
         title="Upload"
-        subtitle="Pick a type, then drop videos or a whole folder. Finished ones land in your Library ready to caption; raw takes wait for auto-edit."
+        subtitle="Pick a type, then drop videos or a whole folder. Finished ones land in your Library ready to caption; raw takes are footage for Claude. Long talks get gone through for the best moments; pick from them in Review."
         back={{ href: "/library", label: "Library" }}
         action={
           <ButtonLink href="/library" variant="outline">

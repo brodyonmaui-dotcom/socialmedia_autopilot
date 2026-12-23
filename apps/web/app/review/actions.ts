@@ -7,22 +7,16 @@ import {
   feedbackContext,
   listReviewItems,
   parseFeedbackInput,
-  previewAutoPick,
-  queueAutoEdit,
-  queueAutoPick,
   redoAutoEdit,
   redoWithFeedback,
   type AutoEditJob,
-  type AutoPickPreview,
 } from "@autopilot/media/src/auto-edit-store.js";
 import { cancelCloudRedo, requestCloudRedo, saveDiscardReason } from "@autopilot/media/src/cloud-edits.js";
 import { closeEditAlerts } from "@autopilot/media/src/edit-alerts.js";
 import { chipLabel, discardLabels, isFeedbackChip } from "@autopilot/media/src/feedback.js";
-import type { EditTemplate } from "@autopilot/media/src/template-settings.js";
 import { blocklistFromEnv, interpretFeedback } from "@autopilot/research";
 import type { Pool } from "pg";
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
 import { requireSession } from "../../lib/auth/require.js";
 import { creatorZone } from "../../lib/calendar/load.js";
 import { getPool } from "../../lib/db.js";
@@ -30,7 +24,6 @@ import type { ClipText } from "../../lib/library/add-to-calendar.js";
 import { approveAndSchedule, scheduleNote } from "../../lib/library/approve-and-schedule.js";
 import { isUuid } from "../../lib/library/data.js";
 import { judgeCaption } from "../../lib/review/load.js";
-import { DEFAULT_MAKE_TEMPLATE, isMakeTemplate, libraryTypeFor } from "../../lib/review/make.js";
 import { cloudRedoNote, redoNote } from "../../lib/review/redo.js";
 import { parseApproveInput } from "../../lib/review/view.js";
 
@@ -212,50 +205,4 @@ export async function pollEditsAction(ids: string[]): Promise<AutoEditJob[]> {
 export async function judgeCaptionAction(caption: string): Promise<{ label: string; tone: "ok" | "warn" }> {
   await requireSession();
   return judgeCaption(String(caption ?? "").slice(0, 2200));
-}
-
-/** "Auto-pick": what the chosen template would make right now (read-only). Unknown template = the default. */
-export async function previewAutoPickAction(template?: string): Promise<Result<{ poolSize: number; edits: AutoPickPreview[]; reason: string | null; template: EditTemplate }>> {
-  await requireSession();
-  const t = isMakeTemplate(template) ? template : DEFAULT_MAKE_TEMPLATE;
-  try {
-    const r = await previewAutoPick(getPool(), { timeZone: creatorZone().timeZone, template: t });
-    return { ok: true, poolSize: r.poolSize, edits: r.edits, reason: r.reason ?? null, template: t };
-  } catch (err) {
-    console.error(`review preview-auto-pick failed: ${(err as Error).name}`);
-    return { ok: false, error: "Couldn't look through your clips. Try again." };
-  }
-}
-
-/** "Make N edits": queues them with the chosen template (nothing is approved or scheduled). */
-export async function queueAutoPickAction(template?: string): Promise<Result<{ ids: string[]; errors: string[] }>> {
-  await requireSession();
-  const t = isMakeTemplate(template) ? template : DEFAULT_MAKE_TEMPLATE;
-  try {
-    const r = await queueAutoPick(getPool(), { timeZone: creatorZone().timeZone, template: t });
-    refresh();
-    return { ok: true, ids: r.queued.map((q) => q.id), errors: r.reason && r.queued.length === 0 && r.errors.length === 0 ? [r.reason] : r.errors };
-  } catch (err) {
-    console.error(`review queue-auto-pick failed: ${(err as Error).name}`);
-    return { ok: false, error: "Couldn't start the edits. Try again." };
-  }
-}
-
-/** Library select mode → "Make an edit…" (fields: mediaId repeated, template, videoType). Redirects to /review with a note. */
-export async function makeEditFromPicksForm(fd: FormData): Promise<void> {
-  await requireSession();
-  const ids = [...new Set(fd.getAll("mediaId").map(String).filter(isUuid))];
-  const rawTemplate = String(fd.get("template") ?? "montage");
-  const template: EditTemplate = isMakeTemplate(rawTemplate) ? rawTemplate : "montage";
-  const videoType = libraryTypeFor(template, String(fd.get("videoType") ?? ""));
-  let q: string;
-  try {
-    const r = await queueAutoEdit(getPool(), { videoType, sourceIds: ids, template, origin: "manual" });
-    q = r.ok ? `note=${encodeURIComponent(r.existing ? "That edit is already being made." : "Making your edit. It shows up here in a few minutes.")}` : `error=${encodeURIComponent(r.error)}`;
-  } catch (err) {
-    console.error(`review make-edit failed: ${(err as Error).name}`);
-    q = `error=${encodeURIComponent(FAILED)}`;
-  }
-  refresh();
-  redirect(`/review?${q}`);
 }

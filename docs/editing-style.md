@@ -31,7 +31,7 @@ Formats that work are a skeleton: how long, what comes first, how often it chang
 
 ## His signature (the same in every video)
 1. **Start inside the action.** First frame = a rep moving, a pose held, or him already talking. No walking up, no setup, no logo, no black.
-2. **Real sound stays in, but the song leads in the gym.** With a song, about 35% of what you hear is the gym and 65% the song (30 to 40% is the range). ✔ `render` measures both and sets the volumes; grunts and dropped plates are held down so they don't jump over it.
+2. **Real sound stays in, but the song leads in the gym.** With a song, about 30% of what you hear is the gym and 70% the song (25 to 40% is the range; at 35% he still called one "a bit too loud"). ✔ `render` measures both and sets the volumes; grunts and dropped plates are held down so they don't jump over it.
 3. **Real speed.** No speed ramps, no slow motion. ✔ (gym edits and talking; a warning elsewhere)
 4. **Hard cuts only.** No transitions, zooms, shakes, flashes, or cutting on every beat.
 5. **One plain look for words.** Gym: font `clean`, Instagram's own plain letters. Talking: `classic`, the font of the captions he liked. White, soft shadow. A black-on-white pill only for the muscle tag of a split. No outlines, emojis, caps or exclamation marks. ✔

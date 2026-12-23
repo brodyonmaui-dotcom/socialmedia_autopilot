@@ -20,7 +20,7 @@ export const CLOUD_EDIT_FOLDER = "Claude edits";
 export const CLOUD_ORIGIN = "cloud";
 /** The creator tapped Redo on a cloud edit: waits as 'queued' for the next session (never the worker's auto-editor). */
 export const CLOUD_REDO_ORIGIN = "cloud-redo";
-/** Most cloud edits waiting in Review at once, so a runaway session can't bury the creator. */
+/** Most cloud edits waiting in Review at once, so a runaway session can't bury the creator. What he asked for always gets in. */
 export const CLOUD_REVIEW_MAX = 25;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -147,15 +147,22 @@ async function earlierRanges(db: AutoEditDb, ids: string[], skip: readonly strin
   return out;
 }
 
-/** Clips a session may cut from, newest recording first. Untyped and Ready clips are included on purpose, and so are used talking takes. */
+/**
+ * How new a clip is: when it was filmed. An old talk he uploads now is new to a session, so talks go by the later of
+ * filmed and uploaded, and so does anything uploaded in the last two weeks.
+ */
+const NEWNESS_SQL = `case when m.video_type in ('yap','trading') or m.duration_s > ${LONG_TAKE_S} or m.created_at > now() - interval '14 days'
+            then greatest(coalesce(m.captured_at, m.created_at), m.created_at) else coalesce(m.captured_at, m.created_at) end`;
+
+/** Clips a session may cut from, newest first. Untyped and Ready clips are included on purpose, and so are used talking takes. */
 export async function listCloudClips(db: AutoEditDb, opts: { sinceDays?: number; limit?: number; videoType?: string | null; includeUsed?: boolean; onlyIds?: string[] } = {}): Promise<CloudClip[]> {
   const { rows } = await db.query(
     `select m.id, m.source_path, m.folder, m.video_type, m.topic, m.role, m.lifecycle, m.duration_s, m.width, m.height,
             coalesce(m.qa->'probe'->>'rotation', '0') in ('90','270') as turned, ${REUSABLE_SQL} as reusable, coalesce(m.captured_at, m.created_at) as at
        from media m
-      where ${SOURCE_SQL} and (m.lifecycle = any($1::text[]) or (${REUSABLE_SQL} and (m.video_type is not null or m.duration_s > ${LONG_TAKE_S}))) and coalesce(m.captured_at, m.created_at) > now() - make_interval(days => $2::int)
+      where ${SOURCE_SQL} and (m.lifecycle = any($1::text[]) or (${REUSABLE_SQL} and (m.video_type is not null or m.duration_s > ${LONG_TAKE_S}))) and ${NEWNESS_SQL} > now() - make_interval(days => $2::int)
         and ($3::text is null or m.video_type = $3) and ($5::uuid[] is null or m.id = any($5::uuid[]))
-      order by at desc, m.id limit $4`,
+      order by ${NEWNESS_SQL} desc, m.id limit $4`,
     [opts.includeUsed ? ["new", "ready", "used"] : ["new", "ready"], Math.max(1, Math.min(3650, opts.sinceDays ?? 60)), opts.videoType ?? null, Math.max(1, Math.min(300, opts.limit ?? 150)), opts.onlyIds ?? null],
   );
   const notes = await getClipNotes(db);
@@ -462,7 +469,7 @@ const benchRow = (e: CheckedCloudEdit) => (e.bench ? JSON.stringify({ bench: e.b
 export async function openCloudEdit(db: AutoEditDb, e: CheckedCloudEdit, uploadId: string): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
   if (!e.redoId) {
     const n = await db.query(`select count(*)::int as n from auto_edits a left join media m on m.id = a.result_media_id where a.origin in ('${CLOUD_ORIGIN}','${CLOUD_REDO_ORIGIN}') and (a.status = 'running' or (a.status = 'done' and m.lifecycle = 'review'))`);
-    if (!e.fixOf && Number(n.rows[0]?.n ?? 0) >= CLOUD_REVIEW_MAX) return { ok: false, error: `${CLOUD_REVIEW_MAX} edits already wait in Review. Let the creator catch up first.` };
+    if (!e.fixOf && !e.askId && Number(n.rows[0]?.n ?? 0) >= CLOUD_REVIEW_MAX) return { ok: false, error: `${CLOUD_REVIEW_MAX} edits already wait in Review. Let the creator catch up first.` };
     const family = e.variantOf ? await familyOf(db, e.variantOf) : null;
     let options: string | null = null;
     if (family) {

@@ -24,8 +24,8 @@ export const CLOUD_LOOK = {
   maxVoiceBed: 0.15,
 } as const;
 
-/** Gym videos with a song: how much of what you hear is the gym (his words: 30 to 40%, the song 60 to 70%). */
-export const GYM_SOUND = { share: 0.35, min: 0.3, max: 0.4 } as const;
+/** Gym videos with a song: how much of what you hear is the gym. His words: "about 30%"; at 35% he called one a bit too loud. */
+export const GYM_SOUND = { share: 0.3, min: 0.25, max: 0.4 } as const;
 /**
  * The two volumes that give that share, from how loud each really is (LUFS). A volume is only a factor: a quiet song at
  * 0.7 still lost to a loud gym at 0.3, which is what he heard in the first two. The louder one stays at 1.

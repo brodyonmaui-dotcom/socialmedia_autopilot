@@ -113,8 +113,15 @@ export async function addAsk(db: AutoEditDb, input: AskInput, o: { now?: Date; i
   if (!style && !words && !clipIds.length) return { ok: false, error: "Pick a style or say what you want." };
   if (clipIds.length > ASK_LIMITS.clips) return { ok: false, error: `Pick at most ${ASK_LIMITS.clips} clips.` };
   if (clipIds.length) {
-    const { rows } = await db.query(`select id from media where id = any($1::uuid[]) and status <> 'archived' and coalesce(r2_key, '') <> ''`, [clipIds]);
-    if (rows.length < clipIds.length) return { ok: false, error: clipIds.length === 1 ? "That clip can't be used any more." : "One of those clips can't be used any more. Pick them again." };
+    const { rows } = await db.query(
+      `select m.id, (m.example_for is not null) as example, exists (select 1 from auto_edits x where x.result_media_id = m.id) as made
+         from media m where m.id = any($1::uuid[]) and m.status <> 'archived' and coalesce(m.r2_key, '') <> ''`,
+      [clipIds],
+    );
+    const one = clipIds.length === 1;
+    if (rows.length < clipIds.length) return { ok: false, error: one ? "That clip can't be used any more." : "One of those clips can't be used any more. Pick them again." };
+    if ((rows as Array<{ made: boolean }>).some((r) => r.made)) return { ok: false, error: `${one ? "That's" : "One of those is"} a finished edit already. Pick the clips it was made from.` };
+    if ((rows as Array<{ example: boolean }>).some((r) => r.example)) return { ok: false, error: `${one ? "That's" : "One of those is"} a style example, not your own footage.` };
   }
   const open = new Set((await openAsks(db)).map((a) => a.id));
   const now = o.now ?? new Date();

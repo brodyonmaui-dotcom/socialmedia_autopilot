@@ -88,6 +88,7 @@ export function ReviewCardView({ card }: { card: ReviewCard }) {
           </ul>
         ) : null}
         {item.hook && item.template === "montage" ? <p className="text-[14px] text-ds-muted">Text on the video: “{item.hook}”</p> : null}
+        {card.asked !== null ? <p className="text-[14px] text-ds-muted">{card.asked ? `You asked: “${card.asked}”` : "You asked for this one."}</p> : null}
         {item.feedback ? <p className="text-[14px] text-ds-muted">Redone with your note: “{item.feedback}”</p> : null}
 
         <fieldset className="flex flex-col gap-2">
@@ -122,7 +123,7 @@ export function ReviewCardView({ card }: { card: ReviewCard }) {
           maxLength={2200}
           value={caption}
           onChange={(e) => setCaption(e.target.value)}
-          helper={noCaptionAdvice ? WRITE_CAPTION_NOTE : "A suggestion to start from. Edit freely: no places, at most 5 hashtags."}
+          helper={noCaptionAdvice ? WRITE_CAPTION_NOTE : "A suggestion to start from. Edit freely: no places, 3 to 5 hashtags."}
         />
         {platforms.includes("youtube") ? <Input label="YouTube title" maxLength={100} autoComplete="off" value={title} onChange={(e) => setTitle(e.target.value)} helper="Leave empty and YouTube stays a draft." /> : null}
 

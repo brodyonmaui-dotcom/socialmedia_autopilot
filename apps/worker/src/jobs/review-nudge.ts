@@ -43,9 +43,9 @@ export function reviewNudgeMessage(s: ReviewState): string | null {
   if (s.madeRecently > 0) return null;
   const failed = s.failedRecently === 1 ? "the one that was started failed" : `the ${s.failedRecently} that were started failed`;
   const head = s.failedRecently > 0 ? `No new edits in 2 days: ${failed}.` : "No new edits in 2 days and none waiting in Review.";
-  if (s.cloudEditor) return `${head} Claude makes your edits now and the nightly automatic ones are off: ask Claude for new ones, or open Review → Make edits.`;
-  if (s.failedRecently > 0) return `${head} Open Review → Make edits to try again.`;
-  return `${head} Upload your latest gym clips (Library → Upload), or open Review → Make edits.`;
+  if (s.cloudEditor) return `${head} Claude makes your edits now and the nightly automatic ones are off: open Review → Make an edit and say what you want, or upload new clips.`;
+  if (s.failedRecently > 0) return `${head} Open Review → Make an edit to try again.`;
+  return `${head} Upload your latest gym clips (Library → Upload), or open Review → Make an edit.`;
 }
 
 export const REVIEW_STATE_SQL = `

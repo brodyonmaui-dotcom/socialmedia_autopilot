@@ -145,7 +145,7 @@ describe("checkCloudEdit", () => {
     const db = (v: { gym: number; song: number }, gym: number, song: number) => song + 20 * Math.log10(v.song) - (gym + 20 * Math.log10(v.gym));
     for (const [gym, song] of [[-14, -25.5], [-14, -13], [-30, -13], [-14, -14]] as const) {
       const v = mixVolumes(gym, song);
-      expect(db(v, gym, song)).toBeCloseTo(5.4, 0); // 65 to 35
+      expect(db(v, gym, song)).toBeCloseTo(7.36, 1); // 70 to 30
       expect(Math.max(v.gym, v.song)).toBe(1);
     }
     expect(mixVolumes(-14, -14, 0.4).gym).toBeGreaterThan(mixVolumes(-14, -14, 0.3).gym);

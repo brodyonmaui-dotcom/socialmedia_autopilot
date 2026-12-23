@@ -34,8 +34,6 @@ vi.mock("@autopilot/media/src/auto-edit-store.js", async () => ({
   discardAutoEdit: m.discardAutoEdit,
   queueAutoEdit: m.queueAutoEdit,
   autoEditStatus: vi.fn(async () => []),
-  previewAutoPick: vi.fn(),
-  queueAutoPick: vi.fn(),
 }));
 vi.mock("@autopilot/media/src/cloud-edits.js", () => ({ requestCloudRedo: m.requestCloudRedo }));
 vi.mock("../../../lib/library/approve-and-schedule.js", () => ({ approveAndSchedule: m.approveAndSchedule, scheduleNote: () => "Scheduled 3 posts" }));
@@ -65,9 +63,6 @@ describe("review actions", () => {
       actions.discardReviewAction(ID),
       actions.pollEditsAction([ID]),
       actions.judgeCaptionAction("x"),
-      actions.previewAutoPickAction(),
-      actions.queueAutoPickAction(),
-      actions.makeEditFromPicksForm(form({ mediaId: ID })),
     ];
     for (const c of calls) await expect(c).rejects.toBe(NO_SESSION);
     expect(m.getPool).not.toHaveBeenCalled();
@@ -155,50 +150,5 @@ describe("review actions", () => {
     m.requestCloudRedo.mockResolvedValue({ ok: false, error: "It left Review." });
     expect(await actions.redoWithFeedbackAction(ID, { feedback: "x" })).toEqual({ ok: false, error: "It left Review." });
     for (const f of [m.redoAutoEdit, m.redoWithFeedback, m.feedbackContext, m.interpretFeedback]) expect(f).not.toHaveBeenCalled();
-  });
-
-  it("Library 'Make an edit': queues manual origin with the chosen type and redirects to Review with a note", async () => {
-    m.queueAutoEdit.mockResolvedValue({ ok: true, id: "j1", existing: false });
-    await actions.makeEditFromPicksForm(form({ mediaId: [ID, ID, "junk"], videoType: "physique" }));
-    expect(m.queueAutoEdit).toHaveBeenCalledWith(expect.anything(), { videoType: "physique", sourceIds: [ID], template: "montage", origin: "manual" });
-    expect(m.redirect.mock.calls[0]![0]).toMatch(/^\/review\?note=/);
-    m.queueAutoEdit.mockResolvedValue({ ok: false, error: "Pick at most 40 clips." });
-    await actions.makeEditFromPicksForm(form({ mediaId: ID, videoType: "bogus" }));
-    expect(m.queueAutoEdit.mock.calls[1]![1].videoType).toBe("workout");
-    expect(decodeURIComponent(String(m.redirect.mock.calls[1]![0]))).toBe("/review?error=Pick at most 40 clips.");
-  });
-});
-
-describe("F33 template actions", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    m.requireSession.mockResolvedValue(SESSION);
-    m.getPool.mockReturnValue({ query: vi.fn() });
-  });
-
-  it("Make edits passes the template; an unknown one falls back to the default", async () => {
-    const { previewAutoPick, queueAutoPick } = await import("@autopilot/media/src/auto-edit-store.js");
-    vi.mocked(previewAutoPick).mockResolvedValue({ poolSize: 3, edits: [], reason: "Your newest day has 3 exercises." });
-    vi.mocked(queueAutoPick).mockResolvedValue({ queued: [{ id: "j1" } as never], errors: [] });
-    expect(await actions.previewAutoPickAction("gym-edit")).toEqual({ ok: true, poolSize: 3, edits: [], reason: "Your newest day has 3 exercises.", template: "gym-edit" });
-    expect(previewAutoPick).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ template: "gym-edit" }));
-    await actions.previewAutoPickAction("bogus");
-    expect(vi.mocked(previewAutoPick).mock.calls[1]![1]).toMatchObject({ template: "day-breakdown" });
-    expect(await actions.queueAutoPickAction("split-breakdown")).toEqual({ ok: true, ids: ["j1"], errors: [] });
-    expect(vi.mocked(queueAutoPick).mock.calls[0]![1]).toMatchObject({ template: "split-breakdown" });
-  });
-
-  it("queueAutoPick with nothing queued returns the engine's reason", async () => {
-    const { queueAutoPick } = await import("@autopilot/media/src/auto-edit-store.js");
-    vi.mocked(queueAutoPick).mockResolvedValue({ queued: [], errors: [], reason: "No Yap or Trading takes are waiting." });
-    expect(await actions.queueAutoPickAction("talking")).toEqual({ ok: true, ids: [], errors: ["No Yap or Trading takes are waiting."] });
-  });
-
-  it("Library 'Make an edit' with a template: gym templates use Workout clips, talking uses the picked take", async () => {
-    m.queueAutoEdit.mockResolvedValue({ ok: true, id: "j1", existing: false });
-    await actions.makeEditFromPicksForm(form({ mediaId: ID, template: "day-breakdown", videoType: "physique" }));
-    expect(m.queueAutoEdit).toHaveBeenLastCalledWith(expect.anything(), { videoType: "workout", sourceIds: [ID], template: "day-breakdown", origin: "manual" });
-    await actions.makeEditFromPicksForm(form({ mediaId: ID, template: "talking", videoType: "trading" }));
-    expect(m.queueAutoEdit).toHaveBeenLastCalledWith(expect.anything(), { videoType: "trading", sourceIds: [ID], template: "talking", origin: "manual" });
   });
 });

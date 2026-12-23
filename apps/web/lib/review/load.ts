@@ -1,12 +1,16 @@
 /** Server-only loader for /review: the cards (caption suggestion, next open slots, judge chip) and the edits being made. */
 import { captionGroupForClip, composeTemplateCaption, hashtagSetsOf, type Platform } from "@autopilot/core";
-import { chipLabel, listAutoEditJobs, listReviewItems, type AutoEditJob, type ReviewItem } from "@autopilot/media/src/auto-edit-store.js";
+import { listAutoEditJobs, listReviewItems, type AutoEditJob, type ReviewItem } from "@autopilot/media/src/auto-edit-store.js";
+import { openMoments } from "@autopilot/media/src/cloud-moments.js";
+import { getCloudQueue } from "@autopilot/media/src/cloud-queue.js";
+import { hashtagProblem } from "@autopilot/media/src/cloud-rules.js";
 import { lintText } from "@autopilot/research";
 import type { Pool } from "pg";
 import { createSlotPicker } from "../calendar/next-slot.js";
-import { relativeTime } from "../engagement/queries.js";
 import { whenText } from "../library/add-to-calendar.js";
-import { fmtLength, judgeChip, REVIEW_PLATFORMS, typeName, type ReviewPlatform } from "./view.js";
+import { clipName, type ClaudeList } from "./asks.js";
+import { loadClaudeList } from "./claude-list.js";
+import { judgeChip, REVIEW_PLATFORMS, type ReviewPlatform } from "./view.js";
 
 const CAPTION_REPEAT_DAYS = 14;
 
@@ -21,45 +25,31 @@ export interface ReviewCard {
   judge: { label: string; tone: "ok" | "warn" };
   /** "Version A" when another version of the same video waits here too. */
   version: string | null;
+  /** His request this edit answers ("" = no words); null = nobody asked for it. */
+  asked: string | null;
 }
 
-/** A video the creator sent back with Redo: one line until the new version is here. */
-export interface WaitingEdit {
+/** Part of a long talk Claude suggests as its own short. */
+export interface MomentCard {
+  id: string;
   mediaId: string;
-  /** Its title, or "Workout edit 0:24". */
-  name: string;
+  title: string;
+  why: string;
+  said: string;
+  inS: number;
+  outS: number;
+  /** "1:01 to 1:32". */
+  span: string;
+  clip: string;
   clipUrl: string;
-  posterUrl: string | null;
-  redoId: string;
-  byClaude: boolean;
-  failed: boolean;
-  words: string | null;
-  chips: string[];
-  /** "20 min ago". */
-  sent: string;
+  hasPoster: boolean;
 }
-
-export function waitingEdit(item: ReviewItem, now: Date): WaitingEdit | null {
-  const r = item.redo;
-  if (!r) return null;
-  const first = item.cloud?.caption.split("\n")[0]?.trim();
-  return {
-    mediaId: item.mediaId,
-    name: item.cloud?.title.trim() || first || `${typeName(item.videoType)} edit ${fmtLength(item.durationS)}`.trim(),
-    clipUrl: item.clipUrl,
-    posterUrl: item.posterUrl,
-    redoId: r.id,
-    byClaude: r.byClaude,
-    failed: r.failed,
-    words: r.words,
-    chips: r.chips.map(chipLabel),
-    sent: relativeTime(r.at, now),
-  };
-}
+const at = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
 export interface ReviewData {
-  /** Sent back, waiting for the new version (newest first). */
-  waiting: WaitingEdit[];
+  /** What Claude is making and going to make, in order. */
+  list: ClaudeList;
+  moments: MomentCard[];
   /** Waiting for the creator. */
   cards: ReviewCard[];
   /** Edits being made plus the last day's failures. */
@@ -75,18 +65,21 @@ const blocklist = (env: NodeJS.ProcessEnv = process.env): string[] => (env.PRIVA
 /** Lints one caption for the judge chip (same privacy rules as the calendar's warnings). */
 export function judgeCaption(caption: string, env: NodeJS.ProcessEnv = process.env) {
   const res = caption.trim() ? lintText({ text: caption, kind: "caption", platform: "instagram", blocklist: blocklist(env) }) : { ok: true, issues: [] };
-  return judgeChip(caption, res.issues);
+  const tags = caption.trim() ? hashtagProblem(caption) : null; // every post gets its hashtags
+  return judgeChip(caption, tags ? [...res.issues, { severity: "warn" as const, message: `${tags[0]!.toUpperCase()}${tags.slice(1)}` }] : res.issues);
 }
 
 export async function loadReview(pool: Pool, now: Date, timeZone: string): Promise<ReviewData> {
-  const [items, jobs, recent] = await Promise.all([
-    listReviewItems(pool, { limit: 50, order: "footage" }),
+  const [items, jobs, moments, queue, recent] = await Promise.all([
+    listReviewItems(pool, { limit: 200, order: "footage" }),
     listAutoEditJobs(pool, { failedSinceHours: 24 }),
+    openMoments(pool),
+    getCloudQueue(pool),
     pool.query(`select distinct caption from batch_items where platform = 'instagram' and caption <> '' and created_at >= $1::timestamptz`, [new Date(now.getTime() - CAPTION_REPEAT_DAYS * 86_400_000).toISOString()]),
   ]);
   const used = new Set<string>((recent.rows as Array<{ caption: string }>).map((r) => r.caption));
   const todo = items.filter((i) => !i.redo);
-  const waiting = items.filter((i) => i.redo).sort((a, b) => b.redo!.at.localeCompare(a.redo!.at)).map((i) => waitingEdit(i, now)!);
+  const askedFor = new Map(queue.asks.flatMap((a) => a.editIds.map((e) => [e, a.words] as const)));
   const picker = todo.length ? await createSlotPicker(pool, now, timeZone) : null;
   const cards: ReviewCard[] = todo.map((item) => {
     const g = captionGroupForClip(item.videoType); // trading / unknown → no suggestion
@@ -101,7 +94,12 @@ export async function loadReview(pool: Pool, now: Date, timeZone: string): Promi
       const at = picker?.pick(p.id as Platform) ?? null;
       slots[p.id] = at ? whenText(at, timeZone) : null;
     }
-    return { item, suggestion, title: item.cloud ? item.cloud.title : (item.hook ?? "").slice(0, 100), slots, judge: judgeCaption(suggestion), version: versionLabel(item, items) };
+    return { item, suggestion, title: item.cloud ? item.cloud.title : (item.hook ?? "").slice(0, 100), slots, judge: judgeCaption(suggestion), version: versionLabel(item, items), asked: (item.autoEditId && askedFor.get(item.autoEditId)) ?? null };
   });
-  return { waiting, cards, jobs };
+  return {
+    list: await loadClaudeList(pool, now, timeZone, items),
+    moments: moments.map((m) => ({ id: m.id, mediaId: m.mediaId, title: m.title, why: m.why, said: m.said, inS: m.inS, outS: m.outS, span: `${at(m.inS)} to ${at(m.outS)}`, clip: clipName(m.clipName), clipUrl: `/app/media/clip/${encodeURIComponent(m.mediaId)}`, hasPoster: m.hasPoster })),
+    cards,
+    jobs,
+  };
 }

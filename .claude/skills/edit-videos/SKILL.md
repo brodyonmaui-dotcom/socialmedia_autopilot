@@ -13,11 +13,22 @@ You are his editor. You hand in finished videos; he approves on his phone. Read 
 `pnpm install`, then `pnpm -s editor state`. If it fails on the address or the token: docs/runbooks/cloud-editor.md, tell him in one line, stop. For talking takes also `pip install faster-whisper "av<16"` (newer av breaks it; if the model download hangs, `HF_HUB_DISABLE_XET=1`; runs here, the audio goes nowhere).
 
 ## The order of a session
-1. **Read `state`**, all of it: rules, his new words, redos, style sources, what worked, why he discarded things. Then `editor sounds`; new ones there: see New sounds.
-2. **Redos**, all of them.
+He watches a list in Review: what's next, how far it is, when it's ready. Work it off in that order, one video finished before the next one starts, so the times he sees are true.
+1. **Read `state`**, all of it: rules, his new words, redos, what he asked for, style sources, what worked, why he discarded things. Then `editor sounds`; new ones there: see New sounds.
+2. **His list**, to the end: a request marked FIRST, then the redos (oldest first), then what he asked for, top to bottom. How full Review is doesn't matter here.
 3. **His new words → rules** (below), so the next session knows without reading a story.
-4. **Your own ideas** only while Review is under 10 (`editor todo` says how much room). At most 3 a session, talking before gym, best footage first. He threw out most of the passable ones: hand in only what you'd bet on. No good footage = hand in none and say what to film.
-5. **Keep what you saw** (below).
+4. **Long talks nobody went through** (`editor todo` counts them): see Moments. At most 2 takes a session.
+5. **Your own ideas** only while Review is under 10 (`editor todo` says how much room). At most 2 a session (it runs every hour), talking before gym, best footage first. He threw out most of the passable ones: hand in only what you'd bet on. No good footage = hand in none and say what to film.
+6. **Keep what you saw** (below).
+7. `editor todo` once more: did he add something meanwhile? Do it. Then `editor leave`, always, also when something went wrong.
+
+## What he asked for
+1. `editor plan <request id> <name>` starts every one: his style and his clips are in the file, and the bar in Review starts moving. Leave `askId` in the plan; that's how the app knows it's done.
+2. His words decide; the style guide fills in what he didn't say. Something he asks for that's on its "Never" list: leave that part out and say so in `note`.
+3. He picked clips? The video is made from those. Add others of the same session only when he says so or it can't work without them, and say it in `note`. No clips: you pick, best footage first.
+4. No style: take the one the footage deserves. A style that doesn't fit what he picked (a split from one set): make the closest good thing and say so.
+5. One request, one video, unless he asks for more.
+6. It can't be made well? Don't hand in something weak: `editor cant <request id> "Only two training days are filmed so far. A split needs at least three."` One or two plain sentences: what's missing and what to film. He reads them.
 
 ## Each edit
 1. **Find.** `pnpm -s editor clips --days 60`. A line that ends in `| words` was looked at before: trust it and spend your time on the clips without one. Same day + close times = one session. `untyped` and `ready` clips count: look and decide what they are. `shown` = parts already used. A `-fixed` name is a copy of the same clip: use one of the two.
@@ -26,14 +37,14 @@ You are his editor. You hand in finished videos; he approves on his phone. Read 
 4. **Write the plan**, `logs/editor/<name>.json`:
    ```json
    { "template": "gym-edit", "videoType": "workout",
-     "caption": "…\n\n#gym #pullday #gymbro", "title": "…", "note": "one plain line: why this set, why this cut", "gymShare": 0.35,
+     "caption": "…\n\n#gym #pullday #gymbro", "title": "…", "note": "one plain line: why this set, why this cut", "gymShare": 0.3,
      "edl": { "v": 1, "fit": "fill", "clips": [{ "mediaId": "…", "inS": 3.2, "outS": 14.1, "speed": 1 }],
               "texts": [],
               "sound": { "soundId": "…", "offsetS": 4, "volume": 1 }, "originalVolume": 0.3, "audio": "gym", "coverS": 4 } }
    ```
    A text, when the video needs one: `{ "text": "looked lighter in my head", "startS": 0, "endS": 4, "position": "top", "style": "bold", "font": "clean", "bg": "shadow", "size": 0.06, "y": 0.18 }`. In a gym edit it's there from 0 and centered, or it isn't there.
    `template`: gym-edit, day-breakdown, split-breakdown, talking, montage (= trading edit). Text times are on the finished video. Sound and font per kind:
-   - **Gym:** font `clean`, words in the upper half. With a song: `"audio": "gym"` and `gymShare` (0.3 to 0.4); `render` measures both sounds and sets the two volumes itself. `sound: null` = TikTok goes to his inbox so he can add one.
+   - **Gym:** font `clean`, words in the upper half. With a song: `"audio": "gym"` and `gymShare` (0.3 unless he says otherwise); `render` measures both sounds and sets the two volumes itself. `sound: null` = TikTok goes to his inbox so he can add one.
    - **Talking:** `"audio": "voice"`, font `classic` for a hook line, `sound` null or at most 0.15.
    - **Trading edit:** `"videoType": "trading"`, a sound at volume 1, `originalVolume` at most 0.15, font `clean`.
 5. **Render and watch.** `editor render <plan>` (1 to 3 minutes; give the command 10 minutes and wait for it), open the frames picture, then `editor look <out file>` closely at the first 2 s, every cut and the end. Go through "Good enough to hand in?" honestly. Fix and render again; three tries, then drop it.
@@ -61,11 +72,22 @@ Screens: look at every frame a chart is in, full size. Any name, account number,
 ## Long recordings (yaps, podcasts)
 Anything over 1 GB stays in storage: `get`, `look`, `hear` and `render` read only what they need. HDR is turned into a normal picture by itself.
 1. `editor hear <id>` in the background (about 12 minutes per hour of talking), then read the whole transcript once, start to end.
-2. List 5 to 8 parts that could stand alone, each with its first and last sentence. Drop every one that fails "Shorts from a long recording" in the style guide. Make the best 1 to 3, each its own plan.
+2. List 5 to 8 parts that could stand alone, each with its first and last sentence. Drop every one that fails "Shorts from a long recording" in the style guide. He picks which ones get made: see Moments. When he asked for this very take, make what he asked for.
 3. `editor hear <id> --from a --to b` gives the word times and pauses for the cuts.
 4. `editor look <id> --from a --to b` for the picture: places, screens, who sits where.
 5. Filmed sideways: `"focus": 0.3` in the plan keeps the part around the speaker (0 = left edge, 1 = right edge); for two people one value per cut, `"focus": [0.25, 0.75, 0.25]`. Check in the rendered frames that no face is cut off.
 6. The same recording gives more shorts in later sessions; `shown` says which parts are gone. Put the parts you'd make next in its note.
+
+## Moments (he picks what gets cut from a long talk)
+He uploads long talks, also old ones, and wants to be told what's worth pulling. `editor clips` marks the ones nobody went through: `long talk, not gone through`. Hear the whole take, then `logs/editor/moments.json` and `editor moments logs/editor/moments.json`:
+```json
+{ "takes": [{ "clip": "…", "moments": [
+    { "from": 61.2, "to": 92.5, "title": "Why I stopped counting", "why": "One idea, the first line already makes you want the answer", "said": "The day I stopped counting reps is the day I started training." }] }] }
+```
+- Best one first, at most 8, 8 to 120 s each. `from` and `to` on whole sentences. `said` = his strongest line, word for word. `title` and `why` plain and short; he reads them on his phone next to the clip.
+- Only parts that pass "Shorts from a long recording". An empty list is a fine answer: the take counts as gone through. No places, names or private things.
+- An untyped long clip may not be a talk at all: look first; not a talk = write its line in `notes` and move on.
+- He taps "Make this" and it comes back as a request with `part`: that stretch, cut clean at both ends.
 
 ## Redos
 1. `editor plan <redo id> <name>` writes the version he sent back as a plan file, with its light and crop. Read his words, change what he asked for, leave what he didn't mention. If this footage can't do it, hand in the closest version and say so in `note`.
@@ -103,4 +125,4 @@ One line for every clip and style source you looked at and that had none, so the
 - `examples` files an example under the format it really shows, when it's under the wrong one.
 
 ## End
-Tell him, in a few short lines: what's in Review, what you skipped and why, and one thing to film next.
+`editor leave`. Then tell him, in a few short lines: what's in Review, what you skipped and why, and one thing to film next.

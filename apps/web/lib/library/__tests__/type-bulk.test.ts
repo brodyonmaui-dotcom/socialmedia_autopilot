@@ -12,7 +12,7 @@ describe("type menu words", () => {
     expect(typeDoneText(3, "")).toBe("Cleared the type on 3 clips");
     expect(typeDoneText(0, "workout")).toMatch(/already have that type/);
   });
-  it("the hint says where to set types", () => {
-    expect(AUTO_EDIT_TYPE_HINT).toBe("Auto-edit uses unsorted clips you've typed Workout or Physique — set types in Sort your library");
+  it("the hint says what a type is good for", () => {
+    expect(AUTO_EDIT_TYPE_HINT).toMatch(/helps Claude pick/);
   });
 });

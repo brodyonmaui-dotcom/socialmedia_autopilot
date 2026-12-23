@@ -1,8 +1,10 @@
 import Link from "next/link";
 import type { LibraryClip } from "../../lib/library/data.js";
-import { calendarLockReason, clipBadges, clipChipLabels, durationText, scheduledLong, type ClipUseLine } from "../../lib/library/screen.js";
+import type { ClipExtras } from "../../lib/library/ready.js";
+import { APP_FOLDERS, calendarLockReason, clipBadges, clipChipLabels, durationText, FOLDER_HELP, lifecycleHelp, scheduledLong, type ClipUseLine } from "../../lib/library/screen.js";
 import { moveFolderForm } from "../../app/library/form-actions.js";
 import { Button, Chip, Input, Select, cx, Dialog, FOCUS, Icon } from "../ui/index.js";
+import { ClipFate, MakeEditSection } from "./ClipActions.js";
 import { ClipVideo } from "./ClipVideo.js";
 
 /**
@@ -13,6 +15,7 @@ export function ClipDialog({
   clip,
   uses = [],
   folders = [],
+  extras = null,
   closeHref,
   back,
 }: {
@@ -22,6 +25,8 @@ export function ClipDialog({
   /** Folder labels already in use (loadFolders), for "Move to folder…". */
   /** null = folders unavailable (migration 0016 not applied): the Move section is hidden. */
   folders?: readonly string[] | null;
+  /** Whether it's a finished edit, and what Claude saw in it (null = couldn't be read). */
+  extras?: ClipExtras | null;
   closeHref: string;
   back: string;
 }) {
@@ -52,6 +57,7 @@ export function ClipDialog({
                 </Chip>
               ))}
             </div>
+            <p className="-mt-3 text-[14px] leading-snug text-ds-muted">{lifecycleHelp(clip)}</p>
             <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
               {facts.map((f) => (
                 <div key={f.label} className={cx("min-w-0", f.label === "Made by" && "col-span-2")}>
@@ -76,6 +82,12 @@ export function ClipDialog({
                   )}
                 </dd>
               </div>
+              {extras?.note ? (
+                <div className="col-span-2 min-w-0">
+                  <dt className="ds-label text-ds-muted">What Claude saw</dt>
+                  <dd className="mt-0.5 text-[15px] text-ds-text [overflow-wrap:anywhere]">{extras.note}</dd>
+                </div>
+              ) : null}
               {lock ? (
                 <div className="col-span-2 min-w-0">
                   <dt className="ds-label text-ds-muted">Add to calendar</dt>
@@ -115,14 +127,15 @@ export function ClipDialog({
         <details className="rounded-ds-md border border-ds-line">
           <summary className={cx("flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-3 text-[15px] font-semibold text-ds-text [&::-webkit-details-marker]:hidden", FOCUS)}>
             <span>Move to folder…</span>
-            <span className="ds-helper font-normal">{clip.folder ?? "No folder (grouped by week)"}</span>
+            <span className="ds-helper font-normal">{clip.folder ? `In ${clip.folder}` : "No folder"}</span>
           </summary>
           <form action={moveFolderForm} className="flex flex-col gap-3 border-t border-ds-line p-3">
             <input type="hidden" name="back" value={back} />
             <input type="hidden" name="mediaId" value={clip.mediaId} />
+            <p className="ds-helper">{FOLDER_HELP}</p>
             <Select label="Existing folder" name="existing" defaultValue={clip.folder ?? ""}>
               <option value="">No folder (group by week)</option>
-              {(clip.folder && !folders.includes(clip.folder) ? [clip.folder, ...folders] : folders).map((f) => (
+              {(clip.folder && !folders.includes(clip.folder) ? [clip.folder, ...folders] : folders).filter((f) => f === clip.folder || !APP_FOLDERS.has(f)).map((f) => (
                 <option key={f} value={f}>
                   {f}
                 </option>
@@ -135,6 +148,12 @@ export function ClipDialog({
           </form>
         </details>
         ) : null}
+        {clip.exampleFor || clip.lifecycle === "archived" ? null : extras?.made ? (
+          <p className="ds-helper">This is a finished edit, so there&rsquo;s nothing to cut from it. For a new version, tap Redo on it in Review, or make an edit from the clip it came from.</p>
+        ) : (
+          <MakeEditSection mediaId={clip.mediaId} ready={clip.role === "final" && clip.lifecycle === "ready"} />
+        )}
+        {clip.exampleFor ? null : <ClipFate key={clip.mediaId} mediaId={clip.mediaId} lifecycle={clip.lifecycle} role={clip.role} made={extras?.made ?? false} />}
       </div>
     </Dialog>
   );

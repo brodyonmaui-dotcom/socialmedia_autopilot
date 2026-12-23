@@ -11,8 +11,11 @@
 //   pnpm -s editor look <id|file> [--from 0] [--to 20] [--every 1]     contact sheet with times
 //   pnpm -s editor hear <id> [--from 600 --to 690]                     speech; a long take: phrases, then words of a part
 //   pnpm -s editor captions <plan.json>                                writes the spoken words into the plan, to proofread
-//   pnpm -s editor plan <redo or edit id> [name]                       that edit as a plan file again, ready to change
-//   pnpm -s editor check|render|submit <plan.json> · status <editId>
+//   pnpm -s editor plan <request, redo or edit id> [name]              a plan file to start from: his request, or that edit as it was
+//   pnpm -s editor check|render|submit <plan.json> · status <editId>    plan, render and submit move the bar in Review
+//   pnpm -s editor moments <file.json>  { "takes": [{ clip, moments: [{ from, to, title, why, said }] }] }: parts of a long talk, for him to pick from
+//   pnpm -s editor cant <request id> "why"                             it can't be made; he reads why in Review
+//   pnpm -s editor leave                                               done for now: Review stops saying Claude is at work
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
@@ -20,7 +23,7 @@ import { checkCloudEdit, CLOUD_FORMATS, edlLoudnessArgs, GYM_SOUND, hashtagProbl
 import { api, download, get, postFile, uploadEdit } from "./api.js";
 import { gymLook, lightOf, lightProblem, type LightWish } from "./light.js";
 import { listen, soundLine } from "./listen.js";
-import { formatState, todoLine } from "./state.js";
+import { formatState, longTakes, todoLine } from "./state.js";
 import { captionWords, formatWords, phrases, type Words } from "./speech.js";
 import { cutPiece, DOWNLOAD_MAX_BYTES, localSource, LONG_S, lumaHistogram, measurePeak, pictureFilter, pool, remoteSize, remoteSource, sceneTimes, sh, sourceInfo, type Source, type SourceInfo } from "./source.js";
 
@@ -63,7 +66,7 @@ export interface Plan {
   gamma?: Record<string, number>;
   /** Gym videos get the look he likes by themselves (gymLook); this moves it one step. A `gamma` or a `grade` by hand turns it off. */
   light?: LightWish;
-  /** Gym videos with a song: how much of the sound is the gym, 0.3 to 0.4 (GYM_SOUND). `render` works out the volumes. */
+  /** Gym videos with a song: how much of the sound is the gym, 0.25 to 0.4 (GYM_SOUND). `render` works out the volumes. */
   gymShare?: number;
   /** Wide footage: where the speaker is, 0 (left) to 1 (right). One number, or one per cut (null = the middle). */
   focus?: number | Array<number | null>;
@@ -335,8 +338,9 @@ export async function main(argv: string[]): Promise<void> {
     const { clips } = await get<{ clips: Array<Record<string, any>> }>(`/clips?${p}`);
     // Finished videos and clips set aside aren't footage; what an earlier session saw saves looking again.
     const shown = opt.all ? clips : clips.filter((c) => !c.note || c.note.kind === "footage");
+    const long = new Set(longTakes(clips).map((c) => c.id));
     for (const c of shown)
-      say(`${c.id} ${c.day} ${c.recordedAt.slice(11, 16)}Z ${c.durationS ? `${Math.round(c.durationS)}s` : "?s"} ${c.width && c.height ? `${c.width}x${c.height} ` : ""}${c.videoType ?? "untyped"} ${c.role} ${c.lifecycle}${c.topic ? ` topic="${c.topic}"` : ""}${c.folder ? ` folder="${c.folder}"` : ""}${c.shown.length ? ` shown=${JSON.stringify(c.shown)}` : ""} ${c.name ?? ""}${c.note ? ` | ${c.note.kind === "footage" ? "" : `${c.note.kind.toUpperCase()}${c.note.format ? ` ${c.note.format}` : ""}: `}${c.note.text}` : ""}`);
+      say(`${c.id} ${c.day} ${c.recordedAt.slice(11, 16)}Z ${c.durationS ? `${Math.round(c.durationS)}s` : "?s"} ${c.width && c.height ? `${c.width}x${c.height} ` : ""}${c.videoType ?? "untyped"} ${c.role} ${c.lifecycle}${c.topic ? ` topic="${c.topic}"` : ""}${c.folder ? ` folder="${c.folder}"` : ""}${c.shown.length ? ` shown=${JSON.stringify(c.shown)}` : ""} ${c.name ?? ""}${c.note ? ` | ${c.note.kind === "footage" ? "" : `${c.note.kind.toUpperCase()}${c.note.format ? ` ${c.note.format}` : ""}: `}${c.note.text}` : ""}${long.has(c.id) ? " · long talk, not gone through" : ""}`);
     return say(`${shown.length} clips${shown.length < clips.length ? ` (${clips.length - shown.length} finished or set aside: --all)` : ""}`);
   }
   if (cmd === "get" || cmd === "get-sound") {
@@ -351,6 +355,7 @@ export async function main(argv: string[]): Promise<void> {
       );
     return;
   }
+  if (cmd === "look" || cmd === "hear") void progress({ here: true }); // these can take a while: Review keeps showing that Claude is at work
   if (cmd === "look") {
     const isId = !!pos[0] && UUID.test(pos[0]);
     if (!pos[0] || (!isId && !existsSync(pos[0]))) throw new Error("look <clip id | file>");

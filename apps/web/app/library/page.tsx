@@ -6,6 +6,7 @@ import { Button, ButtonLink, ChipLink, cx, Dropdown, EmptyState, FOCUS, Icon, In
 import { requireSession } from "../../lib/auth/require.js";
 import { getPool } from "../../lib/db.js";
 import { hasFolderColumn, keptFixCopyOf, loadClipUses, loadFolders, loadLibrary, loadLibraryCounts, type LibraryClip } from "../../lib/library/data.js";
+import { countReadyOpen, loadClipExtras } from "../../lib/library/ready.js";
 import { loadPillars } from "../../lib/library/pillars.js";
 import { clipUseLines, EMPTY_BY_STATUS, groupClips, groupOptions, libraryUrl, parseLibraryParams, pillarOptions, resultNote, sectionOrderFor, sortOptions, statusChips, tagOptions } from "../../lib/library/screen.js";
 import { creatorZone } from "../../lib/calendar/load.js";
@@ -79,6 +80,8 @@ async function renderLibrary(p: ReturnType<typeof parseLibraryParams>, sp: Await
     clipNote = open ? "Showing the touched-up copy of that clip: the copy replaced the original in your library." : "That clip isn't in your library view any more: it's a touch-up copy waiting for a decision, or it was removed.";
   }
   // Only the open clip's next few uses (one small query; the grid keeps its count only).
+  const extras = open ? await loadClipExtras(pool, open.mediaId).catch(() => null) : null;
+  const toGoThrough = p.status === "ready" && !p.select ? await countReadyOpen(pool).catch(() => 0) : 0;
   const uses = open && open.usedIn > 0 ? clipUseLines(await loadClipUses(pool, open.mediaId, now), zone) : [];
 
   const unsorted = counts.unsorted ?? 0;
@@ -198,6 +201,17 @@ async function renderLibrary(p: ReturnType<typeof parseLibraryParams>, sp: Await
         </div>
       </div>
 
+      {toGoThrough > 0 ? (
+        <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-ds-lg border border-ds-line bg-ds-card p-4 lg:mb-4">
+          <p className="min-w-0 flex-1 basis-60 text-[15px] text-ds-text">
+            Ready should only hold finished videos. Go through them one at a time: make an edit, keep it, or archive it.
+          </p>
+          <ButtonLink href="/library/ready" variant="solid">
+            Go through Ready ({toGoThrough})
+          </ButtonLink>
+        </div>
+      ) : null}
+
       {page.clips.length === 0 ? (
         <div className="rounded-ds-lg border border-ds-line bg-ds-card">
           {filtered ? (
@@ -261,7 +275,7 @@ async function renderLibrary(p: ReturnType<typeof parseLibraryParams>, sp: Await
       )}
 
       {focusId && !open ? <FocusScroll targetId={`clip-${focusId}`} /> : null}
-      {open ? <ClipDialog clip={open} uses={uses} folders={foldersOn ? folders.map((f) => f.folder) : null} closeHref={libraryUrl({ ...p, clip: null })} back={libraryUrl(p)} /> : null}
+      {open ? <ClipDialog clip={open} uses={uses} folders={foldersOn ? folders.map((f) => f.folder) : null} extras={extras} closeHref={libraryUrl({ ...p, clip: null })} back={libraryUrl(p)} /> : null}
     </AppFrame>
   );
 }

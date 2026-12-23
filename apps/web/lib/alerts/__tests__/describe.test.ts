@@ -54,7 +54,7 @@ describe("describeAlert", () => {
   });
 
   it("review-waiting with nothing in Review doesn't claim edits are waiting", () => {
-    const d = describeAlert(view({ kind: "review-waiting", source: "all", platform: null, batchId: null, batchItemId: null, message: "No new edits in 2 days: the 3 that were started failed. Open Review → Make edits to try again." }), NOW, TZ);
+    const d = describeAlert(view({ kind: "review-waiting", source: "all", platform: null, batchId: null, batchItemId: null, message: "No new edits in 2 days: the 3 that were started failed. Open Review → Make an edit to try again." }), NOW, TZ);
     expect(d.title).toBe("No new edits to review");
     expect(d.why).not.toMatch(/approve/);
   });

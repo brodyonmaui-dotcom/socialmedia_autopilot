@@ -110,3 +110,14 @@ After his first five verdicts (one talking video posted, one version discarded, 
 - **A session may add sounds, nothing else there.** What he has, what he said it's for and what he archived can't be changed by one.
 - **Trading has two forms:** he explains (his face, the chart he films, his face), or he doesn't talk and a sound carries it. One rule set for both would have been wrong for each.
 - **Risk he should know:** film quotes and known songs inside the file can get a video muted, claimed or blocked. His own or royalty-free audio has no such risk; a song picked inside Instagram or TikTok has far less.
+
+## Addendum (2026-12-23, second part): one list for Claude
+After a round he mostly threw away, and "Make edits" telling him "3 unused clips" with a library full of them.
+- **"Make edits" asked the old engine**, which only counts clips nobody has sorted. Nearly all of his gym clips were filed as Ready, so it saw three. The button now puts a request on Claude's list instead; the old engine's picker is out of the web app (its worker job stays off while the cloud editor is on).
+- **One ordered list**, on top of Review: what he sent back and what he asked for, with the step, a bar and a time for each. He fills it from Review, from any clip in the Library, from Select mode, or by picking a moment. His list is always worked to the end; only Claude's own ideas stop when 10 wait in Review (6 before).
+- **Ready means finished.** 146 clips stood there, and all but a handful are single sets out of old day logs that the daily drafts could have posted as they are. A clip he sends to be edited leaves Ready by itself; "Go through Ready" does the rest, with one button for everything that looks like a single set, and Undo on everything.
+- **Moments, not finished shorts, from a long talk:** he picks what gets cut. Asked for by him; it also saves making five shorts to have one approved.
+- **Every caption ends with 3 to 5 hashtags**, checked when a video is handed in; Review warns when one is missing.
+- **The light:** the first "darker" went by average brightness, took the light off his muscles too and looked cheap. Now the background goes down and the highlights stay (`gymLook`), measured against what he approved.
+- **Words in a gym edit** are there from the first frame or not at all.
+- **Runs every hour** in the daytime instead of five a day, so something he asks for is made soon. An empty run costs next to nothing.

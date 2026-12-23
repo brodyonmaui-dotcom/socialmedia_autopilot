@@ -20,7 +20,6 @@ const { SplitEditor } = await import("../SplitEditor.js");
 const { TemplateCard } = await import("../TemplateCard.js");
 const { TemplateLearnPanel } = await import("../TemplateLearnPanel.js");
 const { DailyForm } = await import("../DailyForm.js");
-const { MakeEditsSheet } = await import("../../review/MakeEditsSheet.js");
 
 const sounds = [{ id: "s1", name: "Rain on a roof" }];
 const example = (i: number) => ({ mediaId: `c000000${i}-0000-4000-8000-000000000001`, exampleFor: "day-breakdown" as const, name: `ex${i}.mp4`, durationS: 42, posterUrl: null, lifecycle: "archived", markedAt: "2026-12-01T10:00:00Z" });
@@ -78,12 +77,5 @@ describe("F33 styles render smoke (server markup)", () => {
     const html = renderToStaticMarkup(h(DailyForm, { daily: DEFAULT_AUTO_EDIT_DAILY }));
     expect(html.match(/role="switch"/g)?.length).toBe(5);
     expect(html).toContain("A split breakdown once a week");
-  });
-
-  it("Make edits sheet: the template picker with the five choices", () => {
-    const html = renderToStaticMarkup(h(MakeEditsSheet, { primary: true }));
-    expect(html).toContain(">Make edits</button>");
-    for (const t of ["Split breakdown", "Day breakdown", "Gym edit", "Talking (Yap/Trading)", "Beat montage (old)"]) expect(html).toContain(t);
-    expect(html.match(/name="make-template"/g)?.length).toBe(5);
   });
 });
