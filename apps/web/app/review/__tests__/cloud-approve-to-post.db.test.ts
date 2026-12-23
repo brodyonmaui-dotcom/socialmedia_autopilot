@@ -275,6 +275,7 @@ describe.skipIf(!url)("a cloud edit from Approve to posted (db, fake adapters)",
     expect((await loadTries(nested() as never, out!, later, "UTC")).next?.text).toMatch(/in Review/);
     expect(await approve(second, b, ["instagram"], "on")).toMatchObject({ ok: true }); // a day after the first, same take
     const [again] = await items(second);
+    expect((await loadTries(nested() as never, out!, later, "UTC")).next?.text).toMatch(/^A new try is planned for/);
     expect(again!.trial).toEqual({ graduationStrategy: "MANUAL", only: true });
     await tick(new Date(again!.scheduled_for.getTime() + 60_000));
     expect(sent.at(-1)!.post).toMatchObject({ id: again!.id, trial: { graduationStrategy: "MANUAL", only: true } });

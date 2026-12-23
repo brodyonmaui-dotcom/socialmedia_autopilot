@@ -49,6 +49,11 @@ export function RemakeSheet({ itemId, trial, chips }: { itemId: string; trial: b
         }
       >
         <div className="flex flex-col gap-4">
+          {error ? (
+            <InlineNotice tone="danger" live>
+              {error}
+            </InlineNotice>
+          ) : null}
           <div role="group" aria-label="What to change" className="flex flex-wrap gap-2">
             {chips.map((c) => (
               <ChipButton key={c.id} pressed={picked.includes(c.id)} onClick={() => tap(c.id)}>
@@ -58,11 +63,6 @@ export function RemakeSheet({ itemId, trial, chips }: { itemId: string; trial: b
           </div>
           <SayBox label="In your own words" placeholder="For example: the slow song, and start on the hardest rep." helper="Optional. Leave it all empty and Claude decides from the numbers." value={words} onChange={setWords} onTalking={setTalking} live={open} />
           <p className="text-[13px]">Claude changes at least two things, so Instagram doesn&apos;t see it as a repeat. The new version waits in Review, then goes out as a trial reel.</p>
-          {error ? (
-            <InlineNotice tone="danger" live>
-              {error}
-            </InlineNotice>
-          ) : null}
         </div>
       </Sheet>
     </>

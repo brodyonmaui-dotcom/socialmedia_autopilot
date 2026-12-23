@@ -32,13 +32,16 @@ export async function loadTries(pool: Pool, post: IgPost, now: Date, timeZone: s
   const onList = (await loadClaudeList(pool, now, timeZone)).rows;
   const asks = (await getCloudQueue(pool)).asks.filter((a) => !a.gone && a.remake && ids.has(a.remake.itemId));
   const row = onList.find((r) => !r.cant && asks.some((a) => a.id === r.id));
-  const planned = all.find((r) => r.item_id && ["draft", "approved", "queued"].includes(r.status!) && r.scheduled_for);
+  // The same video planned again isn't a new try.
+  const out = new Set(posted.map((p) => p.mediaId));
+  const fresh = all.filter((r) => !out.has(r.media_id));
+  const planned = fresh.find((r) => r.item_id && ["draft", "approved", "queued"].includes(r.status!) && r.scheduled_for);
   const next = row
     ? { text: `A new try is on Claude's list. ${row.when}.`, href: "/review" }
-    : all.some((r) => r.lifecycle === "review")
+    : fresh.some((r) => r.lifecycle === "review")
       ? { text: "A new try is waiting for you in Review.", href: "/review" }
       : planned
-        ? { text: `A new try is planned for ${dayLabel(localDate(planned.scheduled_for!, timeZone), localDate(now, timeZone))}, ${localClock12(planned.scheduled_for!, timeZone)}${planned.status === "draft" ? ", but not approved yet" : ""}.`, href: `/calendar?day=${localDate(planned.scheduled_for!, timeZone)}` }
+        ? { text: `A new try is planned for ${dayLabel(localDate(planned.scheduled_for!, timeZone), localDate(now, timeZone)).replace(/^To/, "to")}, ${localClock12(planned.scheduled_for!, timeZone)}${planned.status === "draft" ? ", but not approved yet" : ""}.`, href: `/calendar?day=${localDate(planned.scheduled_for!, timeZone)}` }
         : null;
   return { posted, next };
 }
