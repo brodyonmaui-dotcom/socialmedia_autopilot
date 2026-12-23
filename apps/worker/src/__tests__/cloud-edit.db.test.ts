@@ -19,6 +19,7 @@ import {
   getCloudRules,
   listAutoEditJobs,
   listCloudClips,
+  pageCloudClips,
   listReviewItems,
   openAsks,
   openMoments,
@@ -39,7 +40,7 @@ import {
 } from "@autopilot/media";
 import { HAS_FFMPEG } from "../../../../packages/media/src/__tests__/ffmpeg-available.js";
 import { makeClip } from "../../../../packages/media/src/__tests__/synthetic-clips.js";
-import { editorAddSound, editorCancel, editorClipNotes, editorClips, editorComplete, editorEditStatus, editorFile, editorHandIn, editorMoments, editorProgress, editorRules, editorSign, editorSounds, editorState, type EditorDeps } from "../../../web/lib/editor/api.js";
+import { editorAddSound, editorCancel, editorClipNotes, editorClips, editorComplete, editorEditStatus, editorFile, editorHandIn, editorMoments, editorProgress, editorSaveWords, editorWords, editorRules, editorSign, editorSounds, editorState, type EditorDeps } from "../../../web/lib/editor/api.js";
 import { fakeStorage } from "../../../web/lib/uploads/__tests__/fake-storage.js";
 import { resolveSound, runAutoEditOnce, runAutoEditPlanOnce } from "../jobs/auto-edit.js";
 import { runMediaIngestOnce, type IngestRunner } from "../jobs/media-ingest.js";
@@ -215,10 +216,16 @@ describe.skipIf(!url)("cloud edits (db, fake R2)", () => {
       await db.query(`insert into account_posts (platform, platform_post_id, permalink, title, published_at, duration_s, batch_item_id, matched_by) values ('youtube', $1, 'https://youtube.invalid/x', 'The slow last set', now() - interval '2 days', 10, $2, 'id') returning id`, [`yt-${run}`, item])
     ).rows[0].id;
     await db.query(`insert into account_post_snapshots (account_post_id, captured_at, views, likes, comments, shares) values ($1, now(), 987654321, 100, 2, 3)`, [ap]);
+    const ig = (await db.query(`insert into batch_items (batch_id, media_id, platform, status, caption, scheduled_for, platform_post_id) values ($1, $2, 'instagram', 'published', 'x', now(), $3) returning id`, [batch, m, `17${Date.now()}`])).rows[0].id;
+    const igPost = (await db.query(`insert into account_posts (platform, platform_post_id, permalink, title, published_at, duration_s, batch_item_id, matched_by) values ('instagram', $1, 'https://instagram.invalid/x', 'x', now() - interval '2 days', 10, $2, 'id') returning id`, [`ig-${run}`, ig])).rows[0].id;
+    await db.query(`insert into account_post_snapshots (account_post_id, captured_at, views, avg_watch_s) values ($1, now(), 500, 7.31)`, [igPost]);
+    await db.query(`insert into post_metrics (batch_item_id, age_hours, metrics, captured_at) values ($1, 2, '{"skipRate": 90}', now() - interval '1 day'), ($1, 24, '{"skipRate": 37.6}', now())`, [ig]);
     const st = (await json(await editorState({ ...d, phone: async () => ({ ready: true, devices: 1, last: null }) }))).body;
     expect(st.phone).toEqual({ ready: true, devices: 1, last: null });
     expect(st.editors.find((e: any) => e.by === "claude").made).toBeGreaterThan(0);
-    expect(st.recent.find((e: any) => e.id === id).results).toEqual([{ platform: "youtube", views: 987654321, likes: 100, shares: 3, saves: null }]);
+    expect(st.recent.find((e: any) => e.id === id).results.find((r: any) => r.platform === "youtube")).toEqual({ platform: "youtube", views: 987654321, likes: 100, shares: 3, saves: null, avgWatchS: null, skippedPct: null });
+    // Instagram says how many were gone within 3 seconds: the newest number counts.
+    expect(st.recent.find((e: any) => e.id === id).results.find((r: any) => r.platform === "instagram")).toMatchObject({ views: 500, avgWatchS: 7.3, skippedPct: 38 });
     const yt = st.performance.platforms.find((p: any) => p.platform === "youtube");
     expect(yt.best[0]).toMatchObject({ mediaId: m, hook: "The slow last set", views: 987654321, durationS: 10 });
     // Nothing that names someone else, a link or an account.
@@ -694,6 +701,46 @@ describe.skipIf(!url)("cloud edits (db, fake R2)", () => {
     expect(await open()).not.toContain(b);
     await tell({ left: true });
     expect((await getCloudQueue(db)).leftAt).not.toBeNull();
+  });
+
+  it("two sessions at once: the second is told to stay out, and nothing it says counts", async () => {
+    const tell = async (body: object) => (await json(await editorProgress(d, post(body)))).body;
+    expect(await tell({ here: true, by: "session-one" })).toEqual({ ok: true, busy: false });
+    expect(await tell({ here: true, by: "session-two" })).toEqual({ ok: true, busy: true });
+    expect(await tell({ id: "own", stage: "looking", by: "session-two" })).toEqual({ ok: true, busy: true });
+    expect(await tell({ left: true, by: "session-two" })).toEqual({ ok: true, busy: true });
+    expect(await getCloudQueue(db)).toMatchObject({ work: [], leftAt: null, by: "session-one" });
+    expect(await tell({ left: true, by: "session-one" })).toEqual({ ok: true, busy: false });
+    expect(await tell({ here: true, by: "session-two" })).toEqual({ ok: true, busy: false });
+    await tell({ left: true, by: "session-two" });
+  });
+
+  it("what one session heard in a clip is there for the next, until the file is another one", async () => {
+    const id = await clip({ type: "yap", durationS: 120 });
+    const read = async () => json(await editorWords(d, `http://x/?id=${id}`));
+    const phrases = [{ s: 0.4, e: 1.9, w: [["I", 0.4, 0.5], ["stopped", 0.6, 1], ["counting.", 1.1, 1.9]] }];
+    expect((await read()).body).toEqual({ phrases: null });
+    for (const bad of [null, [{ s: 0, e: 1 }], [{ s: 0, e: 1, w: [["x", "0", 1]] }], [{ s: 0, e: 1, w: [["x".repeat(90), 0, 1]] }]]) expect((await json(await editorSaveWords(d, post({ id, phrases: bad })))).status).toBe(400);
+    expect((await json(await editorSaveWords(d, post({ id: randomUUID(), phrases })))).status).toBe(404);
+    expect((await json(await editorSaveWords(d, post({ id, phrases: [] })))).status).toBe(200);
+    expect((await read()).body).toEqual({ phrases: [] }); // nothing is said in it: known too
+    expect((await json(await editorSaveWords(d, post({ id, phrases })))).status).toBe(200);
+    expect((await read()).body).toEqual({ phrases });
+    expect((await db.query(`select count(*)::int as n from media_analysis where media_id = $1`, [id])).rows[0].n).toBe(1);
+    await db.query(`update media set r2_key = r2_key || '-new' where id = $1`, [id]);
+    expect((await read()).body).toEqual({ phrases: null });
+  });
+
+  it("more clips than one list holds: it says how many there are, goes on from there, and can leave out the known ones", async () => {
+    const onlyIds = [await clip(), await clip(), await clip()];
+    const page = async (o: object) => pageCloudClips(db, { onlyIds, ...o });
+    const all = await page({});
+    expect(all.total).toBe(3);
+    const first = await page({ limit: 2 });
+    expect([first.clips.length, first.total]).toEqual([2, 3]);
+    expect((await page({ limit: 2, skip: 2 })).clips.map((c) => c.id)).toEqual([all.clips[2]!.id]);
+    await editorClipNotes(d, post({ notes: [{ id: onlyIds[0], text: "Rows from the side" }] }));
+    expect((await page({ unseen: true })).clips.map((c) => c.id).sort()).toEqual([onlyIds[1], onlyIds[2]].sort());
   });
 
   it("moments: a session goes through a long talk once, he picks, and the pick goes on the list", async () => {

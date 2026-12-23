@@ -1,6 +1,7 @@
 /** Server-only: loads Claude's list (requests, what was sent back, and how far each one is). */
 import { listReviewItems, type ReviewItem } from "@autopilot/media/src/auto-edit-store.js";
 import { getCloudQueue, openAsks } from "@autopilot/media/src/cloud-queue.js";
+import { canStartEditor } from "@autopilot/media/src/editor-start.js";
 import { chipLabel } from "@autopilot/media/src/feedback.js";
 import type { Pool } from "pg";
 import { relativeTime } from "../engagement/queries.js";
@@ -31,5 +32,5 @@ export function redoInput(item: ReviewItem, now: Date): RedoInput | null {
 /** `items` = Review's videos when they're loaded already. */
 export async function loadClaudeList(pool: Pool, now: Date, timeZone: string, items?: readonly ReviewItem[]): Promise<ClaudeList> {
   const [all, asks, queue] = await Promise.all([items ?? listReviewItems(pool, { limit: 200 }), openAsks(pool), getCloudQueue(pool)]);
-  return buildClaudeList({ asks, redos: all.flatMap((i) => redoInput(i, now) ?? []), queue, now, timeZone, agoText: (at) => relativeTime(at, now) });
+  return buildClaudeList({ asks, redos: all.flatMap((i) => redoInput(i, now) ?? []), queue, now, timeZone, agoText: (at) => relativeTime(at, now), startable: canStartEditor(process.env) });
 }

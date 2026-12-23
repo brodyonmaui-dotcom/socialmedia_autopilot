@@ -19,6 +19,7 @@ export function tokenHealthConfigFromEnv(env: NodeJS.ProcessEnv = process.env): 
 export async function runTokenHealthOnce(pool: OutboxPool, cfg: TokenHealthConfig, log: (line: string) => void = console.log): Promise<string> {
   const report = await checkTokenHealth(cfg);
   for (const r of report) {
+    if (r.level === "ok") await pool.query("update alerts set acknowledged_at = now() where kind = 'token-health' and platform = $1 and acknowledged_at is null", [r.service]); // fixed: the old warning goes
     if (r.level !== "warn" && r.level !== "fail") continue;
     await pool.query("delete from alerts where kind = 'token-health' and platform = $1 and acknowledged_at is null", [r.service]);
     await pool.query("insert into alerts (kind, batch_item_id, platform, message, created_at) values ('token-health', null, $1, $2, $3)", [r.service, `${r.level}: ${r.summary}`, r.checkedAt]);

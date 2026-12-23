@@ -14,6 +14,7 @@ import {
 } from "@autopilot/core";
 import { getSetting, isClipLockedError, loadCadence, loadVideoIndex, loadVideoUses, SCHEDULABLE_SQL, type VideoFamily } from "@autopilot/db";
 import { QUEUES } from "../queue.js";
+import { closeOlderAlerts } from "./media-common.js";
 import type { ConnectPool, CronBoss, Queryable } from "./weekly-draft.js";
 
 /**
@@ -387,6 +388,7 @@ export async function runRollPastDraftsOnce(pool: ConnectPool, opts: { timeZone:
         now,
       ]);
       alertRaised = ins.rows.length === 1;
+      if (alertRaised) await closeOlderAlerts(client, "drafts-rolled", ins.rows[0]!.id as string);
     }
     await client.query("commit");
     result = { found: first.length, moved, stayed, alertRaised, skipped: null };

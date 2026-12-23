@@ -36,6 +36,17 @@ describe("outbox duplicate hold (F26 A)", () => {
     expect(lines.some((l) => /held instagram dup/.test(l))).toBe(true);
   });
 
+  it("an alert carries the time it's raised, not the start of a long tick", async () => {
+    const clock = new FakeClock(T0);
+    const { store, cfg, sent } = setup(async () => {
+      clock.advanceMs(4 * 60_000); // whatever took so long
+      return "held";
+    });
+    store.add(makePost({ id: "p", platform: "instagram", scheduledFor: T0 }));
+    await runOutboxTick(store, { ...cfg, now: clock.now });
+    expect(sent[0]!.at).toBe("2026-11-12T15:04:00.000Z");
+  });
+
   it("fails closed: a check that throws holds the post", async () => {
     const { store, fake, cfg, sent } = setup(async () => {
       throw new Error("db down");

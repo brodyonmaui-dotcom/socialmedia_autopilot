@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { handleDictate } from "../http.js";
+import { handleDictate, warmDictate } from "../http.js";
 import { micError } from "../record.js";
-import { addSpoken, clock, DICTATE_MAX_BYTES, DICTATE_MAX_S, DICTATE_RATE, encodeWav, mixDown } from "../wav.js";
+import { addSpoken, clock, DICTATE_MAX_BYTES, DICTATE_MAX_S, DICTATE_RATE, encodeWav, mixDown, PauseCutter } from "../wav.js";
 
 const post = (body: BodyInit) => new Request("http://x/app/media/dictate", { method: "POST", body });
 const wav = () => encodeWav(new Float32Array(1600).fill(0.5));
@@ -48,5 +48,40 @@ describe("POST /app/media/dictate", () => {
     expect([down.status, bad.status]).toEqual([502, 502]);
     expect((await down.json()).error).toMatch(/keyboard's microphone/);
     expect(JSON.stringify(log.mock.calls)).not.toContain("secret words");
+  });
+});
+
+describe("writing down while he talks", () => {
+  const rate = 16_000;
+  /** Seconds of "speech" (a tone) or silence. */
+  const sound = (s: number, loud: number) => Float32Array.from({ length: s * rate }, (_, i) => Math.sin(i / 5) * loud);
+  const cut = (...parts: Float32Array[]) => {
+    const c = new PauseCutter(rate);
+    const all = parts.flatMap((p) => [...p]);
+    const out: Float32Array[] = [];
+    for (let i = 0; i < all.length; i += 128) {
+      const piece = c.push(Float32Array.from(all.slice(i, i + 128)));
+      if (piece) out.push(piece);
+    }
+    return { pieces: out.map((p) => p.length / rate), rest: c.rest().length / rate, total: all.length / rate };
+  };
+  it("cuts at a pause once there are 6 seconds, and loses nothing", () => {
+    const r = cut(sound(3, 0.3), sound(1, 0), sound(4, 0.3), sound(1, 0), sound(2, 0.3));
+    expect(r.pieces).toHaveLength(1);
+    expect(r.pieces[0]).toBeGreaterThan(8);
+    expect(r.pieces[0]).toBeLessThan(9);
+    expect(r.pieces[0]! + r.rest).toBeCloseTo(r.total, 3);
+  });
+  it("no pause for 20 seconds: at the quietest moment", () => {
+    const r = cut(sound(15, 0.3), sound(0.2, 0.1), sound(8, 0.3));
+    expect(r.pieces).toHaveLength(1);
+    expect(Math.abs(r.pieces[0]! - 15.1)).toBeLessThan(0.2);
+    expect(r.pieces[0]! + r.rest).toBeCloseTo(r.total, 3);
+  });
+  it("the box opened: asks the speech container to get ready, and never fails", async () => {
+    const f = vi.fn(async () => Response.json({ ok: true }));
+    expect((await warmDictate({ url: "http://s", fetch: f as never })).status).toBe(204);
+    expect((f.mock.calls[0] as unknown[])[0]).toBe("http://s/warm");
+    expect((await warmDictate({ url: "http://s", fetch: (async () => Promise.reject(new Error("down"))) as never })).status).toBe(204);
   });
 });

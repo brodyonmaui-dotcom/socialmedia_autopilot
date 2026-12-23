@@ -1,0 +1,62 @@
+{
+  "date": "2026-12-23",
+  "startedAt": "2026-12-23T06:10:00Z",
+  "endedAt": "2026-12-23T07:36:00Z",
+  "model": "see session",
+  "session": "cloud · overnight work session",
+  "backlogItem": "Speed, production capacity, notifications",
+  "summary": "Notifications can be acknowledged in one tap, dictation and pages are faster, uploads continue where they broke off, and Claude can start editing right away once that is set up. Tests are green and it is ready to merge after a yes.",
+  "needsAttention": [
+    {
+      "priority": 1,
+      "title": "Merge tonight's work and update the server",
+      "detail": "No database change. The one server line covers it (docker-compose.yml changed)."
+    },
+    {
+      "priority": 2,
+      "title": "Set up 'start right away' (optional)",
+      "detail": "Needs a second scheduled task with an API trigger and its token on the server: docs/runbooks/cloud-editor.md. Every start counts toward the Claude plan."
+    },
+    {
+      "priority": 3,
+      "title": "Decide: may replaced and discarded renders be deleted from storage?",
+      "detail": "Storage only grows. At about 5 GB a day the monthly budget is reached after about five months."
+    }
+  ],
+  "done": [
+    "Notifications: acknowledge all in the bell and on the page; settled notices close themselves",
+    "Dictation: words appear while talking, the wait after Stop is much shorter",
+    "Pages: one load per tap, heavy pages about twice as fast at ten times the content, Review loads one video first",
+    "Transcripts are kept, so a long talk is only listened to once",
+    "Uploads continue after a reload or a dropped connection",
+    "Instagram gets the chosen cover; the editor sees skip rate and watch time",
+    "A second look at the branch found seven bugs, all fixed with tests (a resume could close a finished upload; acknowledge all could close an unseen failure)",
+    "Gym look: skin stays natural in a bright gym; a joke in two parts can bring its second line at the cut",
+    "Signs, screens and logos can be hidden from the plan and stay hidden in a later change",
+    "The seven requested edits are made and checked frame by frame, and go into Review in the day by a scheduled message"
+  ],
+  "notDone": [
+    "Nothing merged or deployed",
+    "The seven edits are not in Review yet: each one buzzes the phone, so they go in during the day"
+  ],
+  "decisions": [
+    "Loading screens taken out again: with them pages did not update after a tap",
+    "No teleprompter, avatars, virality scores or more networks: nothing in similar apps suggested they help here"
+  ],
+  "blocked": [
+    "Not tried on a real iPhone: live dictation",
+    "Not tried live: Instagram cover, starting an editing session from the app"
+  ],
+  "tests": {
+    "passed": 3578,
+    "failed": 0,
+    "notes": "1 skipped. Web build, typecheck, leak check and simulate-week pass."
+  },
+  "commits": 8,
+  "prUrl": null,
+  "nextPickup": [
+    "Hand in the seven edits",
+    "Open the pull request after a yes",
+    "Full real week at four posts a day, Dec 27 to Jan 2"
+  ]
+}

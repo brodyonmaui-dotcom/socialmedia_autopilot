@@ -1,10 +1,12 @@
 # Dictation in Redo ("Talk instead")
 
-Review → Redo → **Talk instead**: tap, talk, tap Stop. The words land in the box, where they can still be changed. Up to 3 minutes at a time; talk again to add more.
+Review → Redo → **Talk instead**: tap, talk, tap Stop. The words land in the box, where they can still be changed. Up to 3 minutes at a time; talk again to add more. The words appear while he talks, a piece at every short pause, so after Stop only the last piece is left to write.
 
 **How it works.** The phone records and sends the sound to the app (behind the login). The app passes it to its own container `speech` (`apps/speech`, faster-whisper `base.en`), which answers with text. The recording is never stored or logged, and nothing leaves the server. The container has no secrets, no open port and a read-only disk.
 
-**What it costs.** Nothing per use. About 1 GB of disk for the image. Memory: next to nothing at rest, about 300 to 450 MB while writing down and for 10 minutes after; it can never take more than 900 MB. A 40 s note takes about 5 to 15 s.
+**Why it starts fast.** The button showing up already wakes the model (`warm`). Where the browser can't give the sound piece by piece, the whole recording goes at the end, as before.
+
+**What it costs.** Nothing per use. About 1 GB of disk for the image. Memory: next to nothing at rest, about 300 to 450 MB while writing down and for 10 minutes after; it can never take more than 900 MB. Measured on two cores: after a minute of talking the words are complete 0.9 s after Stop (4.2 s before 2026-12-23).
 
 ## If it doesn't work
 | What you see | What to do |

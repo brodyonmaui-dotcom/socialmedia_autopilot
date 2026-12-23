@@ -42,8 +42,7 @@ function MomentRow({ m }: { m: MomentCard }) {
   const skip = () =>
     start(async () => {
       const r = await skipMomentAction(m.id).catch(() => ({ ok: false }));
-      if (r.ok) router.refresh();
-      else setError("That didn't work. Reload the page and try again.");
+      if (!r.ok) setError("That didn't work. Reload the page and try again.");
     });
   return (
     <li className="flex min-w-0 gap-3 py-3 first:pt-0 last:pb-0">

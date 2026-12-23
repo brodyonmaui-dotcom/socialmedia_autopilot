@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { archiveClipsAction, rawTakeAction, readyAgainAction, unarchiveClipsAction } from "../../app/library/clip-actions.js";
 import { fileAwayAction, unfileAction } from "../../app/library/sort-actions.js";
@@ -26,7 +25,6 @@ export function MakeEditSection({ mediaId, ready }: { mediaId: string; ready: bo
 
 /** Where the clip belongs, with a way back: Archive, Raw take, Ready. */
 export function ClipFate({ mediaId, lifecycle, role, made = false }: { mediaId: string; lifecycle: string; role: "raw" | "final"; made?: boolean }) {
-  const router = useRouter();
   const [note, setNote] = useState<Undoable | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, start] = useTransition();
@@ -37,8 +35,7 @@ export function ClipFate({ mediaId, lifecycle, role, made = false }: { mediaId: 
       setNote(null);
       const r = await fn().catch(() => ({ ok: false as const, error: "Something went wrong. Nothing was changed. Try again." }));
       if (!r.ok) return setError(r.error);
-      setNote(r.note);
-      router.refresh();
+      setNote(r.note); // the action's answer brings the page as it is now: no second load
     });
   const archive = () =>
     run(async () => {
@@ -74,10 +71,7 @@ export function ClipFate({ mediaId, lifecycle, role, made = false }: { mediaId: 
       {note ? (
         <UndoNote
           note={note}
-          onDone={() => {
-            setNote(null);
-            router.refresh();
-          }}
+          onDone={() => setNote(null)}
         />
       ) : null}
       <div className="flex flex-wrap gap-2">

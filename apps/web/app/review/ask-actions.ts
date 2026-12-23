@@ -11,6 +11,7 @@ import { isUuid } from "../../lib/library/data.js";
 import { toRawTake } from "../../lib/library/ready.js";
 import { askedNote, type ClaudeList } from "../../lib/review/asks.js";
 import { loadClaudeList } from "../../lib/review/claude-list.js";
+import { editorNow } from "../../lib/review/start-editor.js";
 
 /**
  * Claude's list, from the creator's side: ask for an edit, put one first, take one off, decide on a suggested moment.
@@ -42,6 +43,7 @@ export async function askForEditAction(input: { style?: string; words?: string; 
       const notes = await getClipNotes(pool).catch(() => ({}) as Awaited<ReturnType<typeof getClipNotes>>);
       moved = (await toRawTake(pool, clipIds.filter((id) => notes[id]?.kind !== "finished"), { onlyReady: true }).catch(() => [])).length;
     }
+    await editorNow();
     refresh();
     return { ok: true, id: r.id, note: askedNote(await listNow(), r.id, { existing: r.existing, moved }) };
   } catch (err) {
@@ -76,6 +78,16 @@ export async function removeAskAction(id: string): Promise<{ ok: boolean }> {
   }
 }
 
+/** "Start now": Claude works its list off right away, and makes its own picks when there's room in Review. */
+export async function startNowAction(): Promise<{ ok: boolean; error?: string }> {
+  await requireSession();
+  const say = await editorNow();
+  refresh();
+  if (say === "off") return { ok: false, error: "That didn't work. Claude starts by itself at its next time." };
+  if (say === "enough") return { ok: false, error: "Claude was started often enough today. It goes on by itself at its next time." };
+  return { ok: true };
+}
+
 /** The list as it is now (the Review page asks every few seconds). Null = couldn't load; keep what's shown. */
 export async function claudeListAction(): Promise<ClaudeList | null> {
   await requireSession();
@@ -88,6 +100,7 @@ export async function askMomentAction(id: string): Promise<AskActionResult> {
   try {
     const r = await askMoment(getPool(), String(id));
     if (!r.ok) return r;
+    await editorNow();
     refresh();
     return { ok: true, id: r.id, note: askedNote(await listNow(), r.id, { existing: r.existing }) };
   } catch (err) {

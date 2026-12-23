@@ -5,6 +5,17 @@ import { micError, startRecording, type Recording } from "../../lib/dictation/re
 import { clock, DICTATE_MAX_S } from "../../lib/dictation/wav.js";
 import { Button, Icon } from "../ui/index.js";
 
+const URL_DICTATE = "/app/media/dictate";
+const NO_WORDS = "I didn't hear any words. Try again a little closer to the phone.";
+
+/** One WAV in, its words out ("" = none heard). Throws with the sentence to show. */
+async function send(wav: ArrayBuffer): Promise<string> {
+  const res = await fetch(URL_DICTATE, { method: "POST", body: wav, headers: { "Content-Type": "audio/wav" } });
+  const out = (await res.json().catch(() => null)) as { text?: string; error?: string } | null;
+  if (res.ok && out) return out.text ?? "";
+  throw new Error(out?.error ?? "Your sign-in may have ended. Reload the page and try again.");
+}
+
 type State = "idle" | "starting" | "recording" | "writing";
 
 /**
@@ -15,6 +26,7 @@ export function DictateButton({ onText, onBusy }: { onText: (spoken: string) => 
   const [state, setState] = useState<State>("idle");
   const [seconds, setSeconds] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [soFar, setSoFar] = useState("");
   const rec = useRef<Recording | null>(null);
   const alive = useRef(true);
   const busy = useRef(onBusy);
@@ -24,6 +36,7 @@ export function DictateButton({ onText, onBusy }: { onText: (spoken: string) => 
 
   useEffect(() => {
     alive.current = true;
+    void fetch(URL_DICTATE).catch(() => {}); // loads the speech model while he thinks about what to say
     return () => {
       alive.current = false;
       rec.current?.cancel();
@@ -40,16 +53,16 @@ export function DictateButton({ onText, onBusy }: { onText: (spoken: string) => 
     setState("writing");
     let problem: string | null = null;
     try {
-      const wav = await r.stop();
-      const res = await fetch("/app/media/dictate", { method: "POST", body: wav, headers: { "Content-Type": "audio/wav" } });
-      const out = (await res.json().catch(() => null)) as { text?: string; error?: string } | null;
+      const { words, wav } = await r.stop();
+      const all = words || (await send(await wav()));
       if (!alive.current) return;
-      if (res.ok && out?.text) text.current(out.text);
-      else problem = res.ok && out ? "I didn't hear any words. Try again a little closer to the phone." : (out?.error ?? "Your sign-in may have ended. Reload the page and try again.");
-    } catch {
-      problem = "The recording couldn't be sent. Check your connection and try again.";
+      if (all) text.current(all);
+      else problem = NO_WORDS;
+    } catch (err) {
+      problem = err instanceof TypeError || err instanceof DOMException ? "The recording couldn't be sent. Check your connection and try again." : (err as Error).message;
     }
     if (!alive.current) return;
+    setSoFar("");
     setError(problem);
     setState("idle");
   }, []);
@@ -68,9 +81,10 @@ export function DictateButton({ onText, onBusy }: { onText: (spoken: string) => 
   const start = async () => {
     setError(null);
     setSeconds(0);
+    setSoFar("");
     setState("starting");
     try {
-      const r = await startRecording(() => void finish());
+      const r = await startRecording(() => void finish(), { send, onWords: (w) => alive.current && setSoFar(w) });
       if (!alive.current) return r.cancel();
       rec.current = r;
       setState("recording");
@@ -96,6 +110,7 @@ export function DictateButton({ onText, onBusy }: { onText: (spoken: string) => 
           "Talk instead"
         )}
       </Button>
+      {soFar && state !== "idle" ? <p className="line-clamp-4 text-[14px] leading-snug text-ds-muted">{soFar.length > 220 ? `…${soFar.slice(-220)}` : soFar}</p> : null}
       <p role="status" className={error ? "text-[13px] text-ds-danger" : "sr-only"}>
         {error ?? (recording ? "Recording" : state === "writing" ? "Writing down what you said" : "")}
       </p>

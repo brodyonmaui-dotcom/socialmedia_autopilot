@@ -22,7 +22,7 @@ describe("servePoster (R2)", () => {
     const res = await servePoster({ pool, mediaId: ID, mediaBase: BASE, fetchImpl });
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toBe("image/jpeg");
-    expect(res.headers.get("cache-control")).toBe("private, max-age=86400");
+    expect(res.headers.get("cache-control")).toBe("private, max-age=2592000, immutable");
     expect(res.headers.get("x-content-type-options")).toBe("nosniff");
     expect(res.headers.get("content-length")).toBe(String(JPEG.length));
     expect(new Uint8Array(await res.arrayBuffer())).toEqual(JPEG);

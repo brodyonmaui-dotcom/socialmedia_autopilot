@@ -12,7 +12,8 @@ import { describe, expect, it } from "vitest";
  * and `split-import` (2026-12-07: core + template-settings only; "Paste your program" reads the text in the browser),
  * and `cloud-edits`, `cloud-memory`, `cloud-clips`, `cloud-sounds` (2026-12-22: SQL + cloud-rules + edl only; Claude's cloud
  * editor, what it remembers, what it saw in each clip and heard in each sound), and `cloud-queue`, `cloud-moments`,
- * `cloud-rules`, `settings-row` (2026-12-23: the same; Claude's list, moments from long talks, the rules, one settings row).
+ * `cloud-rules`, `cloud-words`, `editor-start`, `settings-row` (2026-12-23: the same; Claude's list, moments from long
+ * talks, the rules, transcripts, starting a session, one settings row).
  */
 const web = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const SKIP = new Set(["node_modules", "__tests__", "public"]);
@@ -36,12 +37,12 @@ describe("web imports of @autopilot/media", () => {
     expect(files.some((f) => f.endsWith(join("lib", "library", "qa-issues.ts")))).toBe(true);
   });
 
-  it("only via @autopilot/media/src/qa-types, reel-plan, edl, storage, auto-edit-store, style, template-settings, split-import, cloud-*, settings-row, edit-alerts or feedback", () => {
+  it("only via @autopilot/media/src/qa-types, reel-plan, edl, storage, auto-edit-store, style, template-settings, split-import, cloud-*, editor-start, settings-row, edit-alerts or feedback", () => {
     const bad: string[] = [];
     let ok = 0;
     for (const f of files) {
       for (const m of readFileSync(f, "utf8").matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)["'](@autopilot\/media(?:\/[^"']*)?)["']/g)) {
-        if (/^@autopilot\/media\/src\/(qa-types|reel-plan|edl|storage|auto-edit-store|style|template-settings|split-import|cloud-edits|cloud-memory|cloud-clips|cloud-sounds|cloud-queue|cloud-moments|cloud-rules|settings-row|edit-alerts|feedback)(\.js|\.ts)?$/.test(m[1]!)) ok++;
+        if (/^@autopilot\/media\/src\/(qa-types|reel-plan|edl|storage|auto-edit-store|style|template-settings|split-import|cloud-edits|cloud-memory|cloud-clips|cloud-sounds|cloud-queue|cloud-moments|cloud-words|editor-start|cloud-rules|settings-row|edit-alerts|feedback)(\.js|\.ts)?$/.test(m[1]!)) ok++;
         else bad.push(`${relative(web, f)}: ${m[1]}`);
       }
     }

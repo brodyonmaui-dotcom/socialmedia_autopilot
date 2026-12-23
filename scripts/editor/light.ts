@@ -80,7 +80,8 @@ export function gymLook(hist: ArrayLike<number>, wish?: LightWish): { filter: st
   }
   const g = (lo + hi) / 2;
   const xs = [0, p * 0.2, p * 0.4, p * 0.6, p * 0.8, p, (1 + p) / 2, 1];
-  return { filter: `curves=master='${xs.map((x) => `${x.toFixed(3)}/${curve(x, p, h, g).toFixed(3)}`).join(" ")}',eq=saturation=0.85`, expect: after(g) };
+  // Bending the three colours down pulls them apart by about `g`: without taking that back, skin in a bright gym turns red.
+  return { filter: `curves=master='${xs.map((x) => `${x.toFixed(3)}/${curve(x, p, h, g).toFixed(3)}`).join(" ")}',eq=saturation=${Math.min(0.85, 1 / g).toFixed(2)}`, expect: after(g) };
 }
 
 /** What's wrong with the light of a finished gym video, or null. */

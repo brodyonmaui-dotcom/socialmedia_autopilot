@@ -62,6 +62,21 @@ describe.skipIf(!url)("PgOutboxStore audit fixes (db)", () => {
     expect(await store.recordAlert(missed(a, "post missed its time (instagram, 1:00 PM 2099-05-06)", "2099-05-06T20:02:00Z"))).toBe(false);
   });
 
+  it("held, moved, held again: he hears about it; acknowledged without a change it stays closed", async () => {
+    const store = new PgOutboxStore(pool, "https://m", () => {});
+    const held = (message: string): Parameters<typeof store.recordAlert>[0] => ({ ...missed(a, message, "2099-05-06T20:01:00Z"), kind: "cap-breach" });
+    const state = async () => (await pool.query("select message, acknowledged_at from alerts where kind = 'cap-breach' and batch_item_id = $1", [a])).rows[0];
+    await pool.query("update alerts set acknowledged_at = null where kind = 'cap-breach' and batch_item_id = $1", [a]); // from an earlier run
+    if (!(await state())) expect(await store.recordAlert(held("cap reached"))).toBe(true);
+    await pool.query("update alerts set message = 'cap reached', acknowledged_at = now() where kind = 'cap-breach' and batch_item_id = $1", [a]);
+    expect(await store.recordAlert(held("cap reached"))).toBe(false);
+    await pool.query("update alerts set message = 'cap reached (settled: the post changed)' where kind = 'cap-breach' and batch_item_id = $1", [a]);
+    expect(await store.heldReason(a)).toBeNull();
+    expect(await store.recordAlert(held("cap reached"))).toBe(true);
+    expect(await state()).toMatchObject({ message: "cap reached", acknowledged_at: null });
+    await pool.query("update alerts set acknowledged_at = now() where kind = 'cap-breach' and batch_item_id = $1", [a]);
+  });
+
   it("other kinds keep do-nothing dedupe even when acknowledged with a new message", async () => {
     const store = new PgOutboxStore(pool, "https://m", () => {});
     const u = (message: string) => ({ kind: "unknown-outcome" as const, platform: "instagram" as const, postId: b, idempotencyKey: "k", message, at: "2099-05-05T16:00:00Z" });

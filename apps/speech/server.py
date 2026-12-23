@@ -1,7 +1,7 @@
 """Dictation: a short recording in, its words out. Runs on this server only; nothing is sent anywhere or kept.
 
-POST /transcribe (body: WAV, 16 kHz, mono, 16-bit) -> {"text": "..."}. Only the web container can reach it (no
-published port). The model lives in a helper process that ends after 10 quiet minutes, so it costs no memory between
+POST /transcribe (body: WAV, 16 kHz, mono, 16-bit) -> {"text": "..."}. POST /warm loads the model ahead of time (the
+Redo box opened) and answers at once. Only the web container can reach it (no published port). The model lives in a helper process that ends after 10 quiet minutes, so it costs no memory between
 reviews and a stuck run can be stopped.
 """
 import io
@@ -79,6 +79,15 @@ class Speech:
             self.proc.join()
         self.proc = None
 
+    def warm(self):
+        if self.lock.acquire(blocking=False):  # held = it's running already
+            try:
+                if self.proc is None or not self.proc.is_alive():
+                    self._stop()
+                    self._start()
+            finally:
+                self.lock.release()
+
     def run(self, body: bytes) -> dict:
         with self.lock:
             for again in (True, False):
@@ -116,6 +125,9 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(200, {"ok": True}) if self.path == "/health" else self.reply(404, {"error": "not found"})
 
     def do_POST(self):
+        if self.path == "/warm":
+            speech.warm()
+            return self.reply(200, {"ok": True})
         if self.path != "/transcribe":
             return self.reply(404, {"error": "not found"})
         n = int(self.headers.get("Content-Length") or 0)

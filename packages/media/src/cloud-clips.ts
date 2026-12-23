@@ -14,7 +14,7 @@ export const CLOUD_CLIPS_KEY = "cloud_editor_clips";
 export const CLIP_KINDS = ["footage", "finished", "skip"] as const;
 export type ClipKind = (typeof CLIP_KINDS)[number];
 export const isClipKind = (v: unknown): v is ClipKind => (CLIP_KINDS as readonly unknown[]).includes(v);
-export const CLIP_NOTE_LIMITS = { count: 1000, chars: 160, perCall: 100 } as const;
+export const CLIP_NOTE_LIMITS = { count: 3000, chars: 160, perCall: 100 } as const;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 

@@ -16,7 +16,7 @@ import { PgEngagementStore } from "./jobs/engagement-store.js";
 import { r2StorageFromEnv, setFfmpegCrossProcessLock } from "@autopilot/media";
 import { registerMediaFingerprintJob } from "./jobs/media-fingerprint.js";
 import { retireOldJobs } from "./jobs/retired.js";
-import { registerMediaIngestJob } from "./jobs/media-ingest.js";
+import { clearLeftoverTempDirs, registerMediaIngestJob } from "./jobs/media-ingest.js";
 import { registerAutoEditJobs } from "./jobs/auto-edit.js";
 import { blocklistFromEnv, engagementStartupLine, registerEngagementJobs, triageClientFromEnv } from "./jobs/register-engagement.js";
 import { registerDailyInstagramJob } from "./jobs/daily-instagram.js";
@@ -106,6 +106,7 @@ await registerReviewNudgeJob(boss, pool, timeZone);
 
 // Own media tables only (nothing is published), so these run in dry-run too.
 const mediaStorage = r2StorageFromEnv(process.env);
+clearLeftoverTempDirs(); // a restart keeps the container's /tmp; before any media job starts
 // F28: heavy ffmpeg runs also take a SHARED Postgres lock, so a one-off catch-up CLI container (EXCLUSIVE) never overlaps them.
 setFfmpegCrossProcessLock(pgFfmpegLock(pool, { exclusive: false }));
 // F26 A: duplicate guard v2 fingerprints for clips that have none yet (20 per tick, one ffmpeg at a time).

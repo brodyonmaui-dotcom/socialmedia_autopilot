@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, useTransition, type ReactNode } from "react";
 import { addToCalendarForm, moveFolderForm } from "../../app/library/form-actions.js";
 import { markExampleAction, previewAddToCalendarAction, unmarkExampleAction } from "../../app/library/actions.js";
@@ -31,7 +30,6 @@ export function SelectShell({ children, folders, canMove, back, doneHref, exampl
   /** Picked clips that can't go on the calendar (posted, archived or a raw take): the cards carry `data-lock`. */
   const [locked, setLocked] = useState(0);
   const [dialog, setDialog] = useState<null | "move" | "add" | "edit" | "example">(null);
-  const router = useRouter();
   const [typeNote, setTypeNote] = useState<TypeApplied | null>(null);
   const [exNote, setExNote] = useState<string | null>(null);
   const [unmarking, unmark] = useTransition();
@@ -56,8 +54,7 @@ export function SelectShell({ children, folders, canMove, back, doneHref, exampl
       setTypeNote(null);
       setMoved(await fn().catch(() => ({ text: "Something went wrong. Nothing was changed. Try again." })));
       for (const b of root.current ? pickBoxes(root.current) : []) b.checked = false;
-      recount();
-      router.refresh();
+      recount(); // every action here brings the page as it is now in its answer: no second load
     });
   const count = (n: number) => (n === 1 ? "1 clip" : `${n} clips`);
   const archive = () =>
@@ -81,10 +78,7 @@ export function SelectShell({ children, folders, canMove, back, doneHref, exampl
           <UndoNote
             note={moved}
             onDismiss={() => setMoved(null)}
-            onDone={() => {
-              setMoved(null);
-              router.refresh();
-            }}
+            onDone={() => setMoved(null)}
           />
         </div>
       ) : null}
@@ -103,10 +97,7 @@ export function SelectShell({ children, folders, canMove, back, doneHref, exampl
           <TypeNote
             note={typeNote}
             onDismiss={() => setTypeNote(null)}
-            onDone={() => {
-              setTypeNote(null);
-              router.refresh();
-            }}
+            onDone={() => setTypeNote(null)}
           />
         </div>
       ) : null}
@@ -132,7 +123,6 @@ export function SelectShell({ children, folders, canMove, back, doneHref, exampl
                   unmark(async () => {
                     const r = await unmarkExampleAction(ids);
                     setExNote(r.ok ? unmarkedNote(r.unmarked) : r.reason);
-                    if (r.ok) router.refresh();
                   })
                 }
               >
@@ -152,10 +142,7 @@ export function SelectShell({ children, folders, canMove, back, doneHref, exampl
               </Button>
               <SetTypeButton
                 ids={ids}
-                onApplied={(a) => {
-                  setTypeNote(a);
-                  router.refresh();
-                }}
+                onApplied={setTypeNote}
               />
               <Button variant="outline" size="sm" disabled={ids.length === 0 || locked === ids.length} onClick={() => setDialog("add")}>
                 Add to calendar…
@@ -198,7 +185,6 @@ export function SelectShell({ children, folders, canMove, back, doneHref, exampl
         onDone={(note) => {
           setDialog(null);
           setExNote(note);
-          router.refresh();
         }}
       />
       <AddDialog open={dialog === "add"} onClose={() => setDialog(null)} ids={ids} back={back} />

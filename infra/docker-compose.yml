@@ -4,7 +4,7 @@ services:
   caddy:
     image: caddy:2.10-alpine
     restart: unless-stopped
-    ports: ["80:80", "443:443"]
+    ports: ["80:80", "443:443", "443:443/udp"]  # udp = HTTP/3: Caddy already offers it, and phones reconnect faster with it
     environment:
       DOMAIN: ${DOMAIN}
       DASH_USER: ${DASH_USER}  # dashboard basic auth (docs/runbooks/dashboard-password.md)
@@ -42,6 +42,7 @@ services:
       context: ..
       dockerfile: apps/worker/Dockerfile
     restart: unless-stopped
+    cpu_shares: 256  # video work takes every spare core, but the app and dictation go first (they have the default 1024)
     env_file: ../.env
     depends_on: { db: { condition: service_healthy } }
 

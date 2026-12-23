@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useFormStatus } from "react-dom";
+import { AckAll, type AckAllAction } from "./AckAll.js";
 import { cx, FOCUS } from "./cx.js";
 import { Icon } from "./Icon.js";
 import { IconButton } from "./IconButton.js";
@@ -53,10 +54,13 @@ export function NotificationsPopover({
   items,
   openCount,
   ackAction,
+  ackAll,
 }: {
   items: NotificationItem[];
   openCount: number;
   ackAction: (fd: FormData) => void | Promise<void>;
+  /** "Acknowledge all": how many there are (also the ones not shown here), and up to when. */
+  ackAll?: { count: number; before: string; action: AckAllAction };
 }) {
   const shown = items.slice(0, 6);
   return (
@@ -73,6 +77,11 @@ export function NotificationsPopover({
             <h2 className="ds-heading">Notifications</h2>
             <span className="ds-num text-[13px] text-ds-muted">{openCount === 0 ? "None open" : `${openCount} open`}</span>
           </div>
+          {ackAll && ackAll.count > 0 ? (
+            <div className="border-b border-ds-line px-4 py-2">
+              <AckAll {...ackAll} />
+            </div>
+          ) : null}
           {shown.length === 0 ? (
             <div className="flex flex-col items-center gap-2 px-4 py-8 text-center">
               <Icon name="check" size={20} className="text-ds-accent-fg" />

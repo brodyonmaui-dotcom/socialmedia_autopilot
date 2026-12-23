@@ -34,8 +34,8 @@ export const CLIP_PUBLISHED_AT_SQL = (alias = "bi") => `coalesce(${alias}.schedu
 export const VIDEO_INDEX_SQL = `select m.id, m.derived_from, m.fingerprint, m.source_path, m.duration_s,
        e.kind as edit_kind, e.params as edit_params, e.sound_id as edit_sound_id, src.duration_s as edit_source_duration_s
   from media m
-  left join lateral (select me.kind, me.params, me.sound_id, me.source_media_id from media_edits me
-                      where me.result_media_id = m.id order by (me.status = 'done') desc, me.finished_at desc nulls last limit 1) e on true
+  left join (select distinct on (me.result_media_id) me.result_media_id, me.kind, me.params, me.sound_id, me.source_media_id from media_edits me
+              where me.result_media_id is not null order by me.result_media_id, (me.status = 'done') desc, me.finished_at desc nulls last) e on e.result_media_id = m.id
   left join media src on src.id = e.source_media_id`;
 
 const num = (v: unknown): number | null => (v == null || v === "" ? null : Number.isFinite(Number(v)) ? Number(v) : null);

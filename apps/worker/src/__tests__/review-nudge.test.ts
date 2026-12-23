@@ -47,6 +47,7 @@ function stub(state: { waiting: number; oldest_days: number; made_recently: numb
       calls.push({ sql, params });
       if (/as made_recently/.test(sql)) return { rows: [state] };
       if (/insert into alerts/.test(sql)) return { rows: alreadyToday ? [] : [{ id: "x" }] };
+      if (/update alerts set acknowledged_at/.test(sql)) return { rows: [] }; // yesterday's reminder closes
       throw new Error(`unexpected SQL: ${sql}`);
     },
   };
@@ -90,7 +91,7 @@ describe("runReviewNudgeOnce", () => {
       if (before === undefined) delete process.env.EDITOR_API_TOKEN;
       else process.env.EDITOR_API_TOKEN = before;
     }
-    expect(calls.at(-1)!.params![0]).toMatch(/the 2 that were started failed\. Claude makes your edits now/);
+    expect(calls.find((c) => /insert into alerts/.test(c.sql))!.params![0]).toMatch(/the 2 that were started failed\. Claude makes your edits now/);
   });
 
   it("is scheduled mid-morning creator-local, not with the 03:30 top-up; no zone → not scheduled", async () => {

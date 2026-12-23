@@ -159,7 +159,7 @@ describe("static: no platform, network or LLM call in either job", () => {
       const imports = [...src.matchAll(/^import[^;]*?from\s+"([^"]+)"/gms)].map((m) => m[1]);
       expect(imports.length).toBeGreaterThan(0);
       // Only time/scheduling helpers, the cadence loader and the queue names: no adapter, SDK or model client.
-      for (const i of imports) expect(["@autopilot/core", "@autopilot/db", "../queue.js", "./weekly-draft.js"], i).toContain(i);
+      for (const i of imports) expect(["@autopilot/core", "@autopilot/db", "../queue.js", "./weekly-draft.js", "./media-common.js"], i).toContain(i);
       expect(src).not.toMatch(/\bimport\s*\(/);
       expect(src).not.toMatch(/\bfetch\s*\(/);
       expect(src).not.toMatch(/anthropic|openai|createTriage|\.messages\.create/i);

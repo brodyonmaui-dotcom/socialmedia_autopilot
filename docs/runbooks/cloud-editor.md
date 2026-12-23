@@ -10,7 +10,7 @@ He films and uploads from the phone. A Claude cloud session looks at the clips, 
 | list his clips, sounds, examples and own finished videos; get one-hour download links to them | see messages, platform tokens, settings |
 | read the queue, recent captions, his rules and words, waiting redos and requests, how his posts did | approve, schedule, post, delete |
 | hand in one finished video per edit (Review only, at most 25 waiting; what he asked for always gets in) | touch a video once it's filed, except to replace one he sent back |
-| keep one line per video it looked at and sound it listened to (`POST /notes`), sort his words into short rules (`POST /rules`), say how far a video is or why it can't be made (`POST /progress`), suggest moments from a long talk (`POST /moments`) | bring back a rule he took off; change any other setting |
+| keep one line per video it looked at and sound it listened to (`POST /notes`), sort his words into short rules (`POST /rules`), say how far a video is or why it can't be made (`POST /progress`), suggest moments from a long talk (`POST /moments`), keep what was said in a clip (`POST /words/save`, read back with `GET /words`) | bring back a rule he took off; change any other setting |
 | add a new sound cut from audio he sent (`POST /sounds/add`) | change, replace or bring back a sound he has or archived |
 
 Each hand-in is checked before upload (editing rules, voice and privacy lint, clip still free, no repeats) and goes through the normal ingest (all metadata stripped, location check).
@@ -54,6 +54,23 @@ A finished video of his or a clip that was set aside is refused as footage (a re
 Every hour at :48 from 8 to 21 o'clock, his time. The app can't read the schedule, so it's written down twice: here in the scheduled task, and as `EDITOR_RUNS` in `packages/media/src/cloud-queue.ts` (the times on his list hang on it). Change both together.
 
 One session ("EDITOR") with one scheduled task. Each run asks `pnpm -s editor todo` first and stops there when nothing waits (that costs next to nothing). Real work goes to one agent with an empty memory: everything it needs is in `state`, the skill and the style guide. (Doing the work in the session itself made it carry 268,000 tokens of old footage into every later run.)
+
+## Start right away (optional)
+Without this, a request waits for the next full run: half an hour on average, over night until the morning. The edit itself takes a few minutes. With it, the app starts a session as soon as he asks for a video, sends one back or taps **Start now** in Review. Code: `packages/media/src/editor-start.ts`; official API: <https://platform.claude.com/docs/en/api/claude-code/routines-fire> (marked experimental there; if it stops working, the hourly runs go on as before).
+
+1. A second scheduled task **without a schedule**, in the editor's own environment, a new session per run. Prompt: "Editing run, started from the app. Follow `.claude/skills/edit-videos/SKILL.md` from start to end: `git pull origin main`, `pnpm install`, then `pnpm -s editor todo`. Nothing to do: one line and stop. Only hand videos in to Review: never approve, schedule, post, delete, change settings, commit or push."
+2. On claude.ai/code → Scheduled tasks → that task → Edit → add the trigger **API** → Generate token. It's shown once and can start this one task, nothing else.
+3. On the server. It asks for the task's id and the token (typed in, so neither is kept in a history):
+   ```powershell
+   ssh -t autopilot '/opt/autopilot/infra/editor-start.sh'
+   ```
+
+**Limits:** never while a session is at work, on its way, or due within 5 minutes; 10 minutes apart; 20 a day (`claimStart` in `cloud-queue.ts`). Each run counts toward his Claude plan like any session. **Off:** `ssh autopilot '/opt/autopilot/infra/editor-start.sh off'`.
+
+**Two sessions at once** can't both edit: each has a name of its own, and the second one hears from `todo` that it should stop.
+
+## What was said is kept
+Listening to a talk takes about 12 minutes an hour. The first session keeps the words with their times (`media_analysis.words`, tied to that very file); every later session reads them in a second.
 
 ## When something's off
 | Seen | Means |

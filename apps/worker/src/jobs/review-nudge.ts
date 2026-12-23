@@ -13,6 +13,7 @@
  */
 import { SENT_BACK_SQL } from "@autopilot/core";
 import { QUEUES } from "../queue.js";
+import { closeOlderAlerts } from "./media-common.js";
 import type { CronBoss, Queryable } from "./weekly-draft.js";
 
 export const REVIEW_NUDGE_CRON = "41 9 * * *"; // 09:41 creator-local (pg-boss `tz`)
@@ -87,6 +88,7 @@ export async function runReviewNudgeOnce(db: Queryable, opts: { now?: Date; log?
       [message, (opts.now ?? new Date()).toISOString()],
     );
     alertRaised = ins.rows.length === 1;
+    if (alertRaised) await closeOlderAlerts(db, "review-waiting", ins.rows[0]!.id as string);
   }
   log(`[review-nudge] waiting=${state.waiting} oldest=${state.oldestDays}d made48h=${state.madeRecently} failed48h=${state.failedRecently} alert=${alertRaised ? "raised" : message ? "already today" : "none"}`);
   return { state, message, alertRaised };

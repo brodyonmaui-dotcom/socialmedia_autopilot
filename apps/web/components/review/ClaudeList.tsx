@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { keepVersionAction } from "../../app/review/actions.js";
-import { askFirstAction, claudeListAction, removeAskAction } from "../../app/review/ask-actions.js";
+import { askFirstAction, claudeListAction, removeAskAction, startNowAction } from "../../app/review/ask-actions.js";
 import type { ClaudeList as ListData, ListRow } from "../../lib/review/asks.js";
 import { Badge, Button, Chip, cx, FOCUS, Icon, InlineNotice, Thumb } from "../ui/index.js";
 import { ProgressBar } from "../ui/ProgressBar.js";
@@ -56,6 +56,7 @@ export function ClaudeList({ initial }: { initial: ListData }) {
         {list.late ? <Icon name="alert" size={16} className="mt-0.5 shrink-0 text-ds-warn" /> : null}
         <span>{list.head}</span>
       </p>
+      {list.canStart ? <StartNow /> : null}
       {list.rows.length ? (
         <ol aria-label="Videos Claude makes, in order" className="mt-3 flex flex-col divide-y divide-ds-line">
           {list.rows.map((r, i) => (
@@ -67,8 +68,35 @@ export function ClaudeList({ initial }: { initial: ListData }) {
   );
 }
 
+/** Claude doesn't have to wait for its next time. */
+function StartNow() {
+  const [error, setError] = useState<string | null>(null);
+  const [busy, start] = useTransition();
+  return (
+    <div className="mt-3 flex flex-col items-start gap-2">
+      <Button
+        variant="outline"
+        disabled={busy}
+        onClick={() =>
+          start(async () => {
+            setError(null);
+            const r = await startNowAction().catch(() => ({ ok: false, error: undefined }));
+            if (!r.ok) setError(r.error ?? "That didn't work. Reload the page and try again.");
+          })
+        }
+      >
+        {busy ? "Starting" : "Start now"}
+      </Button>
+      {error ? (
+        <InlineNotice tone="danger" live>
+          {error}
+        </InlineNotice>
+      ) : null}
+    </div>
+  );
+}
+
 function Row({ row, n, only }: { row: ListRow; n: number; only: boolean }) {
-  const router = useRouter();
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, start] = useTransition();
@@ -77,8 +105,7 @@ function Row({ row, n, only }: { row: ListRow; n: number; only: boolean }) {
     start(async () => {
       setError(null);
       const r = await fn().catch(() => ({ ok: false, error: undefined }));
-      if (r.ok) router.refresh();
-      else setError(r.error ?? "That didn't work. Reload the page and try again.");
+      if (!r.ok) setError(r.error ?? "That didn't work. Reload the page and try again.");
     });
   const line = row.stage ? `${row.stage}. ${row.when}` : row.when;
   return (
@@ -102,7 +129,7 @@ function Row({ row, n, only }: { row: ListRow; n: number; only: boolean }) {
       {open ? (
         <div className="flex flex-col gap-4 pb-3 pt-2 sm:flex-row">
           {row.old ? (
-            <video controls playsInline preload="metadata" poster={row.old.posterUrl ?? undefined} aria-label={`${row.title}, the version you sent back`} src={row.old.clipUrl} className="aspect-[9/16] w-[min(60%,180px)] shrink-0 self-center rounded-ds-sm bg-ds-raised object-cover sm:self-start" />
+            <video controls playsInline preload="none" poster={row.old.posterUrl ?? undefined} aria-label={`${row.title}, the version you sent back`} src={row.old.clipUrl} className="aspect-[9/16] w-[min(60%,180px)] shrink-0 self-center rounded-ds-sm bg-ds-raised object-cover sm:self-start" />
           ) : null}
           <div className="flex min-w-0 flex-1 flex-col items-start gap-3">
             {row.problem ? <p className="text-[14px] text-ds-text">{row.problem}</p> : null}

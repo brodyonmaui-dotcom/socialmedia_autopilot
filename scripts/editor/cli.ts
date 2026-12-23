@@ -2,7 +2,7 @@
 // files under logs/editor (gitignored). Nothing here can approve, schedule, post or delete: `submit` puts a finished
 // video in Review; `notes` and `rules` keep what was learned. That's all the app's editor API allows.
 //   pnpm -s editor todo                 one line: is there anything to do?
-//   pnpm -s editor state [--json] | clips [--days 60] [--type workout] [--used] [--all]
+//   pnpm -s editor state [--json] | clips [--days 60] [--type workout] [--new: nobody looked at them] [--used] [--all] [--skip 150]
 //   pnpm -s editor sounds | listen <sound id…> | listen --new           measures a sound once and keeps it in the app
 //   pnpm -s editor add-sounds <file.json>   { "sounds": [{ file, name, use: gym|talk|any, text? }] }: cuts from audio he sent, into Sounds
 //   pnpm -s editor get <id…> | get-sound <id…>
@@ -17,9 +17,10 @@
 //   pnpm -s editor cant <request id> "why"                             it can't be made; he reads why in Review
 //   pnpm -s editor leave                                               done for now: Review stops saying Claude is at work
 import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { checkCloudEdit, CLOUD_FORMATS, edlLoudnessArgs, GYM_SOUND, hashtagProblem, isCloudTemplate, isCloudVideoType, mixVolumes, outputDuration, parseEdl, parseLoudnormMeasurement, parseSilenceSegments, runEdl, runQa, SILENCE_DB, SILENCE_MIN_S, studioFontFor, studioFonts, type Edl } from "../../packages/media/src/index.js";
+import { checkCloudEdit, CLOUD_FORMATS, edlLoudnessArgs, GYM_SOUND, hashtagProblem, isCloudTemplate, isCloudVideoType, mixVolumes, outputDuration, parseEdl, parseLoudnormMeasurement, parseHide, parseSilenceSegments, runEdl, runQa, SILENCE_DB, SILENCE_MIN_S, studioFontFor, studioFonts, type Edl, type Hide } from "../../packages/media/src/index.js";
 import { api, download, get, postFile, uploadEdit } from "./api.js";
 import { gymLook, lightOf, lightProblem, type LightWish } from "./light.js";
 import { listen, soundLine } from "./listen.js";
@@ -70,13 +71,15 @@ export interface Plan {
   gymShare?: number;
   /** Wide footage: where the speaker is, 0 (left) to 1 (right). One number, or one per cut (null = the middle). */
   focus?: number | Array<number | null>;
+  /** Clip id → what mustn't be seen in it: `zoom` in past it, `blur` it, or `paint` it over (packages/media cloud-edits.ts, Hide). */
+  hide?: Record<string, Hide>;
   /** Set by `captions`: the cuts its words belong to. */
   captionsFor?: string;
   edl: unknown;
 }
 const cutsOf = (edl: Edl) => edl.clips.map((c) => `${c.inS}-${c.outS}`).join(" ");
 /** What the finished file is made of. The caption, the title and the note can change without rendering again. */
-export const madeOf = (p: Pick<Plan, "template" | "gamma" | "light" | "focus" | "gymShare">, edl: Edl): string => JSON.stringify([p.template, p.gamma ?? null, p.light ?? null, p.focus ?? null, p.gymShare ?? null, edl]);
+export const madeOf = (p: Pick<Plan, "template" | "gamma" | "light" | "focus" | "gymShare" | "hide">, edl: Edl): string => JSON.stringify([p.template, p.gamma ?? null, p.light ?? null, p.focus ?? null, p.gymShare ?? null, edl, ...(p.hide ? [p.hide] : [])]);
 const madeFile = (out: string) => `${out.slice(0, -4)}.made.json`;
 function readPlan(file: string): { plan: Plan; edl: Edl } {
   const plan = JSON.parse(readFileSync(file, "utf8")) as Plan;
@@ -155,10 +158,15 @@ async function writeWords(sound: string, kept: string): Promise<Words> {
   return JSON.parse(readFileSync(kept, "utf8")) as Words;
 }
 
-/** What was said, with word times. Listened to once per clip, then kept in logs/editor/words. */
+/** What was said, with word times. Listened to once per clip: kept here in logs/editor/words, and in the app for the next session. */
 async function hear(id: string): Promise<Words> {
   const kept = wordsFile(id);
   if (existsSync(kept)) return JSON.parse(readFileSync(kept, "utf8")) as Words;
+  const before = await api<{ phrases?: Words | null }>("GET", `/words?id=${id}`).catch(() => null);
+  if (before?.status === 200 && before.body?.phrases) {
+    writeFileSync(kept, JSON.stringify(before.body.phrases));
+    return before.body.phrases;
+  }
   const { src, info } = await openClip(id);
   if (!info.hasAudio) throw new Error("This clip has no sound.");
   const wav = join(dir("audio"), `${id.toLowerCase()}.wav`);
@@ -166,19 +174,36 @@ async function hear(id: string): Promise<Words> {
     await sh("ffmpeg", ["-hide_banner", "-nostdin", "-loglevel", "error", "-y", ...src.pre, "-i", src.input, "-vn", "-ac", "1", "-ar", "16000", `${wav}.part.wav`]);
     renameSync(`${wav}.part.wav`, wav);
   }
-  return writeWords(wav, kept);
+  // A long talk takes minutes: Review keeps showing that Claude is at work.
+  const alive = setInterval(() => void progress({ here: true }), 4 * 60_000);
+  try {
+    const words = await writeWords(wav, kept);
+    const r = await api("POST", "/words/save", { id, phrases: words }).catch(() => null);
+    if (r?.status !== 200) say("(heard, but the app didn't keep it: another session will have to listen again)");
+    return words;
+  } finally {
+    clearInterval(alive);
+  }
 }
 
-/** Pauses in a stretch of a take, from the sound `hear` kept. */
+/** Pauses in a stretch of a take, from the sound `hear` kept, or (the words came from the app) from the clip itself. */
 async function pauses(id: string, from: number, to: number): Promise<Array<{ start: number; end: number }>> {
   const wav = join(dir("audio"), `${id.toLowerCase()}.wav`);
-  const r = spawnSync("ffmpeg", ["-hide_banner", "-nostats", "-ss", String(from), "-t", String(to - from), "-i", wav, "-af", `silencedetect=n=${SILENCE_DB}dB:d=${SILENCE_MIN_S}`, "-f", "null", "-"], { encoding: "utf8" });
+  const { src } = existsSync(wav) ? { src: localSource(wav) } : await openClip(id);
+  const r = spawnSync("ffmpeg", ["-hide_banner", "-nostats", "-nostdin", ...src.pre, "-ss", String(from), "-t", String(to - from), "-i", src.input, "-vn", "-ac", "1", "-ar", "16000", "-af", `silencedetect=n=${SILENCE_DB}dB:d=${SILENCE_MIN_S}`, "-f", "null", "-"], { encoding: "utf8" });
   if (r.status !== 0) throw new Error("The pauses couldn't be measured.");
   return parseSilenceSegments(r.stderr, to - from).map((x) => ({ start: from + x.start, end: from + x.end }));
 }
 
 /** Tells the app how far this video is, for the bar he sees. Never a reason to stop. */
-const progress = (body: Record<string, unknown>) => api("POST", "/progress", body).catch(() => null);
+const progress = (body: Record<string, unknown>) => api<{ busy?: boolean }>("POST", "/progress", { ...body, by: sessionName() }).catch(() => null);
+/** A name for this machine's session, made up once: two sessions at the same time must not make the same videos. */
+function sessionName(): string {
+  const f = join(dir("."), "session");
+  if (!existsSync(f)) writeFileSync(f, randomUUID());
+  return readFileSync(f, "utf8").trim();
+}
+const BUSY = "another editing session is at work on his list. Leave it to that one and stop here.";
 const report = (plan: Plan, stage: "looking" | "cutting" | "checking" | "sending") => progress(plan.redoId || plan.askId ? { id: plan.redoId ?? plan.askId, stage } : { id: "own", stage, name: plan.title || "An idea of its own" });
 
 /** A plan to fill in for something he asked for: his style, his clips. */
@@ -198,7 +223,7 @@ export function askFile(a: Record<string, any>): Plan {
 
 const focusOf = (plan: Plan, i: number) => (Array.isArray(plan.focus) ? plan.focus[i] : plan.focus) ?? null;
 /** Light, crop and mix are done here; the app only remembers them, for the session that changes this edit later (`plan`). */
-const forServer = ({ gamma, light, focus, gymShare, captionsFor: _, ...plan }: Plan) => ({ ...plan, bench: { gamma, light, focus, gymShare } });
+const forServer = ({ gamma, light, focus, gymShare, hide, captionsFor: _, ...plan }: Plan) => ({ ...plan, bench: { gamma, light, focus, gymShare, hide } });
 
 /** An edit from the app as a plan file: its words, cuts, light and crop, and what handing it in answers. */
 export function planFile(p: Record<string, any>): Plan {
@@ -235,6 +260,10 @@ async function localReport(plan: Plan, edl: Edl) {
   const tags = hashtagProblem(plan.caption ?? "");
   if (tags) r.errors.push(`Caption: ${tags}.`);
   if (plan.light != null && plan.light !== "darker" && plan.light !== "brighter") r.errors.push('light is "darker" or "brighter".');
+  for (const [id, h] of Object.entries(plan.hide ?? {})) {
+    if (!durations.has(id)) r.errors.push(`hide: ${id.slice(0, 8)} isn't a clip in this video, so nothing would be hidden.`);
+    else if (!parseHide(h)) r.errors.push(`hide for ${id.slice(0, 8)}: { "zoom": [left, top, size 0.6 to 1], "blur": [[left, top, width, height]], "paint": [[…]] }, all as shares of the picture and inside it.`);
+  }
   const f = plan.focus == null ? [] : [plan.focus].flat();
   if (f.some((x) => x != null && !(x >= 0 && x <= 1))) r.errors.push("focus goes from 0 (left) to 1 (right).");
   return r;
@@ -259,8 +288,8 @@ export async function main(argv: string[]): Promise<void> {
     return say(opt.json ? JSON.stringify(s, null, 1) : formatState(s));
   }
   if (cmd === "todo") {
-    const [s, c] = await Promise.all([get<Record<string, any>>("/state"), get<{ clips: Array<Record<string, any>> }>("/clips?days=60&limit=300")]);
-    if (!opt.quiet) await progress({ here: true });
+    const [s, c] = await Promise.all([get<Record<string, any>>("/state"), get<{ clips: Array<Record<string, any>> }>("/clips?days=60&limit=1000")]);
+    if (!opt.quiet && (await progress({ here: true }))?.body?.busy) return say(`nothing to do: ${BUSY}`);
     return say(todoLine(s, c.clips));
   }
   if (cmd === "leave") {
@@ -334,14 +363,15 @@ export async function main(argv: string[]): Promise<void> {
     return say(`${added} sounds added`);
   }
   if (cmd === "clips") {
-    const p = new URLSearchParams({ days: opt.days ?? "60", ...(opt.type ? { type: opt.type } : {}), ...(opt.used ? { used: "1" } : {}), ...(opt.limit ? { limit: opt.limit } : {}) });
-    const { clips } = await get<{ clips: Array<Record<string, any>> }>(`/clips?${p}`);
+    const p = new URLSearchParams({ days: opt.days ?? "60", ...(opt.type ? { type: opt.type } : {}), ...(opt.used ? { used: "1" } : {}), ...(opt.new ? { new: "1" } : {}), ...(opt.skip ? { skip: opt.skip } : {}), ...(opt.limit ? { limit: opt.limit } : {}) });
+    const { clips, total } = await get<{ clips: Array<Record<string, any>>; total?: number }>(`/clips?${p}`);
     // Finished videos and clips set aside aren't footage; what an earlier session saw saves looking again.
     const shown = opt.all ? clips : clips.filter((c) => !c.note || c.note.kind === "footage");
     const long = new Set(longTakes(clips).map((c) => c.id));
     for (const c of shown)
       say(`${c.id} ${c.day} ${c.recordedAt.slice(11, 16)}Z ${c.durationS ? `${Math.round(c.durationS)}s` : "?s"} ${c.width && c.height ? `${c.width}x${c.height} ` : ""}${c.videoType ?? "untyped"} ${c.role} ${c.lifecycle}${c.topic ? ` topic="${c.topic}"` : ""}${c.folder ? ` folder="${c.folder}"` : ""}${c.shown.length ? ` shown=${JSON.stringify(c.shown)}` : ""} ${c.name ?? ""}${c.note ? ` | ${c.note.kind === "footage" ? "" : `${c.note.kind.toUpperCase()}${c.note.format ? ` ${c.note.format}` : ""}: `}${c.note.text}` : ""}${long.has(c.id) ? " · long talk, not gone through" : ""}`);
-    return say(`${shown.length} clips${shown.length < clips.length ? ` (${clips.length - shown.length} finished or set aside: --all)` : ""}`);
+    const upTo = num(opt.skip, 0) + clips.length;
+    return say(`${shown.length} clips${shown.length < clips.length ? ` (${clips.length - shown.length} finished or set aside: --all)` : ""}${total && total > upTo ? ` · THERE ARE MORE: this goes up to number ${upTo} of ${total}, newest first. Next: --skip ${upTo}` : ""}`);
   }
   if (cmd === "get" || cmd === "get-sound") {
     for (let i = 0; i < pos.length; i += 3)
@@ -397,10 +427,10 @@ export async function main(argv: string[]): Promise<void> {
     const ask = ((await get<{ asks?: Array<Record<string, any>> }>("/state")).asks ?? []).find((a) => a.id === pos[0]?.toLowerCase());
     const { plan } = ask ? { plan: { ...askFile(ask) } as Record<string, any> } : await get<{ plan: Record<string, any> | null }>(`/edits/${pos[0]}`);
     if (!plan?.edl) throw new Error("That edit has no plan to start from.");
+    if ((plan.redoId || ask) && (await report(plan as Plan, "looking"))?.body?.busy) throw new Error(BUSY);
     const file = join(ROOT, `${(pos[1] ?? pos[0]!.slice(0, 8)).replace(/\.json$/i, "").replace(/[^\w-]+/g, "-")}.json`);
     mkdirSync(ROOT, { recursive: true });
     writeFileSync(file, `${JSON.stringify(ask ? plan : planFile(plan), null, 1)}\n`, { flag: "wx" }); // never over a plan that's there
-    if (plan.redoId || ask) await report(plan as Plan, "looking");
     return say(`${file} (${ask ? "what he asked for: his clips whole, now cut it" : plan.redoId ? "answers his redo" : plan.fixOf ? "takes the place of the one in Review" : "a copy: handing it in makes a new video"})`);
   }
   if (cmd === "status") return say(JSON.stringify(await get(`/edits/${pos[0]}`)));
@@ -416,37 +446,48 @@ export async function main(argv: string[]): Promise<void> {
     const r0 = await localReport(plan, planned);
     if (r0.errors.length) throw new Error(`rules broken:\n- ${r0.errors.join("\n- ")}`);
     await report(plan, "cutting");
+    // A slow render mustn't look like a session that's gone: another one would make the same video.
+    setInterval(() => void progress({ here: true }), 4 * 60_000).unref();
+    const took: string[] = [];
+    const timed = async <T>(step: string, f: () => Promise<T>): Promise<T> => {
+      const t = Date.now();
+      const r = await f();
+      took.push(`${step} ${((Date.now() - t) / 1000).toFixed(1)}`);
+      return r;
+    };
     const fonts = studioFonts();
     const soundPath = planned.sound ? await fetchFile("sound", planned.sound.soundId) : undefined;
     const gym = plan.template !== "talking" && plan.template !== "montage";
     const byHand = !!Object.keys(plan.gamma ?? {}).length || (planned.grade ?? "none") !== "none";
     const peaks = new Map<string, number>();
     const looks = new Map<string, string>();
-    for (const id of new Set([...planned.clips, ...(planned.covers ?? [])].map((c) => c.mediaId))) {
-      const { src, info } = await openClip(id);
-      const peak = info.hdr ? 1 : await measurePeak(src, info);
-      peaks.set(id, peak);
-      const g = plan.gamma?.[id];
-      const done = [info.hdr ? "HDR to normal" : "", pictureFilter({ ...info, hdr: false }, { peak }) ? `white was at ${Math.round(peak * 100)}%` : "", g && g !== 1 ? `gamma ${g}` : ""].filter(Boolean);
-      if (gym && !byHand) {
-        // One curve per clip, from all its cuts in this video, so the light doesn't jump between them.
-        const look = gymLook(await lumaHistogram(src, planned.clips.filter((c) => c.mediaId === id), pictureFilter(info, { peak })), plan.light);
-        if (look) looks.set(id, look.filter);
-        if (look) done.push(`gym look${plan.light ? `, ${plan.light}` : ""}`);
+    await timed("light", async () => {
+      for (const id of new Set([...planned.clips, ...(planned.covers ?? [])].map((c) => c.mediaId))) {
+        const { src, info } = await openClip(id);
+        const peak = info.hdr ? 1 : await measurePeak(src, info);
+        peaks.set(id, peak);
+        const g = plan.gamma?.[id];
+        const done = [info.hdr ? "HDR to normal" : "", pictureFilter({ ...info, hdr: false }, { peak }) ? `white was at ${Math.round(peak * 100)}%` : "", g && g !== 1 ? `gamma ${g}` : ""].filter(Boolean);
+        if (gym && !byHand) {
+          // One curve per clip, from all its cuts in this video, so the light doesn't jump between them.
+          const look = gymLook(await lumaHistogram(src, planned.clips.filter((c) => c.mediaId === id), pictureFilter(info, { peak })), plan.light);
+          if (look) looks.set(id, look.filter);
+          if (look) done.push(`gym look${plan.light ? `, ${plan.light}` : ""}`);
+        }
+        if (done.length) say(`light: ${id.slice(0, 8)} (${done.join(", ")})`);
       }
-      if (done.length) say(`light: ${id.slice(0, 8)} (${done.join(", ")})`);
-    }
+    });
     // A cut that needs its picture changed, or comes out of a long recording, is made once as its own small file.
-    const cuts = await pool(planned.clips, 2, async (c, i) => {
+    const cuts = await timed("cuts", () => pool(planned.clips, 2, async (c, i) => {
       const { src, info } = await openClip(c.mediaId);
-      const filter = pictureFilter(info, { peak: peaks.get(c.mediaId)!, gamma: plan.gamma?.[c.mediaId], focus: focusOf(plan, i), look: looks.get(c.mediaId) });
+      const filter = pictureFilter(info, { peak: peaks.get(c.mediaId)!, gamma: plan.gamma?.[c.mediaId], focus: focusOf(plan, i), look: looks.get(c.mediaId), hide: plan.hide?.[c.mediaId] });
       if (!filter && !src.remote && info.durationS <= LONG_S) return { path: src.input, clip: c };
       return { path: await cutPiece(src, info, { id: c.mediaId, inS: c.inS, outS: c.outS, filter, dir: dir("pieces") }), clip: { ...c, inS: 0, outS: Math.round((c.outS - c.inS) * 1000) / 1000 } };
-    });
+    }));
     // What lies over the talk gets the same light, cut out of its own clip; a sideways one keeps its crop for runEdl.
     const laid = await pool(planned.covers ?? [], 2, async (c) => {
       const { src, info } = await openClip(c.mediaId);
-      const filter = pictureFilter(info, { peak: peaks.get(c.mediaId)!, gamma: plan.gamma?.[c.mediaId] });
+      const filter = pictureFilter(info, { peak: peaks.get(c.mediaId)!, gamma: plan.gamma?.[c.mediaId], hide: plan.hide?.[c.mediaId] });
       if (!filter && !src.remote && info.durationS <= LONG_S) return { path: src.input, cover: c };
       return { path: await cutPiece(src, info, { id: c.mediaId, inS: c.inS, outS: c.inS + c.endS - c.startS, filter, dir: dir("pieces") }), cover: { ...c, inS: 0 } };
     });
@@ -456,18 +497,18 @@ export async function main(argv: string[]): Promise<void> {
     const clips = cuts.map((c) => c.clip);
     const clipPaths = cuts.map((c) => c.path);
     const clipHasAudio = await Promise.all(planned.clips.map(async (c) => (await openClip(c.mediaId)).info.hasAudio));
-    const edl = gym && soundPath ? { ...(await setMix(file, plan, { ...planned, clips }, { clipPaths, clipHasAudio, soundPath, fontPath: fonts.bold })) } : { ...planned, clips, ...covers };
-    const r = await runEdl(edl, { clipPaths, coverPaths, soundPath, fontPath: fonts.bold, plainFontPath: fonts.plain, fontFor: studioFontFor(), outPath: draft });
+    const edl = gym && soundPath ? { ...(await timed("mix", () => setMix(file, plan, { ...planned, clips }, { clipPaths, clipHasAudio, soundPath, fontPath: fonts.bold }))) } : { ...planned, clips, ...covers };
+    const r = await timed("render", () => runEdl(edl, { clipPaths, coverPaths, soundPath, fontPath: fonts.bold, plainFontPath: fonts.plain, fontFor: studioFontFor(), outPath: draft }));
     renameSync(draft, out); // replaces this plan's earlier try, only once the new one is complete
     writeFileSync(madeFile(out), madeOf(plan, { ...planned, originalVolume: edl.originalVolume, sound: edl.sound }));
-    const qa = await runQa(out);
+    const qa = await timed("qa", () => runQa(out));
     const s = join(dir("sheets"), `${basename(out, ".mp4")}-out.jpg`);
-    await sheet(localSource(out), await sourceInfo(localSource(out)), s, {});
+    await timed("frames", async () => sheet(localSource(out), await sourceInfo(localSource(out)), s, {}));
     const done = localSource(out);
-    const note = gym ? lightProblem(lightOf(await lumaHistogram(done, [{ inS: 0, outS: r.durationS }], null))) : null;
+    const note = gym ? lightProblem(lightOf(await timed("light check", () => lumaHistogram(done, [{ inS: 0, outS: r.durationS }], null)))) : null;
     await report(plan, "checking");
     if (note) say(`LIGHT, fix this before you hand it in: ${note}`);
-    return say(`${out} ${r.durationS.toFixed(1)}s ${Math.round(statSync(out).size / 1e6)}MB · qa: ${[...qa.issues, ...qa.warnings].map((i: any) => i.message ?? i.code ?? String(i)).join("; ") || "clean"} · frames: ${s}`);
+    return say(`${out} ${r.durationS.toFixed(1)}s ${Math.round(statSync(out).size / 1e6)}MB · qa: ${[...qa.issues, ...qa.warnings].map((i: any) => i.message ?? i.code ?? String(i)).join("; ") || "clean"} · frames: ${s} · seconds: ${took.join(", ")}`);
   }
   // submit
   if (!existsSync(out)) throw new Error("Render it first, then look at it.");

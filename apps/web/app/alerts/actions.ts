@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { requireSession } from "../../lib/auth/require.js";
 import { getPool } from "../../lib/db.js";
-import { acknowledge, cleanIds } from "../../lib/alerts/queries.js";
+import { acknowledge, acknowledgeAll, cleanIds, parseKind } from "../../lib/alerts/queries.js";
 
 export type AckResult = { ok: true; count: number } | { ok: false; reason: string };
 
@@ -30,12 +30,13 @@ export async function acknowledgeAction(formData: FormData): Promise<void> {
 }
 
 /**
- * "Acknowledge all shown": exactly the ids the page rendered (repeated `id` fields), so an alert that
- * arrives after the page loaded is never acknowledged unseen. Returns how many changed.
+ * "Acknowledge all": every open notice raised up to `before` (when the page was made), so one that arrives later is
+ * never acknowledged unseen. With `kind`, only that kind. The Inbox's rows stay: they clear when they're handled.
  */
-export async function acknowledgeShownAction(formData: FormData): Promise<AckResult> {
+export async function acknowledgeAllAction(input: { before: string; kind?: string }): Promise<AckResult> {
   const session = await requireSession();
-  const ids = cleanIds(formData.getAll("id"));
-  if (ids.length === 0) return { ok: false, reason: "nothing to acknowledge" };
-  return run("ack-shown", () => acknowledge(getPool(), ids, session.id));
+  const before = new Date(String(input?.before));
+  const kind = parseKind(input?.kind);
+  if (!Number.isFinite(before.getTime()) || (input.kind != null && !kind)) return { ok: false, reason: "reload the page" };
+  return run("ack-all", () => acknowledgeAll(getPool(), session.id, kind, new Date(), { before, excludeInbox: true }));
 }

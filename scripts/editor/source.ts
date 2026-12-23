@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { existsSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { curl } from "./api.js";
+import type { Hide, HideBox } from "../../packages/media/src/index.js";
 import { lightFilter, peakOf } from "./light.js";
 
 /** Bigger than this is read from storage instead of downloaded. */
@@ -135,9 +136,38 @@ export function cropFilter(w: number, h: number, focus: number | null | undefine
   return `crop=${cw}:${Math.floor(h / 2) * 2}:${x}:0`;
 }
 
+/**
+ * Hides what the plan names. Boxes are shares of the picture the edit shows (after `focus`), the zoom comes last, so a box
+ * stays where it was read off. They don't move: only for a camera that stands still.
+ */
+export function hideFilter(w: number, h: number, hide: Hide | null | undefined): string | null {
+  if (!hide) return null;
+  const even = (n: number) => Math.round(n / 2) * 2;
+  const box = ([x, y, bw, bh]: HideBox) => {
+    const X = even(x * w);
+    const Y = even(y * h);
+    return { X, Y, W: Math.max(4, Math.min(w - X, even(bw * w))), H: Math.max(4, Math.min(h - Y, even(bh * h))) };
+  };
+  const f: string[] = [];
+  for (const b of (hide.paint ?? []).map(box)) {
+    // It needs a line of picture on every side to fill in from.
+    const x = Math.max(1, b.X);
+    const y = Math.max(1, b.Y);
+    f.push(`delogo=x=${x}:y=${y}:w=${Math.min(b.X + b.W, w - 1) - x}:h=${Math.min(b.Y + b.H, h - 1) - y}`);
+  }
+  (hide.blur ?? []).map(box).forEach((b, i) => f.push(`split[ha${i}][hb${i}];[hb${i}]crop=${b.W}:${b.H}:${b.X}:${b.Y},gblur=sigma=${Math.max(24, Math.round(Math.min(b.W, b.H) / 4))}:steps=3[hc${i}];[ha${i}][hc${i}]overlay=${b.X}:${b.Y}`));
+  if (hide.zoom) {
+    const [x, y, size] = hide.zoom;
+    f.push(`crop=${even(size * w)}:${even(size * h)}:${even(x * w)}:${even(y * h)}`);
+  }
+  return f.length ? f.join(",") : null;
+}
+
 /** Everything done to a cut's picture before the edit is built, or null when the clip is fine as it is. */
-export function pictureFilter(info: SourceInfo, o: { peak: number; gamma?: number; focus?: number | null; look?: string | null }): string | null {
-  const f = [cropFilter(info.width, info.height, o.focus), info.hdr ? HDR_FILTER : null, lightFilter(info.hdr ? 1 : o.peak, o.gamma), o.look].filter(Boolean);
+export function pictureFilter(info: SourceInfo, o: { peak: number; gamma?: number; focus?: number | null; look?: string | null; hide?: Hide | null }): string | null {
+  const crop = cropFilter(info.width, info.height, o.focus);
+  const [w, h] = (crop ? crop.slice(5).split(":").map(Number) : [info.width, info.height]) as [number, number];
+  const f = [crop, info.hdr ? HDR_FILTER : null, hideFilter(w, h, o.hide), lightFilter(info.hdr ? 1 : o.peak, o.gamma), o.look].filter(Boolean);
   return f.length ? f.join(",") : null;
 }
 

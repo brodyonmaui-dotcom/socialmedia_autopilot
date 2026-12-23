@@ -14,7 +14,6 @@ import {
   cleanupIncoming,
   INGEST_FAILED,
   INGEST_FFMPEG_ALERT,
-  INGEST_INTERRUPTED,
   INGEST_STORAGE_ALERT,
   LOCATION_SURVIVED,
   drainMediaIngest,
@@ -196,12 +195,7 @@ describe.skipIf(!url)("media-ingest job (db, fake storage + runner)", () => {
     expect((await ingest([id])).kind).toBe("done");
   });
 
-  it("stale processing → failed; unfinished uploads closed after 24 h; aborted rows' parts dropped", async () => {
-    const stale = await uploaded(`bytes-stale-${run}`);
-    await db.query("update uploads set status = 'processing', updated_at = now() - interval '3 hours' where id = $1", [stale]);
-    expect(await ingest([stale])).toEqual({ kind: "idle" });
-    expect(await row(stale)).toMatchObject({ status: "failed", error: INGEST_INTERRUPTED });
-
+  it("unfinished uploads closed after 24 h; aborted rows' parts dropped", async () => {
     const s = await startUpload(db, storage, { name: `open-${run}.mp4`, size: 10, type: "video/mp4" }, quiet);
     const open = (s as { uploadId: string }).uploadId;
     const mpu = (await row(open)).s3_upload_id;

@@ -121,3 +121,15 @@ After a round he mostly threw away, and "Make edits" telling him "3 unused clips
 - **The light:** the first "darker" went by average brightness, took the light off his muscles too and looked cheap. Now the background goes down and the highlights stay (`gymLook`), measured against what he approved.
 - **Words in a gym edit** are there from the first frame or not at all.
 - **Runs every hour** in the daytime instead of five a day, so something he asks for is made soon. An empty run costs next to nothing.
+
+## Addendum (2026-12-23, third part): speed, and what grows with more footage
+Measured first, then changed what the numbers pointed at.
+- **Making a reel takes 2 to 3 minutes; waiting for the next hourly run took about 30.** So the gain is starting right away ("Start now", and by itself after a request or a redo), not a bigger server. Off until he sets it up (`docs/runbooks/cloud-editor.md`); every start counts toward his Claude plan, so at most one per 10 minutes and 20 a day.
+- **What was said in a talk is written down once** and kept. Every session used to listen to the whole recording again.
+- **Dictation writes along while he talks.** Same model, same server.
+- **No loading screens.** They answered a tap 100 ms sooner than the page and broke updating after an action; the thin bar does the first without the second.
+- **The next limits, in this order:** his own time to approve; storage (raw takes and replaced renders are never deleted; at 5 GB a day the $20 a month, with the server and domain in it, are passed after about five months); recordings over 12 GB, which 1080p at 30 frames avoids. A bigger server is not among them.
+- **From similar apps** only two things were worth taking: the cover he saw in Review now goes to Instagram too, and the editor sees how many were gone within 3 seconds and how long people watched. Left out: templates market, virality scores, avatars, team seats, link pages, more networks.
+- **The gym look takes colour out as hard as it darkens.** In a bright gym the old one turned his skin dark red.
+- **A joke in two parts** ("same … 2 minutes later:") may bring its second line exactly at the cut, when he asked for it.
+- **A sign or screen in a clip he asked for is hidden in the plan** (`hide`: zoom past, blur or paint over) and kept with the edit, so a later change doesn't bring it back. For a camera that stands still. Claude's own ideas still use clips without any.

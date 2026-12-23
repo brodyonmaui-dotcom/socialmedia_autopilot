@@ -62,8 +62,10 @@ New tokens:
   Home · Calendar · Inbox · Analytics (expandable: Overview, Instagram, YouTube, TikTok, Snapchat) · Research · Library (expandable: All clips, Touch-up) · Platforms (expandable: Instagram, YouTube, TikTok, Snapchat) · Settings. "Log out" sits at the bottom. Groups expand in place; the group containing the current page starts open.
   - **Desktop (≥ 1024 px, fine pointer):** hidden by default. A 12 px invisible hot zone on the left screen edge opens it on `pointerenter`; the menu button and keyboard focus also open it. It stays open while the pointer or focus is inside, and closes **2.5 s after the pointer leaves** (timer cancelled on re-entry). Esc closes at once. It overlays content and never reflows the page.
   - **Phone / touch:** the menu button opens it as a drawer with a scrim; tap the scrim, a link or Esc to close. Focus is trapped while open and returns to the menu button.
-- **Notifications** opens a pop-over (full-width sheet on phones): the newest 6 open alerts, each with its message, age and an Acknowledge button, then "See all" → `/notifications`. The badge is the open count. This replaces the Alerts tab.
+- **Notifications** opens a pop-over (full-width sheet on phones): the newest 6 open alerts, each with its message, age and an Acknowledge button, "Acknowledge all" on top (one tap, no question: nothing is deleted; Inbox rows stay until they're handled), then "See all" → `/notifications`. The badge is the open count. This replaces the Alerts tab.
 - **Inbox** links to `/inbox`; the badge is flagged comments + DMs waiting.
+- **Every tap answers at once:** a thin accent bar at the top (`NavProgress`) from the tap until the new page is there. No `loading.tsx` screens: with one, pages stopped updating after an action (`app/__tests__/no-loading-screens.test.ts`).
+- An action that calls `revalidatePath` already brings the new page in its answer; `router.refresh()` after it loads everything a second time.
 - No bottom tab bar, no "More" page, no footer band.
 
 ## Core components
@@ -150,7 +152,7 @@ One page per platform: how posts go out (one sentence), connection and token hea
 Sections as cards: Daily posts per platform (Steppers), Replies (per-platform mode: Off / Drafts only / Auto; DM drafts toggle; pause-all switch), Promo-spam accounts (list + add), Research (refresh schedule, AI notes toggle with the monthly budget shown), Notifications (push enable + test), Appearance ("Dark mode" switch), Security (Log out everywhere, with confirm: it signs out every session, this device too; passkeys stay registered. The full lost-phone revoke, passkeys included, is the server command in the runbook). Anything that changes what goes public or costs money shows "Needs your OK in chat" instead of a live control. **Past drafts** (F30, a `Toggle`, on by default): "Move past drafts to the next open slot": the worker's hourly job moves drafts only, and they stay drafts; each change writes the settings audit row.
 
 ### Notifications `/notifications`
-Open / Acknowledged filter; rows with icon, message, age, Acknowledge; "Acknowledge all" via confirm; one line linking to Settings for phone notifications.
+Open / Acknowledged filter; rows with icon, message, age, Acknowledge; "Acknowledge all" in one tap; one line linking to Settings for phone notifications.
 
 ### Login `/login`
 Centred card: logo in display, one solid "Use passkey" button. No shell.

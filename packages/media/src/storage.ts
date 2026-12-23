@@ -2,7 +2,7 @@
 // so the web app may deep-import this file (`@autopilot/media/src/storage.js`). Never logs keys or bodies.
 import { createReadStream, createWriteStream, statSync } from "node:fs";
 import { open } from "node:fs/promises";
-import type { Readable } from "node:stream";
+import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import {
   AbortMultipartUploadCommand,
@@ -109,6 +109,51 @@ export async function uploadFileInParts(
   }
 }
 
+/** A transfer in which no byte moves for this long is given up. An idle limit, never a total one: a file can be many GB. */
+export const STORAGE_IDLE_MS = 60_000;
+
+export class StorageStalledError extends Error {
+  constructor(idleMs: number) {
+    super(`storage: no bytes for ${idleMs / 1000} s`);
+    this.name = "StorageStalledError";
+  }
+}
+
+/** Runs a call that carries a file's bytes; it says `moved` as they go, and is aborted once that stays out for `idleMs`. */
+async function whileMoving<T>(idleMs: number, run: (signal: AbortSignal, moved: () => void) => Promise<T>): Promise<T> {
+  const stop = new AbortController();
+  const idle = setTimeout(() => stop.abort(new StorageStalledError(idleMs)), idleMs);
+  try {
+    return await run(stop.signal, () => void idle.refresh());
+  } catch (err) {
+    throw stop.signal.aborted ? stop.signal.reason : err;
+  } finally {
+    clearTimeout(idle);
+  }
+}
+
+/** Passes the bytes on and says so. */
+const meter = (moved: () => void) =>
+  new Transform({
+    transform(chunk, _enc, cb) {
+      moved();
+      cb(null, chunk);
+    },
+  });
+
+function* slices(b: Uint8Array): Generator<Uint8Array> {
+  for (let at = 0; at < b.length; at += 64 * 1024) yield b.subarray(at, at + 64 * 1024);
+}
+
+const NETWORK_CODES = new Set(["ECONNRESET", "ECONNREFUSED", "ECONNABORTED", "ETIMEDOUT", "EPIPE", "ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "ENETDOWN", "EHOSTUNREACH", "ERR_STREAM_PREMATURE_CLOSE"]);
+
+/** True for what may well work the next time: a stalled or dropped connection, a time-out, "slow down", a 5xx. Never a missing object or a refusal. */
+export function isTransientStorageError(err: unknown): boolean {
+  const e = err as { name?: string; code?: unknown; $metadata?: { httpStatusCode?: number }; $response?: { statusCode?: number } } | null | undefined;
+  const status = e?.$metadata?.httpStatusCode ?? e?.$response?.statusCode ?? 0;
+  return e?.name === "StorageStalledError" || e?.name === "TimeoutError" || NETWORK_CODES.has(String(e?.code)) || status >= 500 || status === 429 || status === 408;
+}
+
 /** Same env names as the laptop ingest agent (tools/ingest-agent). Null when any is missing. */
 export function r2StorageFromEnv(env: NodeJS.ProcessEnv): (MediaStorage & ByteStorage & MultipartStorage) | null {
   const accountId = env.R2_ACCOUNT_ID?.trim();
@@ -121,20 +166,47 @@ export function r2StorageFromEnv(env: NodeJS.ProcessEnv): (MediaStorage & ByteSt
 }
 
 /** The storage calls on one bucket (split from the env so tests can point the real client at a local stub). */
-export function s3Storage(client: S3Client, bucket: string): MediaStorage & ByteStorage & MultipartStorage {
+export function s3Storage(client: S3Client, bucket: string, idleMs = STORAGE_IDLE_MS): MediaStorage & ByteStorage & MultipartStorage {
+  /**
+   * An upload call that may not stall. Each attempt's body goes out in small pieces, so it shows when they stop (the
+   * SDK's own socketTimeout doesn't see a big buffer move over TLS). A buffer stays the SDK's to resend.
+   */
+  const send = (c: PutObjectCommand | UploadPartCommand) =>
+    whileMoving(idleMs, async (signal, moved) => {
+      const cmd = c as UploadPartCommand; // the two only differ in types here
+      let body: Transform | undefined;
+      cmd.middlewareStack.add(
+        (next) => async (args) => {
+          const r = args.request as { body?: unknown };
+          const from = r.body instanceof Uint8Array ? Readable.from(slices(r.body), { objectMode: false }) : (r.body as Readable);
+          moved(); // a new attempt
+          body = meter(moved);
+          pipeline(from, body).catch(() => {}); // the call itself ends with the reason
+          return next({ ...args, request: Object.assign(Object.create(Object.getPrototypeOf(r)), r, { body }) });
+        },
+        { step: "deserialize", priority: "low", name: "movingBody" },
+      );
+      try {
+        return await client.send(cmd, { abortSignal: signal });
+      } finally {
+        body?.destroy();
+      }
+    });
   const s: MediaStorage & ByteStorage & MultipartStorage = {
     async download(key, toPath) {
-      const res = await client.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
-      if (!res.Body) throw new Error("storage: empty object");
-      await pipeline(res.Body as Readable, createWriteStream(toPath));
+      await whileMoving(idleMs, async (signal, moved) => {
+        const res = await client.send(new GetObjectCommand({ Bucket: bucket, Key: key }), { abortSignal: signal });
+        if (!res.Body) throw new Error("storage: empty object");
+        await pipeline(res.Body as Readable, meter(moved), createWriteStream(toPath), { signal });
+      });
     },
     async upload(key, fromPath, contentType) {
       const { size } = statSync(fromPath);
       if (size > MULTIPART_FROM_BYTES) return uploadFileInParts(s, key, fromPath, contentType);
-      await client.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: createReadStream(fromPath), ContentLength: size, ContentType: contentType }));
+      await send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: createReadStream(fromPath), ContentLength: size, ContentType: contentType }));
     },
     async putBytes(key, body, contentType) {
-      await client.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: body, ContentLength: body.byteLength, ContentType: contentType }));
+      await send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: body, ContentLength: body.byteLength, ContentType: contentType }));
     },
     async createMultipart(key, contentType) {
       const res = await client.send(new CreateMultipartUploadCommand({ Bucket: bucket, Key: key, ContentType: contentType }));
@@ -142,7 +214,7 @@ export function s3Storage(client: S3Client, bucket: string): MediaStorage & Byte
       return res.UploadId;
     },
     async uploadPart(key, uploadId, partNumber, body) {
-      const res = await client.send(new UploadPartCommand({ Bucket: bucket, Key: key, UploadId: uploadId, PartNumber: partNumber, Body: body, ContentLength: body.byteLength }));
+      const res = await send(new UploadPartCommand({ Bucket: bucket, Key: key, UploadId: uploadId, PartNumber: partNumber, Body: body, ContentLength: body.byteLength }));
       if (!res.ETag) throw new Error("storage: no part etag");
       return res.ETag;
     },

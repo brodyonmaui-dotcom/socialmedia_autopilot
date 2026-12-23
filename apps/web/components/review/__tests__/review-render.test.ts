@@ -19,17 +19,18 @@ const row = { id: "r1", kind: "redo" as const, title: "Bicep day", said: "Text h
 describe("Claude's list", () => {
   it("one closed line per video in order, with a bar and the time left on the one being made", () => {
     const making = { ...row, id: "a1", kind: "ask" as const, title: "Gym edit from curls", said: "30 seconds", chips: [], old: null, share: 0.4, stage: "Cutting it", when: "About 4 min left" };
-    const html = renderToStaticMarkup(h(ClaudeList, { initial: { rows: [making, row], head: "Claude is working on it now.", late: false, live: true } }));
+    const html = renderToStaticMarkup(h(ClaudeList, { initial: { rows: [making, row], head: "Claude is working on it now.", late: false, live: true, canStart: false } }));
     expect(html).toContain("Claude is working on it now.");
     expect(html).toMatch(/Gym edit from curls[^]*Cutting it\. About 4 min left[^]*aria-valuenow="40"[^]*Bicep day[^]*“Shorter\. Text higher up”[^]*Starts around 8:48 AM/);
     expect(html.match(/role="progressbar"/g)).toHaveLength(1);
     expect(html).toContain('aria-expanded="false"');
-    expect(html).not.toMatch(/<video|Approve/);
+    expect(html).not.toMatch(/<video|Approve|Start now/);
   });
   it("empty: says when Claude starts, no list", () => {
-    const html = renderToStaticMarkup(h(ClaudeList, { initial: { rows: [], head: "Nothing on it right now.", late: false, live: false } }));
+    const html = renderToStaticMarkup(h(ClaudeList, { initial: { rows: [], head: "Nothing on it right now.", late: false, live: false, canStart: true } }));
     expect(html).toContain("Nothing on it right now.");
     expect(html).not.toContain("<ol");
+    expect(html).toContain("Start now");
   });
   it("isn't listed a second time under the edits being made", () => {
     const job = { id: "r1", videoType: "workout", status: "queued", origin: "cloud-redo", error: null, resultMediaId: null, sourceCount: 2, replaces: "a", requestedAt: "", finishedAt: null, template: "gym-edit" } as never;

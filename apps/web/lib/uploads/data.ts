@@ -38,7 +38,7 @@ export interface StoredPart {
   size: number;
 }
 
-export type Refusal = { ok: false; status: 400 | 404 | 409 | 413 | 502 | 503; error: string };
+export type Refusal = { ok: false; status: 400 | 404 | 409 | 410 | 413 | 502 | 503; error: string };
 
 export const STORAGE_OFF = "Storage (R2) isn't set up on the server, so uploads are off.";
 const STORAGE_FAILED = "Storage didn't accept that. Try again.";
@@ -76,7 +76,7 @@ export async function checkUploads(db: Queryable, files: Array<{ name: string; s
   });
 }
 
-export type StartResult = { ok: true; uploadId: string; partSize: number; direct: boolean } | { ok: false; error: string };
+export type StartResult = { ok: true; uploadId: string; partSize: number; direct: boolean; /** It goes on where an earlier try stopped. */ resumed?: true } | { ok: false; error: string };
 
 export interface StartInput {
   name?: unknown;
@@ -91,6 +91,18 @@ export interface StartInput {
   exampleFor?: unknown;
   /** "direct" (default when the server can presign) or "proxy" (the browser's fallback when R2 refused it, e.g. no CORS rule). */
   mode?: unknown;
+  /** The creator's own picker: the same file, broken off earlier, goes on from what R2 already holds. */
+  resume?: boolean;
+}
+
+/** Direct uploads that broke off (the page was closed or reloaded) and can still go on; the worker closes them after 24 h. */
+const BROKEN_OFF = `u.status = 'uploading' and u.s3_upload_id is not null and u.part_size = ${DIRECT_PART_SIZE} and u.updated_at > now() - interval '23 hours'
+  and not exists (select 1 from auto_edits a where a.upload_id = u.id)`;
+
+/** Their names, for the hint on the upload page: picking the file again is all it takes. */
+export async function brokenOffUploads(db: Queryable): Promise<Array<{ name: string; size: number }>> {
+  const { rows } = await db.query(`select u.original_name, u.size_bytes from uploads u where ${BROKEN_OFF} and u.updated_at < now() - interval '30 seconds' order by u.updated_at desc limit 20`);
+  return (rows as Array<{ original_name: string; size_bytes: string | number }>).map((r) => ({ name: r.original_name, size: Number(r.size_bytes) }));
 }
 
 /**
@@ -107,6 +119,16 @@ export async function startUpload(db: Queryable, storage: MultipartStorage | nul
   const choices = parseUploadChoices(f);
   const useDirect = !!direct && f.mode !== "proxy";
   const partSize = useDirect ? DIRECT_PART_SIZE : PART_SIZE;
+  if (useDirect && f.resume === true) {
+    // Same name and same size to the byte. What he chose this time counts.
+    const { rows } = await db.query(
+      `update uploads set updated_at = now(), role = $3, video_type = $4, topic = $5, folder = coalesce($6, folder)
+        where status = 'uploading' and id = (select u.id from uploads u where ${BROKEN_OFF} and u.original_name = $1 and u.size_bytes = $2 and u.example_for is not distinct from $7 order by u.updated_at desc limit 1)
+        returning id`,
+      [check.name, f.size, choices.role, choices.videoType, choices.topic, folder, choices.exampleFor],
+    );
+    if (rows[0]) return { ok: true, uploadId: String(rows[0].id), partSize, direct: true, resumed: true };
+  }
   const id = randomUUID();
   const key = incomingKey(id, check.ext);
   let s3UploadId: string;
@@ -298,6 +320,11 @@ export async function uploadedParts(
     const listed = await direct!.listParts(open.row.r2_key, open.row.s3_upload_id);
     return { ok: true, partSize: partSizeOf(open.row), parts: listed.map((p) => ({ n: p.n, size: p.size })) };
   } catch (err) {
+    if ((err as { name?: string })?.name === "NoSuchUpload") {
+      // Storage doesn't know it any more, so it can never be finished: closed, and the next try starts a new one.
+      await db.query(`update uploads set status = 'aborted', updated_at = now(), finished_at = now() where id = $1 and status = 'uploading'`, [id]);
+      return refuse(410, "This upload can't go on. Start it again.");
+    }
     log(`upload parts: storage refused (${label(err)})`);
     return refuse(502, STORAGE_FAILED);
   }

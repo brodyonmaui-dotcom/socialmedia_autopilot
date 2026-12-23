@@ -560,7 +560,8 @@ export async function runAutoEditOnce(d: AutoEditDeps): Promise<AutoEditOutcome>
   const only = d.onlyIds ?? null;
   await d.db.query(
     `update auto_edits set status = 'failed', finished_at = now(), error = 'The auto edit was interrupted. Tap Redo or make it again.'
-      where status = 'running' and started_at < now() - interval '${STALE_RUNNING}' and ($1::uuid[] is null or id = any($1))`,
+      where status = 'running' and started_at < now() - interval '${STALE_RUNNING}' and ($1::uuid[] is null or id = any($1))
+        and not exists (select 1 from uploads u where u.id = auto_edits.upload_id and u.status in ('uploaded','processing'))`, // still in line for processing: media-ingest closes that one
     [only],
   );
   const claimed = await d.db.query(
@@ -973,8 +974,11 @@ export async function runTemplateLearnOnce(d: AutoEditDeps): Promise<TemplateLea
   }
 }
 
-/** One tick: every queued edit (up to DRAIN_MAX), then one learn request, then a few pool clips' vision labels. */
-export async function drainAutoEdits(d: AutoEditDeps): Promise<{ done: number; failed: number; learned: number; labelled: number }> {
+/**
+ * One tick: every queued edit (up to DRAIN_MAX), then one learn request, then a few pool clips' vision labels (not while
+ * Claude's cloud sessions do the editing, EDITOR_API_TOKEN set: they never read them, and an edit made here asks for its own).
+ */
+export async function drainAutoEdits(d: AutoEditDeps, opts: { cloudEditor?: boolean } = {}): Promise<{ done: number; failed: number; learned: number; labelled: number }> {
   const s = { done: 0, failed: 0, learned: 0, labelled: 0 };
   for (let i = 0; i < DRAIN_MAX; i++) {
     const r = await runAutoEditOnce(d);
@@ -990,7 +994,7 @@ export async function drainAutoEdits(d: AutoEditDeps): Promise<{ done: number; f
   const tl = await runTemplateLearnOnce(d);
   if (tl.kind !== "idle") s.learned++;
   // Only when nothing was waiting: an edit never waits behind background labelling.
-  if (s.done + s.failed === 0) s.labelled = await labelPoolVisionOnce(d).catch(() => 0);
+  if (s.done + s.failed === 0 && !opts.cloudEditor) s.labelled = await labelPoolVisionOnce(d).catch(() => 0);
   return s;
 }
 
@@ -1084,7 +1088,7 @@ export async function registerAutoEditJobs(boss: AutoEditBoss, depsIn: AutoEditD
   const log = deps.log ?? ((l: string) => console.log(l));
   await boss.createQueue(QUEUES.autoEdit);
   await boss.work(QUEUES.autoEdit, { batchSize: 1 }, async () => {
-    await drainAutoEdits(deps);
+    await drainAutoEdits(deps, { cloudEditor: !!(deps.env ?? process.env).EDITOR_API_TOKEN?.trim() });
   });
   // A render can take minutes: the job must not expire (and be retried) while ffmpeg is still running.
   await boss.schedule(QUEUES.autoEdit, "* * * * *", undefined, { singletonKey: "auto-edit-tick", expireInSeconds: 2 * 60 * 60, retryLimit: 0 });

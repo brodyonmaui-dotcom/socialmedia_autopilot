@@ -56,7 +56,7 @@ function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
 
 /**
  * Instagram Reels via the Graph API (Facebook Login), the "direct, server-fires" route:
- *   1. POST /{ig-user-id}/media  (media_type=REELS, video_url, caption, share_to_feed, trial_params?)
+ *   1. POST /{ig-user-id}/media  (media_type=REELS, video_url, caption, share_to_feed, thumb_offset?, trial_params?)
  *   2. GET  /{container-id}?fields=status_code  until FINISHED (poll ~1/min, ≤4 min)
  *   3. POST /{ig-user-id}/media_publish (creation_id)
  * Containers expire in 24 h, so they're only ever created at fire time (never pre-created).
@@ -79,6 +79,14 @@ export function createInstagramAdapter(cfg: InstagramAdapterConfig): PlatformAda
     return getJson<ContainerStatus>(fetchImpl, `${base}/${cfg.igUserId}/media`, { method: "POST", headers: auth, body: new URLSearchParams(fields) }, signal);
   }
 
+  /** A refused cover ("invalid parameter") must never cost the post. Nothing exists yet, so asking again without it is safe. */
+  async function createWithCover(fields: Record<string, string>, signal?: AbortSignal) {
+    const r = await createContainer(fields, signal);
+    if (r.body.id || r.body.error?.code !== 100 || !fields.thumb_offset) return r;
+    const { thumb_offset: _cover, ...rest } = fields;
+    return createContainer(rest, signal);
+  }
+
   return {
     platform: "instagram",
 
@@ -87,11 +95,14 @@ export function createInstagramAdapter(cfg: InstagramAdapterConfig): PlatformAda
       if (countHashtags(post.caption) > maxHashtags) throw new NonRetryableError(`instagram: caption has more than ${maxHashtags} hashtags`);
 
       const baseFields: Record<string, string> = { media_type: "REELS", video_url: post.mediaUrl, caption: post.caption, share_to_feed: "true" };
+      // The cover he saw in Review: thumb_offset is the frame's time in milliseconds (Meta's sample app; left out = first frame).
+      const coverMs = typeof post.coverS === "number" && Number.isFinite(post.coverS) && post.coverS > 0 ? Math.round(post.coverS * 1000) : 0;
+      if (coverMs > 0) baseFields.thumb_offset = String(coverMs);
       let trialFellBack = false;
       let container: string | undefined;
 
       if (post.trial) {
-        const trial = await createContainer({ ...baseFields, trial_params: JSON.stringify({ graduation_strategy: post.trial.graduationStrategy }) }, signal);
+        const trial = await createWithCover({ ...baseFields, trial_params: JSON.stringify({ graduation_strategy: post.trial.graduationStrategy }) }, signal);
         if (trial.body.id) container = trial.body.id;
         else {
           const e = trial.body.error;
@@ -101,7 +112,7 @@ export function createInstagramAdapter(cfg: InstagramAdapterConfig): PlatformAda
         }
       }
       if (!container) {
-        const plain = await createContainer(baseFields, signal);
+        const plain = await createWithCover(baseFields, signal);
         if (!plain.body.id) {
           const e = plain.body.error;
           throw new PlatformRequestError("instagram", plain.status, plain.body, `instagram container rejected: ${e?.message ?? JSON.stringify(plain.body)} (code ${e?.code}/${e?.error_subcode})`);
