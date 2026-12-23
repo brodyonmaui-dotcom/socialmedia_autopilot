@@ -586,6 +586,9 @@ describe.skipIf(!url)("cloud edits (db, fake R2)", () => {
     expect((await media((next.r as { mediaId: string }).mediaId)).lifecycle).toBe("review");
     expect((await media(oldMedia)).lifecycle).toBe("archived");
     expect((await json(await editorEditStatus(d, old.id))).body).toMatchObject({ outcome: "replaced", plan: { fixOf: null } });
+    // A third version may keep the caption and title: the first never went out. Another video still can't have them.
+    expect(await errors({ ...fix(next.id), edl: { ...plan.edl, coverS: 6 } })).toBe("");
+    expect(await errors(gym(await clip(), { caption: plan.caption, title: plan.title }))).toMatch(/caption was already used[^]*title was already used/);
     expect((await db.query("select message from alerts where kind = 'edit-ready' and acknowledged_at is null")).rows).toEqual([{ message: `Claude used your feedback on “${plan.title}” too. It's in Review.` }]);
   });
 

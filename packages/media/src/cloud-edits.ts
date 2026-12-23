@@ -417,10 +417,12 @@ export async function checkCloudHandIn(db: AutoEditDb, input: CloudEditInput, li
   const note = line(input.note, 300);
   if (note) for (const m of lint(note, "hook")) errors.push(`Note: ${m}.`);
 
-  // Repeats: the same words again within a month read as a template, not as him.
+  // Repeats: the same words again within a month read as a template, not as him. A version that a newer one has replaced
+  // never went out, so its words are free again (that newer one still counts, unless it's the one being replaced now).
   const recent = await db.query(
     `select caption, title, edl->'texts'->0->>'text' as hook, template, id from auto_edits
-      where origin in ('${CLOUD_ORIGIN}','${CLOUD_REDO_ORIGIN}') and status in ('running','done') and not (id = any($1::uuid[])) and (replaces is null or not (replaces = any($1::uuid[]))) and requested_at > now() - interval '30 days'`,
+      where origin in ('${CLOUD_ORIGIN}','${CLOUD_REDO_ORIGIN}') and status in ('running','done') and not (id = any($1::uuid[])) and (replaces is null or not (replaces = any($1::uuid[]))) and requested_at > now() - interval '30 days'
+        and not exists (select 1 from auto_edits n join media old on old.id = auto_edits.result_media_id where n.replaces = auto_edits.id and n.status = 'done' and old.lifecycle = 'archived')`,
     [skip],
   );
   const same = (a: unknown, b: string | null | undefined) => !!b && typeof a === "string" && a.trim().toLowerCase() === b.trim().toLowerCase();

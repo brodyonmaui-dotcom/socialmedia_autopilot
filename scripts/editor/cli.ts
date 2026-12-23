@@ -68,6 +68,9 @@ export interface Plan {
   edl: unknown;
 }
 const cutsOf = (edl: Edl) => edl.clips.map((c) => `${c.inS}-${c.outS}`).join(" ");
+/** What the finished file is made of. The caption, the title and the note can change without rendering again. */
+export const madeOf = (p: Pick<Plan, "template" | "gamma" | "focus" | "gymShare">, edl: Edl): string => JSON.stringify([p.template, p.gamma ?? null, p.focus ?? null, p.gymShare ?? null, edl]);
+const madeFile = (out: string) => `${out.slice(0, -4)}.made.json`;
 function readPlan(file: string): { plan: Plan; edl: Edl } {
   const plan = JSON.parse(readFileSync(file, "utf8")) as Plan;
   const p = parseEdl(plan.edl);
@@ -404,6 +407,7 @@ export async function main(argv: string[]): Promise<void> {
     const edl = gym && soundPath ? { ...(await setMix(file, plan, { ...planned, clips }, { clipPaths, clipHasAudio, soundPath, fontPath: fonts.bold })) } : { ...planned, clips, ...covers };
     const r = await runEdl(edl, { clipPaths, coverPaths, soundPath, fontPath: fonts.bold, plainFontPath: fonts.plain, fontFor: studioFontFor(), outPath: draft });
     renameSync(draft, out); // replaces this plan's earlier try, only once the new one is complete
+    writeFileSync(madeFile(out), madeOf(plan, { ...planned, originalVolume: edl.originalVolume, sound: edl.sound }));
     const qa = await runQa(out);
     const s = join(dir("sheets"), `${basename(out, ".mp4")}-out.jpg`);
     await sheet(localSource(out), await sourceInfo(localSource(out)), s, {});
@@ -413,8 +417,8 @@ export async function main(argv: string[]): Promise<void> {
   }
   // submit
   if (!existsSync(out)) throw new Error("Render it first, then look at it.");
-  if (statSync(out).mtimeMs < statSync(file).mtimeMs) throw new Error("The plan changed after the last render. Render it again.");
   const { plan, edl } = await check(file);
+  if (!existsSync(madeFile(out)) || readFileSync(madeFile(out), "utf8") !== madeOf(plan, edl)) throw new Error("The video changed after the last render. Render it again.");
   const open = await api<{ id?: string; partSize?: number; errors?: string[] }>("POST", "/edits", { ...forServer(plan), edl, sizeBytes: statSync(out).size });
   if (!open.body.id) throw new Error((open.body.errors ?? ["The app didn't take it."]).join("\n"));
   const id = open.body.id;
