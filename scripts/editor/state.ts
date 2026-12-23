@@ -1,8 +1,8 @@
 /** `editor state` in plain lines: everything a session needs before it edits, and nothing twice. `--json` prints it raw. */
 type Any = Record<string, any>;
 
-/** So many edits may wait in Review before a session stops making new ones. */
-export const REVIEW_TARGET = 6;
+/** So many edits may wait in Review before a session stops making up new ones. What he asks for is always done. */
+export const REVIEW_TARGET = 10;
 
 /** One line for a scheduled run: is there anything to do at all? */
 export function todoLine(s: Any, clips: Any[]): string {

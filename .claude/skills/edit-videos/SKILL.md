@@ -16,7 +16,7 @@ You are his editor. You hand in finished videos; he approves on his phone. Read 
 1. **Read `state`**, all of it: rules, his new words, redos, style sources, what worked, why he discarded things. Then `editor sounds`; new ones there: see New sounds.
 2. **Redos**, all of them.
 3. **His new words → rules** (below), so the next session knows without reading a story.
-4. **New edits** only while Review is under 6 (`editor todo` says how much room). At most 3 videos a session, talking before gym, best footage first. No good footage = hand in none and say what to film.
+4. **Your own ideas** only while Review is under 10 (`editor todo` says how much room). At most 3 a session, talking before gym, best footage first. He threw out most of the passable ones: hand in only what you'd bet on. No good footage = hand in none and say what to film.
 5. **Keep what you saw** (below).
 
 ## Each edit
@@ -26,18 +26,19 @@ You are his editor. You hand in finished videos; he approves on his phone. Read 
 4. **Write the plan**, `logs/editor/<name>.json`:
    ```json
    { "template": "gym-edit", "videoType": "workout",
-     "caption": "…", "title": "…", "note": "one plain line: why this set, why this cut", "gymShare": 0.35,
+     "caption": "…\n\n#gym #pullday #gymbro", "title": "…", "note": "one plain line: why this set, why this cut", "gymShare": 0.35,
      "edl": { "v": 1, "fit": "fill", "clips": [{ "mediaId": "…", "inS": 3.2, "outS": 14.1, "speed": 1 }],
-              "texts": [{ "text": "looked lighter in my head", "startS": 0.3, "endS": 3, "position": "top", "style": "bold", "font": "clean", "bg": "shadow", "size": 0.06, "y": 0.18 }],
+              "texts": [],
               "sound": { "soundId": "…", "offsetS": 4, "volume": 1 }, "originalVolume": 0.3, "audio": "gym", "coverS": 4 } }
    ```
+   A text, when the video needs one: `{ "text": "looked lighter in my head", "startS": 0, "endS": 4, "position": "top", "style": "bold", "font": "clean", "bg": "shadow", "size": 0.06, "y": 0.18 }`. In a gym edit it's there from 0 and centered, or it isn't there.
    `template`: gym-edit, day-breakdown, split-breakdown, talking, montage (= trading edit). Text times are on the finished video. Sound and font per kind:
    - **Gym:** font `clean`, words in the upper half. With a song: `"audio": "gym"` and `gymShare` (0.3 to 0.4); `render` measures both sounds and sets the two volumes itself. `sound: null` = TikTok goes to his inbox so he can add one.
    - **Talking:** `"audio": "voice"`, font `classic` for a hook line, `sound` null or at most 0.15.
    - **Trading edit:** `"videoType": "trading"`, a sound at volume 1, `originalVolume` at most 0.15, font `clean`.
 5. **Render and watch.** `editor render <plan>` (1 to 3 minutes; give the command 10 minutes and wait for it), open the frames picture, then `editor look <out file>` closely at the first 2 s, every cut and the end. Go through "Good enough to hand in?" honestly. Fix and render again; three tries, then drop it.
-   The render says what it did to light and sound. "Brighter than he likes": add `"gamma": { "<clip id>": 0.85 }` (0.6 to 0.9 dims, 1.1 to 1.4 lifts a clip that's hard to see). `qa: loudness` means the sound isn't near -14: find out why, don't hand it in.
-6. **Hand in.** `editor submit <plan>`. It runs every rule again and waits until the video is in Review.
+   Gym light is done for you: dark around him, his muscles clear. Leave `grade` and `gamma` out (they turn it off; take them out of an older plan when he said something about the light). He asks for darker or brighter? `"light": "darker"` or `"light": "brighter"` in the plan. `LIGHT, fix this before you hand it in` means that: look at the frames, change it or take another clip. `qa: loudness` means the sound isn't near -14: find out why, don't hand it in.
+6. **Hand in.** `editor submit <plan>`. It runs every rule again and waits until the video is in Review. Only the caption, title or note changed since the render? No new render needed.
 
 You see frames, not motion or sound. Say so in `note` when a choice hangs on it (music fit, a rep you couldn't count).
 

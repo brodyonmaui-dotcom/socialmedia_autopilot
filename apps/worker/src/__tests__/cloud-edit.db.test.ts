@@ -68,7 +68,7 @@ describe.skipIf(!url)("cloud edits (db, fake R2)", () => {
     template: "gym-edit",
     videoType: "workout",
     // In letters and digits: "100" would read as the weight on the bar.
-    caption: `last set felt slower than it looks… ${(++n).toString(36)}`,
+    caption: `last set felt slower than it looks… ${(++n).toString(36)}\n\n#gym #pullday #gymbro`,
     title: `The slow last set ${n.toString(36)}`,
     note: "One uncut set.",
     edl: { v: 1, fit: "fill", clips: [{ mediaId: id, inS: 2, outS: 12, speed: 1 }], texts: [], sound: null, originalVolume: 1, coverS: 3, ...edl },
@@ -308,6 +308,7 @@ describe.skipIf(!url)("cloud edits (db, fake R2)", () => {
     expect(await errors(gym(id, { caption: "training in Secretville" }))).toMatch(/Caption: .*private term/);
     expect(await errors(gym(id, { title: "Leg day at Example Fitness" }))).toMatch(/Title: .*place/);
     expect(await errors(gym(id, { caption: "follow for more" }))).toMatch(/call to action/);
+    expect(await errors(gym(id, { caption: "slower than it looks" }))).toMatch(/Caption: end it with 3 to 5 hashtags/);
     expect(await errors(gym(id, { template: "beats" }))).toMatch(/template/);
     expect(await errors(gym(await clip({ exampleFor: "workout", lifecycle: "archived" })))).toMatch(/can't be used/);
     expect(await errors(gym(await clip({ lifecycle: "posted", role: "final" })))).toMatch(/is posted/);
@@ -586,6 +587,9 @@ describe.skipIf(!url)("cloud edits (db, fake R2)", () => {
     expect((await media((next.r as { mediaId: string }).mediaId)).lifecycle).toBe("review");
     expect((await media(oldMedia)).lifecycle).toBe("archived");
     expect((await json(await editorEditStatus(d, old.id))).body).toMatchObject({ outcome: "replaced", plan: { fixOf: null } });
+    // A third version may keep the caption and title: the first never went out. Another video still can't have them.
+    expect(await errors({ ...fix(next.id), edl: { ...plan.edl, coverS: 6 } })).toBe("");
+    expect(await errors(gym(await clip(), { caption: plan.caption, title: plan.title }))).toMatch(/caption was already used[^]*title was already used/);
     expect((await db.query("select message from alerts where kind = 'edit-ready' and acknowledged_at is null")).rows).toEqual([{ message: `Claude used your feedback on “${plan.title}” too. It's in Review.` }]);
   });
 

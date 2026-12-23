@@ -6,7 +6,7 @@
  */
 import { LONG_TAKE_S, NOT_EXAMPLE_SQL, REDO_PENDING_SQL, SENT_BACK_SQL } from "@autopilot/core";
 import { outputDuration, parseEdl, type Edl } from "./edl.js";
-import { checkCloudEdit, CLOUD_TEMPLATES, isCloudTemplate, isCloudVideoType, mentionsWeight, type CloudTemplate, type CloudVideoType } from "./cloud-rules.js";
+import { checkCloudEdit, CLOUD_TEMPLATES, hashtagProblem, isCloudTemplate, isCloudVideoType, mentionsWeight, type CloudTemplate, type CloudVideoType } from "./cloud-rules.js";
 import { getSoundNotes, soundMisfit, type SoundUse } from "./cloud-sounds.js";
 import { getClipNotes, styleSources, type ClipNote, type StyleSource } from "./cloud-clips.js";
 import { addCloudNote, getCloudNotes, getCloudRules, type CloudNote, type CloudRules } from "./cloud-memory.js";
@@ -261,6 +261,7 @@ export interface BenchSettings {
   gamma?: Record<string, number>;
   focus?: number | Array<number | null>;
   gymShare?: number;
+  light?: "darker" | "brighter";
 }
 const between = (v: unknown, lo: number, hi: number): v is number => typeof v === "number" && v >= lo && v <= hi;
 /** Keeps what makes sense and drops the rest: nothing is rendered from it here. */
@@ -268,7 +269,7 @@ export function parseBench(v: unknown): BenchSettings | null {
   const o = (v && typeof v === "object" && !Array.isArray(v) ? v : {}) as Record<string, unknown>;
   const gamma = Object.fromEntries(Object.entries(o.gamma && typeof o.gamma === "object" ? o.gamma : {}).filter(([id, g]) => isUuid(id) && between(g, 0.4, 2.5)).slice(0, 60)) as Record<string, number>;
   const focus = between(o.focus, 0, 1) ? o.focus : Array.isArray(o.focus) && o.focus.length <= 60 && o.focus.every((x) => x === null || between(x, 0, 1)) ? (o.focus as Array<number | null>) : undefined;
-  const out: BenchSettings = { ...(Object.keys(gamma).length ? { gamma } : {}), ...(focus != null ? { focus } : {}), ...(between(o.gymShare, 0, 1) ? { gymShare: o.gymShare } : {}) };
+  const out: BenchSettings = { ...(Object.keys(gamma).length ? { gamma } : {}), ...(focus != null ? { focus } : {}), ...(between(o.gymShare, 0, 1) ? { gymShare: o.gymShare } : {}), ...(o.light === "darker" || o.light === "brighter" ? { light: o.light } : {}) };
   return Object.keys(out).length ? out : null;
 }
 export type CheckResult = { ok: true; edit: CheckedCloudEdit; warnings: string[] } | { ok: false; errors: string[] };
@@ -404,12 +405,13 @@ export async function checkCloudHandIn(db: AutoEditDb, input: CloudEditInput, li
     const d = num(r?.duration_s);
     if (d) durations.set(id, d);
   }
-  const report = checkCloudEdit({ template, videoType, edl }, durations);
+  const report = checkCloudEdit({ template, videoType, edl }, durations, { asked: redoId !== null });
   errors.push(...report.errors);
   const warnings = [...report.warnings];
 
   // The words: voice.md and the location boundary, on the caption, the title and everything on screen.
   if (caption) for (const m of lint(caption, "caption")) errors.push(`Caption: ${m}.`);
+  if (caption && hashtagProblem(caption)) errors.push(`Caption: ${hashtagProblem(caption)}.`);
   if (title) for (const m of lint(title, "title")) errors.push(`Title: ${m}.`);
   if (videoType === "workout" || videoType === "physique") for (const [what, t] of [["Caption", caption], ["Title", title]] as const) if (t && mentionsWeight(t)) errors.push(`${what}: never the weight. Talk about the reps, or going to failure.`);
   for (const t of edl.texts) for (const m of lint(t.text.replace(/\n/g, " "), "hook")) errors.push(`Text "${t.text.replace(/\n/g, " ").slice(0, 30)}": ${m}.`);
@@ -417,10 +419,12 @@ export async function checkCloudHandIn(db: AutoEditDb, input: CloudEditInput, li
   const note = line(input.note, 300);
   if (note) for (const m of lint(note, "hook")) errors.push(`Note: ${m}.`);
 
-  // Repeats: the same words again within a month read as a template, not as him.
+  // Repeats: the same words again within a month read as a template, not as him. A version that a newer one has replaced
+  // never went out, so its words are free again (that newer one still counts, unless it's the one being replaced now).
   const recent = await db.query(
     `select caption, title, edl->'texts'->0->>'text' as hook, template, id from auto_edits
-      where origin in ('${CLOUD_ORIGIN}','${CLOUD_REDO_ORIGIN}') and status in ('running','done') and not (id = any($1::uuid[])) and (replaces is null or not (replaces = any($1::uuid[]))) and requested_at > now() - interval '30 days'`,
+      where origin in ('${CLOUD_ORIGIN}','${CLOUD_REDO_ORIGIN}') and status in ('running','done') and not (id = any($1::uuid[])) and (replaces is null or not (replaces = any($1::uuid[]))) and requested_at > now() - interval '30 days'
+        and not exists (select 1 from auto_edits n join media old on old.id = auto_edits.result_media_id where n.replaces = auto_edits.id and n.status = 'done' and old.lifecycle = 'archived')`,
     [skip],
   );
   const same = (a: unknown, b: string | null | undefined) => !!b && typeof a === "string" && a.trim().toLowerCase() === b.trim().toLowerCase();

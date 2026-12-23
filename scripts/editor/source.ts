@@ -1,7 +1,7 @@
 // How the bench reads a clip. Short clips are downloaded; a long recording is read straight from storage, only the
 // parts that are needed, so an hour of podcast costs minutes instead of a 10 GB download. Every cut that needs its
 // picture changed (HDR, light, which side of a wide frame) is made once as a small piece and reused.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, renameSync } from "node:fs";
 import { join } from "node:path";
@@ -109,6 +109,18 @@ export async function measurePeak(s: Source, info: SourceInfo): Promise<number> 
   return peakOf(max, info.fullRange);
 }
 
+/** How often each luma value (0 to 255) comes up in these parts, two frames a second, after `filter`. */
+export async function lumaHistogram(s: Source, parts: ReadonlyArray<{ inS: number; outS: number }>, filter: string | null): Promise<Float64Array> {
+  const hist = new Float64Array(256);
+  for (const p of parts) {
+    const vf = ["fps=2", filter, "scale=180:-2:flags=area", "format=yuv420p", "extractplanes=y"].filter(Boolean).join(",");
+    const r = spawnSync("ffmpeg", [...FF, ...s.pre, "-ss", p.inS.toFixed(3), "-t", (p.outS - p.inS).toFixed(3), "-i", s.input, "-an", "-vf", vf, "-f", "rawvideo", "-pix_fmt", "gray", "-"], { maxBuffer: 256 * 1024 ** 2 });
+    if (r.status !== 0) throw new Error("The light of a clip couldn't be measured.");
+    for (const v of r.stdout as Buffer) hist[v]!++;
+  }
+  return hist;
+}
+
 /** HDR (HLG or PQ) to a normal picture. Reference white stays white; only what was brighter is rolled off. */
 export const HDR_FILTER = "zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=mobius:param=0.7:desat=0:peak=5,zscale=t=bt709:m=bt709:r=tv,format=yuv420p";
 
@@ -124,8 +136,8 @@ export function cropFilter(w: number, h: number, focus: number | null | undefine
 }
 
 /** Everything done to a cut's picture before the edit is built, or null when the clip is fine as it is. */
-export function pictureFilter(info: SourceInfo, o: { peak: number; gamma?: number; focus?: number | null }): string | null {
-  const f = [cropFilter(info.width, info.height, o.focus), info.hdr ? HDR_FILTER : null, lightFilter(info.hdr ? 1 : o.peak, o.gamma)].filter(Boolean);
+export function pictureFilter(info: SourceInfo, o: { peak: number; gamma?: number; focus?: number | null; look?: string | null }): string | null {
+  const f = [cropFilter(info.width, info.height, o.focus), info.hdr ? HDR_FILTER : null, lightFilter(info.hdr ? 1 : o.peak, o.gamma), o.look].filter(Boolean);
   return f.length ? f.join(",") : null;
 }
 

@@ -16,13 +16,13 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { checkCloudEdit, CLOUD_FORMATS, edlLoudnessArgs, GYM_SOUND, isCloudTemplate, isCloudVideoType, mixVolumes, outputDuration, parseEdl, parseLoudnormMeasurement, parseSilenceSegments, runEdl, runQa, SILENCE_DB, SILENCE_MIN_S, studioFontFor, studioFonts, type Edl } from "../../packages/media/src/index.js";
+import { checkCloudEdit, CLOUD_FORMATS, edlLoudnessArgs, GYM_SOUND, hashtagProblem, isCloudTemplate, isCloudVideoType, mixVolumes, outputDuration, parseEdl, parseLoudnormMeasurement, parseSilenceSegments, runEdl, runQa, SILENCE_DB, SILENCE_MIN_S, studioFontFor, studioFonts, type Edl } from "../../packages/media/src/index.js";
 import { api, download, get, postFile, uploadEdit } from "./api.js";
-import { lightNote } from "./light.js";
+import { gymLook, lightOf, lightProblem, type LightWish } from "./light.js";
 import { listen, soundLine } from "./listen.js";
 import { formatState, todoLine } from "./state.js";
 import { captionWords, formatWords, phrases, type Words } from "./speech.js";
-import { cutPiece, DOWNLOAD_MAX_BYTES, localSource, LONG_S, measurePeak, pictureFilter, pool, remoteSize, remoteSource, sceneTimes, sh, sourceInfo, type Source, type SourceInfo } from "./source.js";
+import { cutPiece, DOWNLOAD_MAX_BYTES, localSource, LONG_S, lumaHistogram, measurePeak, pictureFilter, pool, remoteSize, remoteSource, sceneTimes, sh, sourceInfo, type Source, type SourceInfo } from "./source.js";
 
 const ROOT = resolve("logs/editor");
 const dir = (d: string) => {
@@ -59,6 +59,8 @@ export interface Plan {
   fixOf?: string;
   /** Clip id → 0.6..1.8: below 1 dims, above 1 lifts. Washed-down whites are fixed without asking (light.ts). */
   gamma?: Record<string, number>;
+  /** Gym videos get the look he likes by themselves (gymLook); this moves it one step. A `gamma` or a `grade` by hand turns it off. */
+  light?: LightWish;
   /** Gym videos with a song: how much of the sound is the gym, 0.3 to 0.4 (GYM_SOUND). `render` works out the volumes. */
   gymShare?: number;
   /** Wide footage: where the speaker is, 0 (left) to 1 (right). One number, or one per cut (null = the middle). */
@@ -68,6 +70,9 @@ export interface Plan {
   edl: unknown;
 }
 const cutsOf = (edl: Edl) => edl.clips.map((c) => `${c.inS}-${c.outS}`).join(" ");
+/** What the finished file is made of. The caption, the title and the note can change without rendering again. */
+export const madeOf = (p: Pick<Plan, "template" | "gamma" | "light" | "focus" | "gymShare">, edl: Edl): string => JSON.stringify([p.template, p.gamma ?? null, p.light ?? null, p.focus ?? null, p.gymShare ?? null, edl]);
+const madeFile = (out: string) => `${out.slice(0, -4)}.made.json`;
 function readPlan(file: string): { plan: Plan; edl: Edl } {
   const plan = JSON.parse(readFileSync(file, "utf8")) as Plan;
   const p = parseEdl(plan.edl);
@@ -169,19 +174,12 @@ async function pauses(id: string, from: number, to: number): Promise<Array<{ sta
 
 const focusOf = (plan: Plan, i: number) => (Array.isArray(plan.focus) ? plan.focus[i] : plan.focus) ?? null;
 /** Light, crop and mix are done here; the app only remembers them, for the session that changes this edit later (`plan`). */
-const forServer = ({ gamma, focus, gymShare, captionsFor: _, ...plan }: Plan) => ({ ...plan, bench: { gamma, focus, gymShare } });
+const forServer = ({ gamma, light, focus, gymShare, captionsFor: _, ...plan }: Plan) => ({ ...plan, bench: { gamma, light, focus, gymShare } });
 
 /** An edit from the app as a plan file: its words, cuts, light and crop, and what handing it in answers. */
 export function planFile(p: Record<string, any>): Plan {
   const { redoId, fixOf, bench, edl, ...words } = p;
   return { ...(redoId ? { redoId } : fixOf ? { fixOf } : {}), ...words, note: "", ...(bench ?? {}), ...(edl.captions ? { captionsFor: cutsOf(edl) } : {}), edl } as Plan;
-}
-
-/** Average light (0 to 255) of a finished video, a frame a second. */
-function averageLight(file: string): number {
-  const r = spawnSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-i", file, "-an", "-vf", "fps=1,scale=270:-2,signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-", "-f", "null", "-"], { encoding: "utf8" });
-  const all = [...(r.stdout ?? "").matchAll(/YAVG=([\d.]+)/g)].map((m) => Number(m[1]));
-  return all.length ? all.reduce((a, b) => a + b, 0) / all.length : NaN;
 }
 
 /** Song and gym at the share he asked for: both measured in these very cuts, then written into the plan. */
@@ -206,10 +204,13 @@ async function localReport(plan: Plan, edl: Edl) {
   if (!isCloudTemplate(plan.template) || !isCloudVideoType(plan.videoType)) throw new Error(`template: ${Object.keys(CLOUD_FORMATS).join(", ")} · videoType: workout, physique, yap, trading`);
   const durations = new Map<string, number>();
   for (const id of new Set([...edl.clips, ...(edl.covers ?? [])].map((c) => c.mediaId))) durations.set(id, (await openClip(id)).info.durationS);
-  const r = checkCloudEdit({ template: plan.template, videoType: plan.videoType, edl }, durations);
+  const r = checkCloudEdit({ template: plan.template, videoType: plan.videoType, edl }, durations, { asked: !!plan.redoId });
   if (Array.isArray(plan.focus) && plan.focus.length !== edl.clips.length) r.errors.push(`focus needs one value per cut: ${edl.clips.length}, not ${plan.focus.length}.`);
   if (plan.gymShare != null && !(plan.gymShare >= GYM_SOUND.min && plan.gymShare <= GYM_SOUND.max)) r.errors.push(`gymShare goes from ${GYM_SOUND.min} to ${GYM_SOUND.max}.`);
   if (edl.captions && plan.captionsFor !== cutsOf(edl)) r.errors.push("The cuts changed after the captions were made. Run: editor captions <plan>.");
+  const tags = hashtagProblem(plan.caption ?? "");
+  if (tags) r.errors.push(`Caption: ${tags}.`);
+  if (plan.light != null && plan.light !== "darker" && plan.light !== "brighter") r.errors.push('light is "darker" or "brighter".');
   const f = plan.focus == null ? [] : [plan.focus].flat();
   if (f.some((x) => x != null && !(x >= 0 && x <= 1))) r.errors.push("focus goes from 0 (left) to 1 (right).");
   return r;
@@ -371,19 +372,28 @@ export async function main(argv: string[]): Promise<void> {
     if (r0.errors.length) throw new Error(`rules broken:\n- ${r0.errors.join("\n- ")}`);
     const fonts = studioFonts();
     const soundPath = planned.sound ? await fetchFile("sound", planned.sound.soundId) : undefined;
+    const gym = plan.template !== "talking" && plan.template !== "montage";
+    const byHand = !!Object.keys(plan.gamma ?? {}).length || (planned.grade ?? "none") !== "none";
     const peaks = new Map<string, number>();
+    const looks = new Map<string, string>();
     for (const id of new Set([...planned.clips, ...(planned.covers ?? [])].map((c) => c.mediaId))) {
       const { src, info } = await openClip(id);
       const peak = info.hdr ? 1 : await measurePeak(src, info);
       peaks.set(id, peak);
       const g = plan.gamma?.[id];
       const done = [info.hdr ? "HDR to normal" : "", pictureFilter({ ...info, hdr: false }, { peak }) ? `white was at ${Math.round(peak * 100)}%` : "", g && g !== 1 ? `gamma ${g}` : ""].filter(Boolean);
-      if (done.length) say(`light fixed: ${id.slice(0, 8)} (${done.join(", ")})`);
+      if (gym && !byHand) {
+        // One curve per clip, from all its cuts in this video, so the light doesn't jump between them.
+        const look = gymLook(await lumaHistogram(src, planned.clips.filter((c) => c.mediaId === id), pictureFilter(info, { peak })), plan.light);
+        if (look) looks.set(id, look.filter);
+        if (look) done.push(`gym look${plan.light ? `, ${plan.light}` : ""}`);
+      }
+      if (done.length) say(`light: ${id.slice(0, 8)} (${done.join(", ")})`);
     }
     // A cut that needs its picture changed, or comes out of a long recording, is made once as its own small file.
     const cuts = await pool(planned.clips, 2, async (c, i) => {
       const { src, info } = await openClip(c.mediaId);
-      const filter = pictureFilter(info, { peak: peaks.get(c.mediaId)!, gamma: plan.gamma?.[c.mediaId], focus: focusOf(plan, i) });
+      const filter = pictureFilter(info, { peak: peaks.get(c.mediaId)!, gamma: plan.gamma?.[c.mediaId], focus: focusOf(plan, i), look: looks.get(c.mediaId) });
       if (!filter && !src.remote && info.durationS <= LONG_S) return { path: src.input, clip: c };
       return { path: await cutPiece(src, info, { id: c.mediaId, inS: c.inS, outS: c.outS, filter, dir: dir("pieces") }), clip: { ...c, inS: 0, outS: Math.round((c.outS - c.inS) * 1000) / 1000 } };
     });
@@ -395,7 +405,6 @@ export async function main(argv: string[]): Promise<void> {
       return { path: await cutPiece(src, info, { id: c.mediaId, inS: c.inS, outS: c.inS + c.endS - c.startS, filter, dir: dir("pieces") }), cover: { ...c, inS: 0 } };
     });
     const draft = `${out.slice(0, -4)}.${process.pid}.part.mp4`; // runEdl never overwrites a file
-    const gym = plan.template !== "talking" && plan.template !== "montage";
     const covers = laid.length ? { covers: laid.map((c) => c.cover) } : {};
     const coverPaths = laid.map((c) => c.path);
     const clips = cuts.map((c) => c.clip);
@@ -404,17 +413,19 @@ export async function main(argv: string[]): Promise<void> {
     const edl = gym && soundPath ? { ...(await setMix(file, plan, { ...planned, clips }, { clipPaths, clipHasAudio, soundPath, fontPath: fonts.bold })) } : { ...planned, clips, ...covers };
     const r = await runEdl(edl, { clipPaths, coverPaths, soundPath, fontPath: fonts.bold, plainFontPath: fonts.plain, fontFor: studioFontFor(), outPath: draft });
     renameSync(draft, out); // replaces this plan's earlier try, only once the new one is complete
+    writeFileSync(madeFile(out), madeOf(plan, { ...planned, originalVolume: edl.originalVolume, sound: edl.sound }));
     const qa = await runQa(out);
     const s = join(dir("sheets"), `${basename(out, ".mp4")}-out.jpg`);
     await sheet(localSource(out), await sourceInfo(localSource(out)), s, {});
-    const note = gym ? lightNote(averageLight(out)) : null;
-    if (note) say(`light: ${note}`);
+    const done = localSource(out);
+    const note = gym ? lightProblem(lightOf(await lumaHistogram(done, [{ inS: 0, outS: r.durationS }], null))) : null;
+    if (note) say(`LIGHT, fix this before you hand it in: ${note}`);
     return say(`${out} ${r.durationS.toFixed(1)}s ${Math.round(statSync(out).size / 1e6)}MB · qa: ${[...qa.issues, ...qa.warnings].map((i: any) => i.message ?? i.code ?? String(i)).join("; ") || "clean"} · frames: ${s}`);
   }
   // submit
   if (!existsSync(out)) throw new Error("Render it first, then look at it.");
-  if (statSync(out).mtimeMs < statSync(file).mtimeMs) throw new Error("The plan changed after the last render. Render it again.");
   const { plan, edl } = await check(file);
+  if (!existsSync(madeFile(out)) || readFileSync(madeFile(out), "utf8") !== madeOf(plan, edl)) throw new Error("The video changed after the last render. Render it again.");
   const open = await api<{ id?: string; partSize?: number; errors?: string[] }>("POST", "/edits", { ...forServer(plan), edl, sizeBytes: statSync(out).size });
   if (!open.body.id) throw new Error((open.body.errors ?? ["The app didn't take it."]).join("\n"));
   const id = open.body.id;
