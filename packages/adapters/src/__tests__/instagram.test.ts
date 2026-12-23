@@ -75,6 +75,12 @@ describe("createInstagramAdapter", () => {
     expect(r.calls[1]!.form).not.toHaveProperty("trial_params");
   });
 
+  it("a new try that Instagram refuses as a trial is not posted at all", async () => {
+    const r = router([[isCreate, () => json(fixture("ig-trial-refused"), 400)]]);
+    await expect(createInstagramAdapter({ ...cfg, fetch: r.fetch }).publish({ ...samplePost, trial: { graduationStrategy: "MANUAL", only: true } })).rejects.toThrow("Nothing was posted");
+    expect(r.calls).toHaveLength(1);
+  });
+
   it("trial accepted: no fallback, trialFellBack false", async () => {
     const r = router([
       [isCreate, () => json(fixture("ig-container-created"))],

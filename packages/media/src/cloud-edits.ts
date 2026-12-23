@@ -11,6 +11,7 @@ import { getSoundNotes, soundMisfit, type SoundUse } from "./cloud-sounds.js";
 import { getClipNotes, styleSources, type ClipNote, type StyleSource } from "./cloud-clips.js";
 import { addCloudNote, getCloudNotes, getCloudRules, type CloudNote, type CloudRules } from "./cloud-memory.js";
 import { askOf, getAsk, workDone, type CloudAsk } from "./cloud-queue.js";
+import { earlierTries, madeFrom, remakeProblem } from "./cloud-remake.js";
 import { raiseEditReady } from "./edit-alerts.js";
 import type { AutoEditDb } from "./sessions.js";
 
@@ -289,6 +290,8 @@ export interface CheckedCloudEdit {
   variantOf: string | null;
   fixOf: string | null;
   bench: BenchSettings | null;
+  /** The posted video this is a new try of (cloud-remake.ts). */
+  remakeOf: string | null;
   durationS: number;
 }
 /** A box in the picture, as shares of it: left, top, width, height. */
@@ -349,6 +352,10 @@ interface Family {
   live: Array<{ id: string; edl: unknown; version: string }>;
   root: string;
   template: string;
+  /** The finished videos of all of them. */
+  media: string[];
+  /** A new try of this posted video. */
+  remakeOf: string | null;
 }
 /**
  * The versions of the video edit `id` belongs to. They share `template_options` {"family": first edit, "version": "A"}
@@ -357,7 +364,7 @@ interface Family {
 async function familyOf(db: AutoEditDb, id: string): Promise<Family | null> {
   const { rows } = await db.query(
     `with me as (select coalesce((template_options->>'family')::uuid, id) as root, template from auto_edits where id = $1)
-     select a.id, a.edl, a.source_ids, a.status, a.template_options->>'version' as version, r.lifecycle, me.root, me.template
+     select a.id, a.edl, a.source_ids, a.status, a.template_options->>'version' as version, a.template_info->>'remakeOf' as remake_of, a.result_media_id, r.lifecycle, me.root, me.template
        from auto_edits a cross join me left join media r on r.id = a.result_media_id
       where a.id = $1 or a.id = me.root or a.template_options->>'family' = me.root::text`,
     [id],
@@ -370,6 +377,8 @@ async function familyOf(db: AutoEditDb, id: string): Promise<Family | null> {
     live: all.filter((r) => ["running", "done"].includes(r.status) && r.lifecycle !== "archived").map((r) => ({ id: String(r.id), edl: r.edl, version: String(r.version ?? "A") })),
     root: String(rows[0].root),
     template: String(rows[0].template),
+    media: all.flatMap((r) => (r.result_media_id ? [String(r.result_media_id)] : [])),
+    remakeOf: all.map((r) => r.remake_of as string | null).find((x) => !!x) ?? null,
   };
 }
 const sameVideo = (a: Edl, raw: unknown): boolean => {
@@ -455,7 +464,10 @@ export async function checkCloudHandIn(db: AutoEditDb, input: CloudEditInput, li
   const warnings: string[] = [];
   // What he picked himself: his choice wins over what's usually free to use. Only a clip set aside (a place, a stranger) stays out.
   const wanted = ask ?? (family ? await askOf(db, family.ids) : null);
-  const picked = (id: string) => (wanted?.clipIds.includes(id) ? warnings : errors);
+  const remakeOf = wanted?.remake?.mediaId ?? family?.remakeOf ?? null;
+  const tries = remakeOf ? (await Promise.all((await earlierTries(db, remakeOf)).map((id) => madeFrom(db, id)))).filter((t) => t !== null) : [];
+  const again = new Set(tries.flatMap((t) => t.sourceIds));
+  const picked = (id: string) => (wanted?.clipIds.includes(id) || again.has(id) ? warnings : errors);
   for (const id of sourceIds) {
     const r = byId.get(id);
     const tag = id.slice(0, 8);
@@ -478,6 +490,10 @@ export async function checkCloudHandIn(db: AutoEditDb, input: CloudEditInput, li
   const report = checkCloudEdit({ template, videoType, edl }, durations, { asked: redoId !== null || wanted !== null });
   errors.push(...report.errors);
   warnings.push(...report.warnings);
+
+  // A new try isn't held against its own earlier versions: those never went out.
+  const repeat = remakeProblem(edl, tries.flatMap((t) => (t.edl && !family?.media.includes(t.mediaId) ? [t.edl] : [])));
+  if (repeat) errors.push(repeat);
 
   // The words: voice.md and the location boundary, on the caption, the title and everything on screen.
   if (caption) for (const m of lint(caption, "caption")) errors.push(`Caption: ${m}.`);
@@ -509,11 +525,11 @@ export async function checkCloudHandIn(db: AutoEditDb, input: CloudEditInput, li
     if (misfit) errors.push(misfit);
   }
   if (errors.length) return { ok: false, errors: [...new Set(errors)] };
-  return { ok: true, edit: { template, videoType, edl, sourceIds, caption: caption!, title: title!, note, redoId, askId: ask?.id ?? null, variantOf, fixOf, bench: parseBench(input.bench), durationS: outputDuration(edl) }, warnings };
+  return { ok: true, edit: { template, videoType, edl, sourceIds, caption: caption!, title: title!, note, redoId, askId: ask?.id ?? null, variantOf, fixOf, bench: parseBench(input.bench), remakeOf, durationS: outputDuration(edl) }, warnings };
 }
 
 /** Records a checked edit against its open upload ('running' until the worker files the video in Review). */
-const benchRow = (e: CheckedCloudEdit) => (e.bench ? JSON.stringify({ bench: e.bench }) : null);
+const infoRow = (e: CheckedCloudEdit) => (e.bench || e.remakeOf ? JSON.stringify({ ...(e.bench ? { bench: e.bench } : {}), ...(e.remakeOf ? { remakeOf: e.remakeOf } : {}) }) : null);
 
 export async function openCloudEdit(db: AutoEditDb, e: CheckedCloudEdit, uploadId: string): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
   if (!e.redoId) {
@@ -530,7 +546,7 @@ export async function openCloudEdit(db: AutoEditDb, e: CheckedCloudEdit, uploadI
     const ins = await db.query(
       `insert into auto_edits (video_type, source_ids, style, seed, status, origin, started_at, template, edl, caption, title, note, upload_id, template_options, replaces, template_info)
        values ($1, $2::uuid[], '{}'::jsonb, 1, 'running', '${CLOUD_ORIGIN}', now(), $3, $4::jsonb, $5, $6, $7, $8, coalesce($9::jsonb, (select template_options from auto_edits where id = $10::uuid)), $10::uuid, $11::jsonb) returning id`,
-      [e.videoType, e.sourceIds, e.template, JSON.stringify(e.edl), e.caption, e.title, e.note, uploadId, options, e.fixOf, benchRow(e)],
+      [e.videoType, e.sourceIds, e.template, JSON.stringify(e.edl), e.caption, e.title, e.note, uploadId, options, e.fixOf, infoRow(e)],
     );
     const id = String(ins.rows[0].id);
     await workDone(db, { id: e.askId ?? "own", editId: id, askId: e.askId, style: e.template });
@@ -539,7 +555,7 @@ export async function openCloudEdit(db: AutoEditDb, e: CheckedCloudEdit, uploadI
   const upd = await db.query(
     `update auto_edits a set status = 'running', started_at = now(), finished_at = null, error = null, video_type = $2, source_ids = $3::uuid[], template = $4, edl = $5::jsonb, caption = $6, title = $7, note = $8, upload_id = $9, template_info = $10::jsonb
       where a.id = $1 and ${REDO_OPEN_SQL} returning a.id`,
-    [e.redoId, e.videoType, e.sourceIds, e.template, JSON.stringify(e.edl), e.caption, e.title, e.note, uploadId, benchRow(e)],
+    [e.redoId, e.videoType, e.sourceIds, e.template, JSON.stringify(e.edl), e.caption, e.title, e.note, uploadId, infoRow(e)],
   );
   if (upd.rows[0]) await workDone(db, { id: e.redoId, editId: e.redoId, askId: null, style: e.template });
   return upd.rows[0] ? { ok: true, id: String(upd.rows[0].id) } : { ok: false, error: "That redo isn't waiting any more." };

@@ -6,7 +6,7 @@
  * draft batch), the duplicate-clip guard, `ingest_key` + on conflict do nothing, an 'add' event per item.
  * No delete statement in this file.
  */
-import { captionGroupForClip, composeTemplateCaption, hashtagSetsOf, localDate, localClock12, VIDEO_REPEAT, type Platform } from "@autopilot/core";
+import { captionGroupForClip, composeTemplateCaption, hashtagSetsOf, localDate, localClock12, relationOn, VIDEO_REPEAT, type Platform } from "@autopilot/core";
 import { CLIP_LOCKED_MESSAGE, isClipLockedError, loadVideoIndex, recentVideoUse, SCHEDULABLE_SQL } from "@autopilot/db";
 import type { Pool } from "pg";
 import { mediaLabel } from "../batches/pg-store.js";
@@ -104,7 +104,11 @@ export async function planAddToCalendar(db: Db, o: { mediaIds: readonly string[]
       // Duplicate guard v2 (F26 A): the same video (lineage / fingerprint / name) on this platform within 90 days, in the
       // calendar or earlier in this same selection (a re-upload picked next to its original).
       const use = await recentVideoUse(db as Pool, { mediaId: id, platform, at, now: o.now, index: videoIndex });
-      const twin = plan.lines.some((l) => l.platform === platform && use.family.get(l.mediaId)?.relation === "same" && Math.abs(Date.parse(l.scheduledFor) - Date.parse(at)) <= VIDEO_REPEAT.blockDays * 86_400_000);
+      const same = (other: string) => {
+        const r = use.family.get(other);
+        return !!r && relationOn(platform, r) === "same";
+      };
+      const twin = plan.lines.some((l) => l.platform === platform && same(l.mediaId) && Math.abs(Date.parse(l.scheduledFor) - Date.parse(at)) <= VIDEO_REPEAT.blockDays * 86_400_000);
       if (use.level === "block" || twin) {
         picker.release(platform, at);
         plan.skipped.push({ mediaId: id, label: clip.label, platform, reason: "duplicate" });

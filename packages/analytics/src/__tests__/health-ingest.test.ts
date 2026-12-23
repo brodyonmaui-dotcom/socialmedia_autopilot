@@ -47,7 +47,7 @@ describe("orderForIngest", () => {
     const now = at(200);
     const posts = [
       pub({ batchItemId: "notdue", postedAt: at(190).toISOString() }), // 10 h old
-      pub({ batchItemId: "captured", postedAt: at(150).toISOString(), capturedAges: [24] }), // 50 h, 24 done
+      pub({ batchItemId: "captured", postedAt: at(150).toISOString(), capturedAges: [24, 48] }), // 50 h, both done
       pub({ batchItemId: "young", postedAt: at(170).toISOString() }), // due 24 at h194
       pub({ batchItemId: "old", postedAt: at(0).toISOString() }), // due 168 at h168
       pub({ batchItemId: "mid", postedAt: at(100).toISOString() }), // due 72 at h172

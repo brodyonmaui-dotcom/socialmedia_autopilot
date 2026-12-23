@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { localClock12, type Platform } from "@autopilot/core";
 import { AppFrame } from "../../../components/AppFrame.js";
+import { InstagramPosts, parsePostsTab } from "../../../components/platforms/InstagramPosts.js";
 import { CatchupCard } from "../../../components/platforms/CatchupCard.js";
 import { SnapchatShare } from "../../../components/platforms/SnapchatShare.js";
 import {
@@ -309,7 +310,7 @@ export default async function PlatformPage({ params, searchParams }: { params: P
         ) : null}
         <Tiles d={d} />
         <div className="mt-3 grid grid-cols-1 gap-3 lg:mt-4 lg:grid-cols-12 lg:gap-4">
-          <UpcomingCard d={d} className="lg:col-span-8" />
+          {platform === "instagram" ? <InstagramPosts tab={parsePostsTab(sp.posts)} upcoming={d.upcoming} now={now} today={d.today} timeZone={d.timeZone} className="lg:col-span-8" /> : <UpcomingCard d={d} className="lg:col-span-8" />}
           <StatusCard d={d} className="lg:col-span-4" />
         </div>
         {reach ? <ReachCard rows={reach.rows} anyReported={reach.anyReported} timeZone={d.timeZone} /> : null}

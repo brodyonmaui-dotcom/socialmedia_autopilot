@@ -108,6 +108,8 @@ export function createInstagramAdapter(cfg: InstagramAdapterConfig): PlatformAda
           const e = trial.body.error;
           const refused = e?.code === IG_TRIAL_REFUSED.code || e?.error_subcode === IG_TRIAL_REFUSED.error_subcode;
           if (!refused) throw new PlatformRequestError("instagram", trial.status, trial.body, `instagram container rejected: ${e?.message ?? JSON.stringify(trial.body)} (code ${e?.code}/${e?.error_subcode})`);
+          // Nothing was made or posted. Trying again gives the same answer, so it ends here and he hears why.
+          if (post.trial.only) throw new NonRetryableError("Instagram doesn't allow trial reels on this account right now. Nothing was posted: this one only goes out as a trial reel.");
           trialFellBack = true; // decided fallback: plain reel + flag; the daily re-probe handles eligibility
         }
       }

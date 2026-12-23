@@ -25,10 +25,15 @@ export function normalizeMetrics(raw: unknown): Metrics {
   };
 }
 
+/** batch_items.trial of a published Instagram post: did it go out as a trial reel? `fellBack` = refused, went out as a regular one. */
+export function wasTrial(trial: unknown): boolean {
+  const t = (trial ?? {}) as Record<string, unknown>;
+  return !!(t.graduationStrategy ?? t.graduation_strategy ?? t.sharedAt) && t.fellBack !== true && t.regular !== true;
+}
+
 /**
  * Published posts with their latest snapshot. Trial status comes from batch_items.trial:
- * a trial counts only if it published as one (`fellBack` not true) — how the outbox records the
- * plain-reel fallback is an assumption to confirm when IG publishing lands (needsAttention).
+ * see wasTrial.
  */
 export async function loadPostRecords(pool: QueryPool, since: Date): Promise<PostRecord[]> {
   const { rows } = await pool.query(
@@ -44,7 +49,7 @@ export async function loadPostRecords(pool: QueryPool, since: Date): Promise<Pos
     [since.toISOString()],
   );
   return rows.map((r): PostRecord => {
-    const trial = (r.trial ?? null) as { fellBack?: boolean; sharedAt?: string } | null;
+    const trial = (r.trial ?? null) as { fellBack?: boolean; regular?: boolean; sharedAt?: string; graduationStrategy?: string; graduation_strategy?: string } | null;
     return {
       batchItemId: r.id,
       mediaId: r.media_id ?? undefined,
@@ -53,7 +58,7 @@ export async function loadPostRecords(pool: QueryPool, since: Date): Promise<Pos
       caption: r.caption ?? "",
       durationS: num(r.duration_s),
       postedAt: iso(r.scheduled_for)!,
-      isTrial: r.platform === "instagram" && trial !== null && trial.fellBack !== true,
+      isTrial: r.platform === "instagram" && wasTrial(trial),
       trialSharedAt: trial?.sharedAt ?? null,
       metrics: r.metrics ? normalizeMetrics(r.metrics) : { ...EMPTY_METRICS },
       capturedAt: iso(r.captured_at),

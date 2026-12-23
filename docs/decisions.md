@@ -40,6 +40,7 @@ Costs are monthly USD, checked 2026-11-09 (see the verification log in `research
 ## 5. Trial reels — rec: MANUAL default, SS_PERFORMANCE as a per-post opt-in
 - **MANUAL** keeps your loop: the report recommends, you approve, then you tap "share" in the IG app from the dashboard checklist. Default to it for the first ~4 weeks, so the report can learn what a "good trial" looks like for your account.
 - **SS_PERFORMANCE** is better for evergreen or low-stakes posts, A/B hook variants, and weeks when you'll be busy (exams). It removes the in-app tap, and every post is already batch-approved, so there's no safety cost. The cost is that Instagram's graduation threshold is opaque and you lose the learning signal from deciding yourself.
+- 2026-12-23: he chooses trial or regular per video in Review (Settings is the default). A **remake** of a posted reel goes out as a trial or not at all: it never falls back to a regular reel. Taking a trial down stays a tap in the Instagram app; deleting through the API needs `instagram_manage_contents`, which the token doesn't have.
 - Plan **3 trials + 1 regular reel a day**, so followers' feeds still get fed while the account is young. If the account isn't trial-eligible, posts fall back to regular reels and get flagged.
 
 ## 6. (New) Instagram login — rec: Facebook Login for Business (one app)

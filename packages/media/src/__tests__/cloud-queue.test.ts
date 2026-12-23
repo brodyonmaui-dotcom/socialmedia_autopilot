@@ -56,7 +56,7 @@ describe("Claude's list: when", () => {
   it("reads whatever is stored without falling over", () => {
     expect(asQueue(null)).toEqual(q());
     expect(asQueue({ asks: [null, { id: "x", style: "beats", clipIds: ["no"], editIds: null }], work: [{ id: "a", stage: "?" }], took: [{ style: "gym-edit", s: -1 }] }).asks).toEqual([
-      { id: "x", at: "", style: null, words: "", clipIds: [], part: null, first: false, editIds: [], cant: null, gone: false },
+      { id: "x", at: "", style: null, words: "", clipIds: [], part: null, remake: null, first: false, editIds: [], cant: null, gone: false },
     ]);
   });
 });

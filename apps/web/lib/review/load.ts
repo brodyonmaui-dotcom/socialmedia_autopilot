@@ -8,6 +8,7 @@ import { lintText } from "@autopilot/research";
 import type { Pool } from "pg";
 import { createSlotPicker } from "../calendar/next-slot.js";
 import { whenText } from "../library/add-to-calendar.js";
+import { getIgTrialReels, type IgTrialView } from "../settings/ig-trial.js";
 import { clipName, type ClaudeList } from "./asks.js";
 import { loadClaudeList } from "./claude-list.js";
 import { judgeChip, REVIEW_PLATFORMS, type ReviewPlatform } from "./view.js";
@@ -52,6 +53,8 @@ export interface ReviewData {
   moments: MomentCard[];
   /** Waiting for the creator. */
   cards: ReviewCard[];
+  /** Instagram trial reels: on in Settings, and allowed? */
+  trial: IgTrialView;
   /** Edits being made plus the last day's failures. */
   jobs: AutoEditJob[];
 }
@@ -70,12 +73,13 @@ export function judgeCaption(caption: string, env: NodeJS.ProcessEnv = process.e
 }
 
 export async function loadReview(pool: Pool, now: Date, timeZone: string): Promise<ReviewData> {
-  const [items, jobs, moments, queue, recent] = await Promise.all([
+  const [items, jobs, moments, queue, recent, trial] = await Promise.all([
     listReviewItems(pool, { limit: 200, order: "footage" }),
     listAutoEditJobs(pool, { failedSinceHours: 24 }),
     openMoments(pool),
     getCloudQueue(pool),
     pool.query(`select distinct caption from batch_items where platform = 'instagram' and caption <> '' and created_at >= $1::timestamptz`, [new Date(now.getTime() - CAPTION_REPEAT_DAYS * 86_400_000).toISOString()]),
+    getIgTrialReels(pool),
   ]);
   const used = new Set<string>((recent.rows as Array<{ caption: string }>).map((r) => r.caption));
   const todo = items.filter((i) => !i.redo);
@@ -100,6 +104,7 @@ export async function loadReview(pool: Pool, now: Date, timeZone: string): Promi
     list: await loadClaudeList(pool, now, timeZone, items),
     moments: moments.map((m) => ({ id: m.id, mediaId: m.mediaId, title: m.title, why: m.why, said: m.said, inS: m.inS, outS: m.outS, span: `${at(m.inS)} to ${at(m.outS)}`, clip: clipName(m.clipName), clipUrl: `/app/media/clip/${encodeURIComponent(m.mediaId)}`, hasPoster: m.hasPoster })),
     cards,
+    trial,
     jobs,
   };
 }

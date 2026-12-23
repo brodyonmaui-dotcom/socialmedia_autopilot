@@ -11,6 +11,7 @@ import { requireSession } from "../../lib/auth/require.js";
 import { creatorZone } from "../../lib/calendar/load.js";
 import { getPool } from "../../lib/db.js";
 import { serverPushKey } from "../../lib/push/status.js";
+import { trialAllowed, trialNote } from "../../lib/settings/ig-trial.js";
 import { loadReview } from "../../lib/review/load.js";
 
 export const dynamic = "force-dynamic";
@@ -85,7 +86,7 @@ export default async function ReviewPage({ searchParams }: { searchParams: Searc
             <ul aria-label="Edits to review" className="flex flex-col gap-3 lg:gap-4">
               {data.cards.map((c, i) => (
                 <li key={c.item.mediaId}>
-                  <ReviewCardView card={c} first={i === 0} />
+                  <ReviewCardView card={c} first={i === 0} trial={{ on: data.trial.on, note: trialAllowed(data.trial) ? null : trialNote(data.trial) }} />
                 </li>
               ))}
             </ul>

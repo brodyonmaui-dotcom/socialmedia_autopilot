@@ -47,7 +47,11 @@ export interface OutboxPost {
   /** TikTok and Instagram: chosen cover frame in seconds (Studio/auto-edit coverS), when known. */
   coverS?: number;
   /** Instagram only: post as a trial reel (decisions.md §5). Absent = plain reel. */
-  trial?: { graduationStrategy: "MANUAL" | "SS_PERFORMANCE" };
+  trial?: {
+    graduationStrategy: "MANUAL" | "SS_PERFORMANCE";
+    /** Refused = not posted at all, instead of going out as a regular reel (a remake: his followers would see the same clip again). */
+    only?: boolean;
+  };
 }
 
 export interface PublishResult {

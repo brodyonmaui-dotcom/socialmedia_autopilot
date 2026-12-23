@@ -28,13 +28,20 @@ export async function approveAndSchedule(
   pool: Pool,
   o: { mediaIds: readonly string[]; platforms: readonly Platform[]; overrides: Readonly<Record<string, ClipText>>; now: Date; timeZone: string; sessionId: string; approve: boolean;
     /** Media whose TikTok post goes to the TikTok inbox as a draft (the creator adds a sound in the app): auto edits whose style music is "in-app". */
-    tiktokInbox?: readonly string[] },
+    tiktokInbox?: readonly string[];
+    /** Instagram: his choice in Review. "only" = a new try of a posted reel: as a trial reel or not at all. Left out = what Settings says. */
+    instagramAs?: "trial" | "only" | "regular" },
 ): Promise<ScheduleResult> {
   const added = await addToCalendar(pool, { mediaIds: o.mediaIds, platforms: o.platforms, now: o.now, timeZone: o.timeZone, sessionId: o.sessionId, overrides: o.overrides });
   // In-app music: the TikTok item is flagged before it can be approved, so the outbox sends it as a draft (trial.tiktokDraft, same flag the catch-up uses).
   const inbox = new Set(o.tiktokInbox ?? []);
   const flag = added.created.filter((c) => c.platform === "tiktok" && inbox.has(c.mediaId)).map((c) => c.itemId);
   if (flag.length > 0) await pool.query(`update batch_items set trial = '{"tiktokDraft": true}'::jsonb where id = any($1::uuid[]) and status = 'draft'`, [flag]);
+  if (o.instagramAs) {
+    const ig = added.created.filter((c) => c.platform === "instagram").map((c) => c.itemId);
+    const trial = o.instagramAs === "regular" ? { regular: true } : { graduationStrategy: "MANUAL", ...(o.instagramAs === "only" ? { only: true } : {}) };
+    if (ig.length) await pool.query(`update batch_items set trial = $2::jsonb where id = any($1::uuid[]) and status = 'draft'`, [ig, JSON.stringify(trial)]);
+  }
   const result: ScheduleResult = { scheduled: 0, stayed: [], skipped: added.skipped.length, skippedWhy: [...new Set(added.skipped.map(skipText))] };
   if (!o.approve || added.created.length === 0) return result;
   const byBatch = new Map<string, string[]>();

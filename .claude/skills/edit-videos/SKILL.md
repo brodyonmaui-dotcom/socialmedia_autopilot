@@ -31,6 +31,14 @@ He watches a list in Review: what's next, how far it is, when it's ready. Work i
 5. One request, one video, unless he asks for more.
 6. It can't be made well? Don't hand in something weak: `editor cant <request id> "Only two training days are filmed so far. A split needs at least three."` One or two plain sentences: what's missing and what to film. He reads them.
 
+## A new try of a posted reel
+A request that says A NEW TRY: he looked at the numbers of a reel and wants another go with the same clips. It goes out as a trial reel, to people who don't follow him.
+1. `editor plan <request id> <name>` starts from the version he posted. `state` shows its caption, its cuts and how it did.
+2. His words and taps first. Where he left it open, let the numbers choose: many gone in 3 seconds = another opening (the hardest rep, the face, the moment it goes wrong). Watched long but few views = another song and other words. Never guess at a reason in `note`; say what you changed.
+3. At least two of these must differ from **every** earlier try, or the app refuses it: the opening (a second or more away), the song, the words on screen, the footage (half of it other seconds). Aim for the footage: Instagram looks at the picture. Is there an unused part of the take, or another clip of the same session? Take it, and say so in `note`.
+4. A new caption and title. His style stays: a new try is not a new format.
+5. Nothing left in the footage that would be really different? `editor cant` and say what to film.
+
 ## Each edit
 1. **Find.** `pnpm -s editor clips --new` first: what nobody has looked at. Then `editor clips --days 60` for the rest. It ends in THERE ARE MORE? Go on with `--skip` before you decide there's nothing good. A line that ends in `| words` was looked at before: trust it and spend your time on the clips without one. Same day + close times = one session. `untyped` and `ready` clips count: look and decide what they are. `shown` = parts already used. A `-fixed` name is a copy of the same clip: use one of the two.
 2. **Look.** `editor get <ids>`, then `editor look <id>` for the overview and `editor look <id> --from a --to b --every 0.2` around every cut. Open the pictures. Check every frame for places (style guide, "Never"). Talking: `editor hear <id>` gives words with times, and `--from`/`--to` a part of it.

@@ -81,7 +81,8 @@ export function judgeChip(caption: string, issues: ReadonlyArray<{ severity: "er
 }
 
 /** Parses the textarea / hidden fields of the approve form. Pure. */
-export function parseApproveInput(fd: { get(k: string): unknown; getAll(k: string): unknown[] }): { mediaId: string; platforms: ReviewPlatform[]; caption: string; title: string } {
+export function parseApproveInput(fd: { get(k: string): unknown; getAll(k: string): unknown[] }): { mediaId: string; platforms: ReviewPlatform[]; caption: string; title: string; trial: boolean | null } {
+  const trial = fd.get("trial");
   const ok = new Set<string>(REVIEW_PLATFORMS.map((p) => p.id));
   const platforms = [...new Set(fd.getAll("platform").map(String).filter((p) => ok.has(p)))] as ReviewPlatform[];
   return {
@@ -89,6 +90,7 @@ export function parseApproveInput(fd: { get(k: string): unknown; getAll(k: strin
     platforms,
     caption: String(fd.get("caption") ?? "").slice(0, 2200),
     title: String(fd.get("title") ?? "").slice(0, 100),
+    trial: trial === "on" ? true : trial === "off" ? false : null,
   };
 }
 

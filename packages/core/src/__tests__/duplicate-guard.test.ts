@@ -3,6 +3,7 @@ import {
   buildVideoIndex,
   classifyVideoUse,
   editSecondsOf,
+  relationOn,
   shortDay,
   videoFamily,
   videoRelation,
@@ -126,6 +127,19 @@ describe("same video: lineage, fingerprint, name", () => {
   it("a lineage cycle (bad data) can't loop", () => {
     const loop = buildVideoIndex([row("a", { derivedFrom: "b" }), row("b", { derivedFrom: "a" })]);
     expect(videoRelation(loop, "a", "b")?.relation).toBe("same");
+  });
+});
+
+describe("a new try of a posted reel", () => {
+  const v = (id: string, over: Partial<VideoIdentity> = {}): VideoIdentity => ({ id, derivedFrom: "take", fingerprint: null, sourcePath: null, durationS: 10, newEdits: true, cuts: [{ mediaId: "take", inS: 2, outS: 12 }], ...over });
+  const ix = buildVideoIndex([v("first"), v("second", { remakeOf: "first" }), v("third", { remakeOf: "second", cuts: [{ mediaId: "take", inS: 40, outS: 50 }] }), v("twin")]);
+
+  it("may go out on Instagram soon after the first; elsewhere the same footage is still the same video", () => {
+    const m = videoRelation(ix, "first", "second")!;
+    expect(m).toEqual({ relation: "derived", why: "remake", elsewhere: "same" });
+    expect(["instagram", "tiktok", "youtube"].map((p) => relationOn(p as never, m))).toEqual(["derived", "same", "same"]);
+    expect(videoRelation(ix, "third", "first")).toMatchObject({ why: "remake", elsewhere: "derived" }); // a try of a try, other seconds
+    expect(videoRelation(ix, "first", "twin")).toMatchObject({ relation: "same", why: "lineage" }); // not a remake: blocked as before
   });
 });
 

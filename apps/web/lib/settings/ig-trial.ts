@@ -11,6 +11,23 @@ export interface IgTrialView {
   min: number;
 }
 
+/** Instagram gives trial reels to creator accounts from 200 followers. Not known yet = let Instagram decide. */
+export const trialAllowed = (v: IgTrialView): boolean => v.followers === null || v.followers >= v.min;
+export const trialNote = (v: IgTrialView): string => `Instagram allows trial reels from ${v.min} followers, and you have ${v.followers}.`;
+
+/** One line on where trial reels stand. */
+export function trialStatus(v: IgTrialView): string {
+  if (!trialAllowed(v)) return trialNote(v);
+  return v.on ? "Trial reels are on: new reels go only to people who don't follow you." : "Trial reels are off in Settings. You can still choose one per video in Review.";
+}
+
+/** Of these posts that haven't gone out: the ones that will be trial reels. */
+export async function plannedTrials(pool: Pool, v: IgTrialView, itemIds: readonly string[]): Promise<Set<string>> {
+  if (!trialAllowed(v) || !itemIds.length) return new Set();
+  const { rows } = await pool.query(`select id, trial from batch_items where id = any($1::uuid[])`, [itemIds]);
+  return new Set((rows as Array<{ id: string; trial: Record<string, unknown> | null }>).filter((r) => (r.trial === null ? v.on && v.followers !== null : !!r.trial.graduationStrategy)).map((r) => r.id));
+}
+
 export async function getIgTrialReels(pool: Pool): Promise<IgTrialView> {
   const on = (await getSetting<unknown>(pool, IG_TRIAL_REELS_KEY)) === true;
   const m = await getSetting<unknown>(pool, TRIAL_REELS_MIN_FOLLOWERS_KEY);

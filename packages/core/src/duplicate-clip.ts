@@ -12,6 +12,9 @@ import { fingerprintsMatch, parseFingerprint, type Fingerprint } from "./video-f
  * A reel/Studio/auto-edit output with ≥ 3 s of new edits (text, a different trim, a new sound) relates to its source as
  * "derived": warn only ("Uses footage you posted on …"); on Instagram also flagged as not fit for a trial reel.
  *
+ * A remake ("make this trial again, differently") is "derived" of every earlier try on Instagram: handing it in already
+ * checked that it really differs (packages/media cloud-remake.ts). On the other platforms the usual rules decide.
+ *
  * Two auto edits of one take are "derived" too, unless at least half of the shorter one is footage the other shows.
  *
  * Rule (same platform): a same-video item scheduled or published within 90 days of this one → block; older → warn.
@@ -23,7 +26,14 @@ export const VIDEO_REPEAT = { blockDays: 90, nameDurationS: 0.5, newEditS: 3 } a
 const DAY_MS = 86_400_000;
 
 export type VideoRelation = "same" | "derived";
-export type VideoMatchWhy = "same-clip" | "lineage" | "fingerprint" | "name";
+export type VideoMatchWhy = "same-clip" | "lineage" | "fingerprint" | "name" | "remake";
+
+export interface VideoMatch {
+  relation: VideoRelation;
+  why: VideoMatchWhy;
+  /** why "remake": what the two are to each other by the usual rules, which is what counts anywhere but on Instagram. */
+  elsewhere?: VideoRelation;
+}
 
 /** One media row as the guard sees it. */
 export interface VideoIdentity {
@@ -36,6 +46,8 @@ export interface VideoIdentity {
   durationS: number | null;
   /** This row is an edit output (reel / Studio / auto edit) with ≥ 3 s of new edits over its parents. */
   newEdits: boolean;
+  /** The posted video this one is a remake of. */
+  remakeOf?: string | null;
   /** Auto edits (the app's and Claude's): the source seconds on screen, so two edits of one take can be told apart. */
   cuts?: ReadonlyArray<{ mediaId: string; inS: number; outS: number }>;
 }
@@ -90,7 +102,7 @@ export function buildVideoIndex(rows: readonly VideoIdentity[]): VideoIndex {
   };
   for (const r of rows) {
     if (!up.has(r.id)) up.set(r.id, r.id);
-    for (const p of [...(r.derivedFrom ? [r.derivedFrom] : []), ...(r.parents ?? [])]) {
+    for (const p of [...(r.derivedFrom ? [r.derivedFrom] : []), ...(r.remakeOf ? [r.remakeOf] : []), ...(r.parents ?? [])]) {
       if (!byId.has(p)) continue;
       if (!up.has(p)) up.set(p, p);
       const a = find(r.id);
@@ -141,9 +153,26 @@ function sameFootage(a: VideoIdentity["cuts"], b: VideoIdentity["cuts"]): boolea
   return shared >= Math.min(total(a), total(b)) / 2;
 }
 
+/** The first try of a clip that was made again: every remake leads back to it. */
+function firstTry(ix: VideoIndex, id: string): string {
+  const seen = new Set<string>();
+  let at = id;
+  for (let up = ix.byId.get(at)?.remakeOf; up && !seen.has(at); up = ix.byId.get(at)?.remakeOf) {
+    seen.add(at);
+    at = up;
+  }
+  return at;
+}
+
 /** How `a` relates to `b`, or null when they are different videos. Symmetric. */
-export function videoRelation(ix: VideoIndex, a: string, b: string): { relation: VideoRelation; why: VideoMatchWhy } | null {
+export function videoRelation(ix: VideoIndex, a: string, b: string): VideoMatch | null {
   if (a === b) return { relation: "same", why: "same-clip" };
+  const usual = usualRelation(ix, a, b);
+  const tries = (ix.byId.get(a)?.remakeOf || ix.byId.get(b)?.remakeOf) && firstTry(ix, a) === firstTry(ix, b);
+  return tries ? { relation: "derived", why: "remake", elsewhere: usual?.relation ?? "derived" } : usual;
+}
+
+function usualRelation(ix: VideoIndex, a: string, b: string): VideoMatch | null {
   const aa = ancestors(ix, a);
   const ab = ancestors(ix, b);
   let lineage: VideoRelation | null = null;
@@ -172,8 +201,8 @@ export function videoRelation(ix: VideoIndex, a: string, b: string): { relation:
 }
 
 /** Every media row that is the same video as `id`, or derived footage of it (self included as "same"). */
-export function videoFamily(ix: VideoIndex, id: string): Map<string, { relation: VideoRelation; why: VideoMatchWhy }> {
-  const out = new Map<string, { relation: VideoRelation; why: VideoMatchWhy }>([[id, { relation: "same", why: "same-clip" }]]);
+export function videoFamily(ix: VideoIndex, id: string): Map<string, VideoMatch> {
+  const out = new Map<string, VideoMatch>([[id, { relation: "same", why: "same-clip" }]]);
   const cand = new Set<string>();
   // Lineage: only rows of the same lineage component can share an ancestor.
   for (const other of ix.group.get(id) ?? []) cand.add(other);
@@ -292,6 +321,9 @@ export interface VideoUse {
   trialIneligible: boolean;
 }
 
+/** Trying a clip again is for Instagram trial reels only: anywhere else a remake is judged like any other edit. */
+export const relationOn = (platform: Platform, r: VideoMatch): VideoRelation => (platform === "instagram" ? r.relation : (r.elsewhere ?? r.relation));
+
 const WENT_OUT = new Set(["published", "publishing", "unknown"]);
 const ms = (iso: string | null | undefined): number => (iso == null ? NaN : new Date(iso).getTime());
 
@@ -309,7 +341,7 @@ export function useStatus(s: Pick<ClipSibling, "status" | "alreadyPosted">): { w
 export function classifyVideoUse(
   target: ClipTarget,
   siblings: readonly ClipSibling[],
-  relationOf: (mediaId: string) => { relation: VideoRelation; why: VideoMatchWhy } | null,
+  relationOf: (mediaId: string) => VideoMatch | null,
   now: Date,
   opts: { wentOutOnly?: boolean } = {},
 ): VideoUse {
@@ -324,8 +356,9 @@ export function classifyVideoUse(
     const at = s.status === "published" ? s.publishedAt ?? s.scheduledFor : s.scheduledFor;
     const t = ms(at);
     const near = Number.isFinite(t) && Math.abs(t - ref) <= VIDEO_REPEAT.blockDays * DAY_MS;
-    const level: VideoUseLevel = rel.relation === "same" && near ? "block" : "warn";
-    hits.push({ ...s, level, relation: rel.relation, why: rel.why, wentOut: st.wentOut, at: Number.isFinite(t) ? new Date(t).toISOString() : null });
+    const relation = relationOn(target.platform, rel);
+    const level: VideoUseLevel = relation === "same" && near ? "block" : "warn";
+    hits.push({ ...s, level, relation, why: rel.why, wentOut: st.wentOut, at: Number.isFinite(t) ? new Date(t).toISOString() : null });
   }
   const dist = (h: VideoUseHit) => (h.at ? Math.abs(ms(h.at) - ref) : Infinity);
   hits.sort((a, b) => (a.level === b.level ? 0 : a.level === "block" ? -1 : 1) || Number(b.wentOut) - Number(a.wentOut) || dist(a) - dist(b) || a.id.localeCompare(b.id));
@@ -334,7 +367,7 @@ export function classifyVideoUse(
     level: hit?.level ?? null,
     hit,
     hits,
-    trialIneligible: target.platform === "instagram" && hits.some((h) => h.relation === "derived"),
+    trialIneligible: target.platform === "instagram" && hits.some((h) => h.relation === "derived" && h.why !== "remake"),
   };
 }
 
@@ -359,6 +392,7 @@ export function videoUseMessage(use: Pick<VideoUse, "hit" | "trialIneligible">, 
   const p = PLATFORM_WORD[h.platform];
   const day = h.at ? shortDay(h.at, timeZone) : null;
   const trial = use.trialIneligible && h.platform === "instagram" ? " · not as a trial reel (trials need new content)" : "";
+  if (h.why === "remake" && h.relation === "derived") return h.wentOut ? `A new try of a video you posted on ${p}${day ? ` on ${day}` : ""}` : `Another try of this video is already planned for ${p}${day ? ` on ${day}` : ""}`;
   if (h.relation === "derived") {
     return h.wentOut ? `Uses footage you posted on ${p}${day ? ` on ${day}` : ""}${trial}` : `Uses footage already planned for ${p}${day ? ` on ${day}` : ""}${trial}`;
   }
