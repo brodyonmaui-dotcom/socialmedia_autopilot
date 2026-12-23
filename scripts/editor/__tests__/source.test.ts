@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { Hide } from "../../../packages/media/src/index.js";
 import { cropFilter, cutPiece, localSource, parseInfo, pictureFilter, pool, remoteSource, sceneTimes, sh, sourceInfo } from "../source.js";
 import { captionWords, formatWords, phrases, type Words } from "../speech.js";
 
@@ -70,6 +71,30 @@ describe.skipIf(!HAS_FFMPEG)("cutting a piece (real ffmpeg)", () => {
     expect(got.durationS).toBeGreaterThanOrEqual(1.5);
     expect(got.hasAudio).toBe(true);
     expect(await cut(0)).toBe(l);
+  });
+  it("hides a sign: painted over it takes the wall's colour, blurred it can't be read, zoomed past it's gone", async () => {
+    const f = join(dir, "sign.mp4");
+    // A blue wall with a sign of thin white stripes at the top left (10 to 30 % across, 10 to 20 % down).
+    execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=blue:s=360x640:r=30:d=2", "-vf", "drawgrid=x=36:y=64:w=8:h=8:t=2:c=white:enable=1,drawbox=x=0:y=0:w=360:h=64:c=blue:t=fill,drawbox=x=0:y=128:w=360:h=512:c=blue:t=fill,drawbox=x=0:y=0:w=36:h=640:c=blue:t=fill,drawbox=x=108:y=0:w=252:h=640:c=blue:t=fill", "-c:v", "libx264", "-pix_fmt", "yuv420p", f]);
+    const src = localSource(f);
+    const i = await sourceInfo(src);
+    // How much the brightness jumps from one pixel to the next inside a region.
+    const edges = (file: string, crop: string) => {
+      const b = execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-i", file, "-frames:v", "1", "-vf", crop, "-f", "rawvideo", "-pix_fmt", "gray", "-"]);
+      let n = 0;
+      for (let k = 1; k < b.length; k++) n += Math.abs(b[k]! - b[k - 1]!);
+      return n / b.length;
+    };
+    const made = async (hide: Hide) => cutPiece(src, i, { id: "signsign", inS: 0, outS: 1, filter: pictureFilter(i, { peak: 1, hide }), dir });
+    const sign = "crop=72:64:36:64";
+    expect(edges(f, sign)).toBeGreaterThan(20);
+    expect(edges(await made({ paint: [[0.08, 0.08, 0.24, 0.14]] }), sign)).toBeLessThan(2);
+    expect(edges(await made({ blur: [[0.08, 0.08, 0.24, 0.14], [0.5, 0.5, 0.1, 0.1]] }), sign)).toBeLessThan(3);
+    const closer = await made({ zoom: [0.32, 0.22, 0.65] });
+    expect(edges(closer, "null")).toBeLessThan(1);
+    expect(await sourceInfo(localSource(closer))).toMatchObject({ width: 234, height: 416 });
+    // Right at the edge of the picture there's nothing to fill in from on one side: it still renders.
+    await made({ paint: [[0, 0, 0.3, 0.2]], zoom: [0, 0, 1] });
   });
   it("an HDR clip comes out as a normal picture", async () => {
     const src = localSource(join(dir, "hdr.mp4"));

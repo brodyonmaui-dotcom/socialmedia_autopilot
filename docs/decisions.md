@@ -130,3 +130,6 @@ Measured first, then changed what the numbers pointed at.
 - **No loading screens.** They answered a tap 100 ms sooner than the page and broke updating after an action; the thin bar does the first without the second.
 - **The next limits, in this order:** his own time to approve; storage (raw takes and replaced renders are never deleted; at 5 GB a day the $20 a month, with the server and domain in it, are passed after about five months); recordings over 12 GB, which 1080p at 30 frames avoids. A bigger server is not among them.
 - **From similar apps** only two things were worth taking: the cover he saw in Review now goes to Instagram too, and the editor sees how many were gone within 3 seconds and how long people watched. Left out: templates market, virality scores, avatars, team seats, link pages, more networks.
+- **The gym look takes colour out as hard as it darkens.** In a bright gym the old one turned his skin dark red.
+- **A joke in two parts** ("same … 2 minutes later:") may bring its second line exactly at the cut, when he asked for it.
+- **A sign or screen in a clip he asked for is hidden in the plan** (`hide`: zoom past, blur or paint over) and kept with the edit, so a later change doesn't bring it back. For a camera that stands still. Claude's own ideas still use clips without any.

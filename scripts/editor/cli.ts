@@ -20,7 +20,7 @@ import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { checkCloudEdit, CLOUD_FORMATS, edlLoudnessArgs, GYM_SOUND, hashtagProblem, isCloudTemplate, isCloudVideoType, mixVolumes, outputDuration, parseEdl, parseLoudnormMeasurement, parseSilenceSegments, runEdl, runQa, SILENCE_DB, SILENCE_MIN_S, studioFontFor, studioFonts, type Edl } from "../../packages/media/src/index.js";
+import { checkCloudEdit, CLOUD_FORMATS, edlLoudnessArgs, GYM_SOUND, hashtagProblem, isCloudTemplate, isCloudVideoType, mixVolumes, outputDuration, parseEdl, parseLoudnormMeasurement, parseHide, parseSilenceSegments, runEdl, runQa, SILENCE_DB, SILENCE_MIN_S, studioFontFor, studioFonts, type Edl, type Hide } from "../../packages/media/src/index.js";
 import { api, download, get, postFile, uploadEdit } from "./api.js";
 import { gymLook, lightOf, lightProblem, type LightWish } from "./light.js";
 import { listen, soundLine } from "./listen.js";
@@ -71,13 +71,15 @@ export interface Plan {
   gymShare?: number;
   /** Wide footage: where the speaker is, 0 (left) to 1 (right). One number, or one per cut (null = the middle). */
   focus?: number | Array<number | null>;
+  /** Clip id → what mustn't be seen in it: `zoom` in past it, `blur` it, or `paint` it over (packages/media cloud-edits.ts, Hide). */
+  hide?: Record<string, Hide>;
   /** Set by `captions`: the cuts its words belong to. */
   captionsFor?: string;
   edl: unknown;
 }
 const cutsOf = (edl: Edl) => edl.clips.map((c) => `${c.inS}-${c.outS}`).join(" ");
 /** What the finished file is made of. The caption, the title and the note can change without rendering again. */
-export const madeOf = (p: Pick<Plan, "template" | "gamma" | "light" | "focus" | "gymShare">, edl: Edl): string => JSON.stringify([p.template, p.gamma ?? null, p.light ?? null, p.focus ?? null, p.gymShare ?? null, edl]);
+export const madeOf = (p: Pick<Plan, "template" | "gamma" | "light" | "focus" | "gymShare" | "hide">, edl: Edl): string => JSON.stringify([p.template, p.gamma ?? null, p.light ?? null, p.focus ?? null, p.gymShare ?? null, edl, ...(p.hide ? [p.hide] : [])]);
 const madeFile = (out: string) => `${out.slice(0, -4)}.made.json`;
 function readPlan(file: string): { plan: Plan; edl: Edl } {
   const plan = JSON.parse(readFileSync(file, "utf8")) as Plan;
@@ -221,7 +223,7 @@ export function askFile(a: Record<string, any>): Plan {
 
 const focusOf = (plan: Plan, i: number) => (Array.isArray(plan.focus) ? plan.focus[i] : plan.focus) ?? null;
 /** Light, crop and mix are done here; the app only remembers them, for the session that changes this edit later (`plan`). */
-const forServer = ({ gamma, light, focus, gymShare, captionsFor: _, ...plan }: Plan) => ({ ...plan, bench: { gamma, light, focus, gymShare } });
+const forServer = ({ gamma, light, focus, gymShare, hide, captionsFor: _, ...plan }: Plan) => ({ ...plan, bench: { gamma, light, focus, gymShare, hide } });
 
 /** An edit from the app as a plan file: its words, cuts, light and crop, and what handing it in answers. */
 export function planFile(p: Record<string, any>): Plan {
@@ -258,6 +260,10 @@ async function localReport(plan: Plan, edl: Edl) {
   const tags = hashtagProblem(plan.caption ?? "");
   if (tags) r.errors.push(`Caption: ${tags}.`);
   if (plan.light != null && plan.light !== "darker" && plan.light !== "brighter") r.errors.push('light is "darker" or "brighter".');
+  for (const [id, h] of Object.entries(plan.hide ?? {})) {
+    if (!durations.has(id)) r.errors.push(`hide: ${id.slice(0, 8)} isn't a clip in this video, so nothing would be hidden.`);
+    else if (!parseHide(h)) r.errors.push(`hide for ${id.slice(0, 8)}: { "zoom": [left, top, size 0.6 to 1], "blur": [[left, top, width, height]], "paint": [[…]] }, all as shares of the picture and inside it.`);
+  }
   const f = plan.focus == null ? [] : [plan.focus].flat();
   if (f.some((x) => x != null && !(x >= 0 && x <= 1))) r.errors.push("focus goes from 0 (left) to 1 (right).");
   return r;
@@ -474,14 +480,14 @@ export async function main(argv: string[]): Promise<void> {
     // A cut that needs its picture changed, or comes out of a long recording, is made once as its own small file.
     const cuts = await timed("cuts", () => pool(planned.clips, 2, async (c, i) => {
       const { src, info } = await openClip(c.mediaId);
-      const filter = pictureFilter(info, { peak: peaks.get(c.mediaId)!, gamma: plan.gamma?.[c.mediaId], focus: focusOf(plan, i), look: looks.get(c.mediaId) });
+      const filter = pictureFilter(info, { peak: peaks.get(c.mediaId)!, gamma: plan.gamma?.[c.mediaId], focus: focusOf(plan, i), look: looks.get(c.mediaId), hide: plan.hide?.[c.mediaId] });
       if (!filter && !src.remote && info.durationS <= LONG_S) return { path: src.input, clip: c };
       return { path: await cutPiece(src, info, { id: c.mediaId, inS: c.inS, outS: c.outS, filter, dir: dir("pieces") }), clip: { ...c, inS: 0, outS: Math.round((c.outS - c.inS) * 1000) / 1000 } };
     }));
     // What lies over the talk gets the same light, cut out of its own clip; a sideways one keeps its crop for runEdl.
     const laid = await pool(planned.covers ?? [], 2, async (c) => {
       const { src, info } = await openClip(c.mediaId);
-      const filter = pictureFilter(info, { peak: peaks.get(c.mediaId)!, gamma: plan.gamma?.[c.mediaId] });
+      const filter = pictureFilter(info, { peak: peaks.get(c.mediaId)!, gamma: plan.gamma?.[c.mediaId], hide: plan.hide?.[c.mediaId] });
       if (!filter && !src.remote && info.durationS <= LONG_S) return { path: src.input, cover: c };
       return { path: await cutPiece(src, info, { id: c.mediaId, inS: c.inS, outS: c.inS + c.endS - c.startS, filter, dir: dir("pieces") }), cover: { ...c, inS: 0 } };
     });

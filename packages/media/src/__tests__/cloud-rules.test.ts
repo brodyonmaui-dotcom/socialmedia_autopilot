@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { checkCloudEdit, hashtagProblem, mentionsWeight, mixVolumes, readTimeS, type CloudEditPlan } from "../cloud-rules.js";
+import { parseBench, parseHide } from "../cloud-edits.js";
 import type { Edl, EdlText } from "../edl.js";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -141,6 +142,13 @@ describe("checkCloudEdit", () => {
     for (const t of ["Bench, 225", "225 on bench", "100 kg x 5", "45lb plates", "two plates", "3 plates a side", "315 for a double"]) expect(mentionsWeight(t), t).toBe(true);
     for (const t of ["Bench to failure", "4 x 8", "last two reps", "100 reps", "day 120 of this", "300 days in", "in 2026", "15 min", "12-15 reps", "set 3 of 4", "at 10:30"]) expect(mentionsWeight(t), t).toBe(false);
     expect(errs(day({ texts: [text("Push day", 0, 3), text("Bench, 225", 6.2, 9)] }))).toMatch(/never the weight/);
+  });
+  it("what's hidden in a clip: kept with the edit for a later change; a box that's off is refused, never guessed", () => {
+    const ok = { zoom: [0.05, 0, 0.9], blur: [[0, 0.1, 0.2, 0.1]], paint: [[0.5, 0.5, 0.1, 0.05]] };
+    expect(parseHide(ok)).toEqual(ok);
+    for (const bad of [{}, null, [], { zoom: [0.2, 0, 0.9] }, { zoom: [0, 0, 0.4] }, { blur: [] }, { blur: [[0.9, 0, 0.2, 0.1]] }, { paint: [[0, 0, 0.1]] }, { blurr: [[0, 0, 0.1, 0.1]] }]) expect(parseHide(bad), JSON.stringify(bad)).toBeNull();
+    expect(parseBench({ hide: { [id(1)]: ok, [id(2)]: { zoom: [9] }, nope: ok } })).toEqual({ hide: { [id(1)]: ok } });
+    expect(parseBench({ hide: "x", gymShare: 0.3 })).toEqual({ gymShare: 0.3 });
   });
   it("the real sound stays in; the song leads in a gym video and stays under the voice in a talking one", () => {
     const song = { soundId: id(9), offsetS: 0, volume: 1 };

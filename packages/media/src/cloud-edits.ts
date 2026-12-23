@@ -291,20 +291,45 @@ export interface CheckedCloudEdit {
   bench: BenchSettings | null;
   durationS: number;
 }
+/** A box in the picture, as shares of it: left, top, width, height. */
+export type HideBox = [number, number, number, number];
+/** What mustn't be seen in a clip (a gym's name, a screen, a notice), for footage where the camera stands still. */
+export interface Hide {
+  /** Go in closer until it's outside: left, top and how much of the picture stays (0.6 to 1). */
+  zoom?: [number, number, number];
+  /** Blurred until nothing can be read. */
+  blur?: HideBox[];
+  /** Filled in from what's around it: a sign on a plain wall or window that nothing passes. */
+  paint?: HideBox[];
+}
 /** scripts/editor Plan fields the EDL doesn't carry. */
 export interface BenchSettings {
   gamma?: Record<string, number>;
   focus?: number | Array<number | null>;
   gymShare?: number;
   light?: "darker" | "brighter";
+  /** Clip id → what's hidden in it, so a later change of the edit doesn't bring it back. */
+  hide?: Record<string, Hide>;
 }
 const between = (v: unknown, lo: number, hi: number): v is number => typeof v === "number" && v >= lo && v <= hi;
+/** One clip's `hide`, or null when it isn't one. Strict: a box that's a little wrong would show what it should hide. */
+export function parseHide(v: unknown): Hide | null {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const o = v as Record<string, unknown>;
+  if (Object.keys(o).some((k) => !["zoom", "blur", "paint"].includes(k))) return null;
+  const inside = (at: unknown, size: unknown, min: number) => between(size, min, 1) && between(at, 0, 1) && at + size <= 1.0001;
+  const boxes = (b: unknown) => b === undefined || (Array.isArray(b) && b.length >= 1 && b.length <= 6 && b.every((x) => Array.isArray(x) && x.length === 4 && inside(x[0], x[2], 0.01) && inside(x[1], x[3], 0.01)));
+  const z = o.zoom;
+  if (z !== undefined && !(Array.isArray(z) && z.length === 3 && inside(z[0], z[2], 0.6) && inside(z[1], z[2], 0.6))) return null;
+  return boxes(o.blur) && boxes(o.paint) && Object.keys(o).length ? (o as Hide) : null;
+}
 /** Keeps what makes sense and drops the rest: nothing is rendered from it here. */
 export function parseBench(v: unknown): BenchSettings | null {
   const o = (v && typeof v === "object" && !Array.isArray(v) ? v : {}) as Record<string, unknown>;
   const gamma = Object.fromEntries(Object.entries(o.gamma && typeof o.gamma === "object" ? o.gamma : {}).filter(([id, g]) => isUuid(id) && between(g, 0.4, 2.5)).slice(0, 60)) as Record<string, number>;
   const focus = between(o.focus, 0, 1) ? o.focus : Array.isArray(o.focus) && o.focus.length <= 60 && o.focus.every((x) => x === null || between(x, 0, 1)) ? (o.focus as Array<number | null>) : undefined;
-  const out: BenchSettings = { ...(Object.keys(gamma).length ? { gamma } : {}), ...(focus != null ? { focus } : {}), ...(between(o.gymShare, 0, 1) ? { gymShare: o.gymShare } : {}), ...(o.light === "darker" || o.light === "brighter" ? { light: o.light } : {}) };
+  const hide = Object.fromEntries(Object.entries(o.hide && typeof o.hide === "object" ? o.hide : {}).flatMap(([id, h]) => (isUuid(id) && parseHide(h) ? [[id, parseHide(h)!]] : [])).slice(0, 60));
+  const out: BenchSettings = { ...(Object.keys(gamma).length ? { gamma } : {}), ...(focus != null ? { focus } : {}), ...(between(o.gymShare, 0, 1) ? { gymShare: o.gymShare } : {}), ...(o.light === "darker" || o.light === "brighter" ? { light: o.light } : {}), ...(Object.keys(hide).length ? { hide } : {}) };
   return Object.keys(out).length ? out : null;
 }
 export type CheckResult = { ok: true; edit: CheckedCloudEdit; warnings: string[] } | { ok: false; errors: string[] };
