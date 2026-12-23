@@ -65,11 +65,12 @@ const soundName = (v: string) => v.replace(/\s+/g, " ").trim().slice(0, 80);
 
 /**
  * Checks the file by its content, uploads it to `sounds/<sha256>.<ext>` and inserts the row. The same file twice is one
- * row (r2_key is unique); re-adding an archived one un-archives it. `use` = what he picked for it.
+ * row (r2_key is unique); re-adding an archived one un-archives it. `use` = what he picked for it. A `session` (Claude,
+ * through the editor API) may add new ones only: one he already has stays exactly as he left it, archived included.
  */
 export async function addSound(
   pool: Db,
-  input: { fileName: string; bytes: Uint8Array; name?: string | null; use?: SoundUse },
+  input: { fileName: string; bytes: Uint8Array; name?: string | null; use?: SoundUse; session?: boolean },
   put: ((key: string, body: Uint8Array, contentType: string) => Promise<void>) | null,
 ): Promise<AddSoundResult> {
   if (input.bytes.byteLength === 0) return { ok: false, reason: "That file is empty." };
@@ -82,7 +83,8 @@ export async function addSound(
   const key = `sounds/${createHash("sha256").update(input.bytes).digest("hex")}.${ext}`;
   const stem = input.fileName.replace(/^.*[\\/]/, "").replace(/\.[^.]+$/, "");
   const name = soundName(input.name ?? "") || soundName(stem) || "Sound";
-  const prior = (await pool.query(`select id from sounds where r2_key = $1`, [key])).rows[0];
+  const prior = (await pool.query(`select id, archived_at from sounds where r2_key = $1`, [key])).rows[0];
+  if (prior && input.session) return prior.archived_at ? { ok: false, reason: "He archived that sound. It stays off." } : { ok: true, id: String(prior.id), already: true };
   let id: string;
   if (prior) {
     id = String(prior.id);

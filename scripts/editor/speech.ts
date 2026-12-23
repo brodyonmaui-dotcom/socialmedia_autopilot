@@ -7,14 +7,14 @@ export interface Phrase {
 }
 export type Words = Phrase[];
 
-/** The words that are heard in a cut video, at the moment they are heard (the cuts play at real speed). Pure. */
-export function captionWords(words: Words, clips: ReadonlyArray<{ inS: number; outS: number }>): Array<[string, number, number]> {
+/** The words that are heard in a cut video, at the moment they are heard (the cuts play at real speed). `words`: one transcript, or one per clip id. Pure. */
+export function captionWords(words: Words | ReadonlyMap<string, Words>, clips: ReadonlyArray<{ inS: number; outS: number; mediaId?: string }>): Array<[string, number, number]> {
   const ms = (n: number) => Math.round(n * 1000) / 1000;
-  const all = words.flatMap((p) => p.w);
   const out: Array<[string, number, number]> = [];
   let at = 0;
   for (const c of clips) {
-    for (const [t, s, e] of all) {
+    const heard: Words = words instanceof Map ? (words.get(c.mediaId ?? "") ?? []) : (words as Words);
+    for (const [t, s, e] of heard.flatMap((p) => p.w)) {
       const mid = (s + e) / 2;
       if (mid < c.inS || mid >= c.outS || !t.trim()) continue;
       const from = ms(at + Math.max(s, c.inS) - c.inS);

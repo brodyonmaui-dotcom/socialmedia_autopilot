@@ -4,6 +4,7 @@
 //   pnpm -s editor todo                 one line: is there anything to do?
 //   pnpm -s editor state [--json] | clips [--days 60] [--type workout] [--used] [--all]
 //   pnpm -s editor sounds | listen <sound id…> | listen --new           measures a sound once and keeps it in the app
+//   pnpm -s editor add-sounds <file.json>   { "sounds": [{ file, name, use: gym|talk|any, text? }] }: cuts from audio he sent, into Sounds
 //   pnpm -s editor get <id…> | get-sound <id…>
 //   pnpm -s editor notes <file.json>    { "notes": [{ id, kind?, format?, text }], "examples": [{ id, format }], "sounds": [{ id, text }] }: one line each
 //   pnpm -s editor rules <file.json>    { "add": [{ text, scope, from }], "change": [{ id, text }], "drop": [id], "read": [note id] }
@@ -16,7 +17,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { checkCloudEdit, CLOUD_FORMATS, edlLoudnessArgs, GYM_SOUND, isCloudTemplate, isCloudVideoType, mixVolumes, outputDuration, parseEdl, parseLoudnormMeasurement, parseSilenceSegments, runEdl, runQa, SILENCE_DB, SILENCE_MIN_S, studioFontFor, studioFonts, type Edl } from "../../packages/media/src/index.js";
-import { api, download, get, uploadEdit } from "./api.js";
+import { api, download, get, postFile, uploadEdit } from "./api.js";
 import { lightNote } from "./light.js";
 import { listen, soundLine } from "./listen.js";
 import { formatState, todoLine } from "./state.js";
@@ -204,7 +205,7 @@ async function setMix(file: string, plan: Plan, edl: Edl, inputs: { clipPaths: s
 async function localReport(plan: Plan, edl: Edl) {
   if (!isCloudTemplate(plan.template) || !isCloudVideoType(plan.videoType)) throw new Error(`template: ${Object.keys(CLOUD_FORMATS).join(", ")} · videoType: workout, physique, yap, trading`);
   const durations = new Map<string, number>();
-  for (const id of new Set(edl.clips.map((c) => c.mediaId))) durations.set(id, (await openClip(id)).info.durationS);
+  for (const id of new Set([...edl.clips, ...(edl.covers ?? [])].map((c) => c.mediaId))) durations.set(id, (await openClip(id)).info.durationS);
   const r = checkCloudEdit({ template: plan.template, videoType: plan.videoType, edl }, durations);
   if (Array.isArray(plan.focus) && plan.focus.length !== edl.clips.length) r.errors.push(`focus needs one value per cut: ${edl.clips.length}, not ${plan.focus.length}.`);
   if (plan.gymShare != null && !(plan.gymShare >= GYM_SOUND.min && plan.gymShare <= GYM_SOUND.max)) r.errors.push(`gymShare goes from ${GYM_SOUND.min} to ${GYM_SOUND.max}.`);
@@ -267,6 +268,29 @@ export async function main(argv: string[]): Promise<void> {
     if (failed.length) throw new Error(failed.join("\n"));
     return say(`Now write one line per sound: { "sounds": [{ "id": "…", "text": "…" }] } → editor notes <file>`);
   }
+  if (cmd === "add-sounds") {
+    if (!pos[0] || !existsSync(pos[0])) throw new Error('add-sounds <file.json>: { "sounds": [{ "file", "name", "use", "text" }] }');
+    const list = (JSON.parse(readFileSync(pos[0], "utf8")) as { sounds?: Array<{ file: string; name: string; use?: string; text?: string }> }).sounds ?? [];
+    const missing = list.filter((s) => !s.name || !existsSync(s.file));
+    if (!list.length || missing.length) throw new Error(missing.length ? `no such file, or no name: ${missing.map((s) => s.file).join(", ")}` : "No sounds in that file.");
+    const failed: string[] = [];
+    let added = 0;
+    for (const s of list) {
+      try {
+        const r = await postFile<{ id?: string; already?: boolean; error?: string }>(`/sounds/add?${new URLSearchParams({ name: basename(s.file), title: s.name, use: s.use ?? "any" })}`, s.file);
+        if (!r.body?.id) throw new Error(r.body?.error ?? `The app answered ${r.status}.`);
+        const { heard } = await listen(s.file, null);
+        const n = await api<{ errors?: string[] }>("POST", "/notes", { sounds: [{ id: r.body.id, measured: heard, ...(s.text ? { text: s.text } : {}) }] });
+        if (n.status !== 200) throw new Error(`added, but not described: ${(n.body.errors ?? [`The app answered ${n.status}.`]).join(" ")}`);
+        if (!r.body.already) added++;
+        say(`${r.body.id} ${s.name}${r.body.already ? " (he had it already)" : ""}`);
+      } catch (err) {
+        failed.push(`${s.name}: ${(err as Error).message.split("\n")[0]}`);
+      }
+    }
+    if (failed.length) throw new Error(`${added} added, ${failed.length} not:\n${failed.join("\n")}`);
+    return say(`${added} sounds added`);
+  }
   if (cmd === "clips") {
     const p = new URLSearchParams({ days: opt.days ?? "60", ...(opt.type ? { type: opt.type } : {}), ...(opt.used ? { used: "1" } : {}), ...(opt.limit ? { limit: opt.limit } : {}) });
     const { clips } = await get<{ clips: Array<Record<string, any>> }>(`/clips?${p}`);
@@ -313,7 +337,10 @@ export async function main(argv: string[]): Promise<void> {
   if (cmd === "captions") {
     const { plan, edl } = readPlan(pos[0] ?? "");
     if (plan.template !== "talking") throw new Error("Captions are for talking videos.");
-    const words = captionWords(await hear(edl.clips[0]!.mediaId), edl.clips);
+    const takes = [...new Set(edl.clips.map((c) => c.mediaId))];
+    const heard = new Map<string, Words>();
+    for (const id of takes) heard.set(id, await hear(id)); // one at a time: listening takes the whole machine
+    const words = captionWords(heard, edl.clips);
     if (!words.length) throw new Error("No words were heard in these cuts.");
     const raw = plan.edl as Record<string, unknown>;
     const y = (raw.captions as { y?: number } | undefined)?.y;
@@ -332,7 +359,7 @@ export async function main(argv: string[]): Promise<void> {
   }
   if (cmd === "status") return say(JSON.stringify(await get(`/edits/${pos[0]}`)));
   const file = pos[0];
-  if (!file || !["check", "render", "submit"].includes(cmd)) throw new Error("editor todo|state|clips|sounds|listen|get|get-sound|notes|rules|look|hear|captions|plan|check|render|submit|status");
+  if (!file || !["check", "render", "submit"].includes(cmd)) throw new Error("editor todo|state|clips|sounds|listen|add-sounds|get|get-sound|notes|rules|look|hear|captions|plan|check|render|submit|status");
   if (cmd === "check") {
     const { edl } = await check(file);
     return say(`ok: ${outputDuration(edl)}s, ${edl.clips.length} cuts, ${edl.texts.length} texts`);
@@ -345,7 +372,7 @@ export async function main(argv: string[]): Promise<void> {
     const fonts = studioFonts();
     const soundPath = planned.sound ? await fetchFile("sound", planned.sound.soundId) : undefined;
     const peaks = new Map<string, number>();
-    for (const id of new Set(planned.clips.map((c) => c.mediaId))) {
+    for (const id of new Set([...planned.clips, ...(planned.covers ?? [])].map((c) => c.mediaId))) {
       const { src, info } = await openClip(id);
       const peak = info.hdr ? 1 : await measurePeak(src, info);
       peaks.set(id, peak);
@@ -360,13 +387,22 @@ export async function main(argv: string[]): Promise<void> {
       if (!filter && !src.remote && info.durationS <= LONG_S) return { path: src.input, clip: c };
       return { path: await cutPiece(src, info, { id: c.mediaId, inS: c.inS, outS: c.outS, filter, dir: dir("pieces") }), clip: { ...c, inS: 0, outS: Math.round((c.outS - c.inS) * 1000) / 1000 } };
     });
+    // What lies over the talk gets the same light, cut out of its own clip; a sideways one keeps its crop for runEdl.
+    const laid = await pool(planned.covers ?? [], 2, async (c) => {
+      const { src, info } = await openClip(c.mediaId);
+      const filter = pictureFilter(info, { peak: peaks.get(c.mediaId)!, gamma: plan.gamma?.[c.mediaId] });
+      if (!filter && !src.remote && info.durationS <= LONG_S) return { path: src.input, cover: c };
+      return { path: await cutPiece(src, info, { id: c.mediaId, inS: c.inS, outS: c.inS + c.endS - c.startS, filter, dir: dir("pieces") }), cover: { ...c, inS: 0 } };
+    });
     const draft = `${out.slice(0, -4)}.${process.pid}.part.mp4`; // runEdl never overwrites a file
-    const gym = plan.template !== "talking";
+    const gym = plan.template !== "talking" && plan.template !== "montage";
+    const covers = laid.length ? { covers: laid.map((c) => c.cover) } : {};
+    const coverPaths = laid.map((c) => c.path);
     const clips = cuts.map((c) => c.clip);
     const clipPaths = cuts.map((c) => c.path);
     const clipHasAudio = await Promise.all(planned.clips.map(async (c) => (await openClip(c.mediaId)).info.hasAudio));
-    const edl = gym && soundPath ? { ...(await setMix(file, plan, { ...planned, clips }, { clipPaths, clipHasAudio, soundPath, fontPath: fonts.bold })) } : { ...planned, clips };
-    const r = await runEdl(edl, { clipPaths, soundPath, fontPath: fonts.bold, plainFontPath: fonts.plain, fontFor: studioFontFor(), outPath: draft });
+    const edl = gym && soundPath ? { ...(await setMix(file, plan, { ...planned, clips }, { clipPaths, clipHasAudio, soundPath, fontPath: fonts.bold })) } : { ...planned, clips, ...covers };
+    const r = await runEdl(edl, { clipPaths, coverPaths, soundPath, fontPath: fonts.bold, plainFontPath: fonts.plain, fontFor: studioFontFor(), outPath: draft });
     renameSync(draft, out); // replaces this plan's earlier try, only once the new one is complete
     const qa = await runQa(out);
     const s = join(dir("sheets"), `${basename(out, ".mp4")}-out.jpg`);

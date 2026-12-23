@@ -35,8 +35,8 @@ describe("checkCloudEdit", () => {
   it("a talking video is one take, in order, with the voice treatment", () => {
     const e = errs({ template: "talking", videoType: "yap", edl: edl({ clips: [{ mediaId: id(1), inS: 10, outS: 20, speed: 1 }, { mediaId: id(2), inS: 1, outS: 9, speed: 1 }] }) });
     expect(e).toMatch(/one take/);
-    expect(e).toMatch(/order it was said/);
     expect(e).toMatch(/audio to "voice"/);
+    expect(errs({ template: "talking", videoType: "yap", edl: edl({ audio: "voice", clips: [{ mediaId: id(1), inS: 10, outS: 20, speed: 1 }, { mediaId: id(1), inS: 1, outS: 9, speed: 1 }] }) })).toMatch(/order it was said/);
     expect(errs({ template: "talking", videoType: "workout", edl: edl({ audio: "voice" }) })).toMatch(/Yap and Trading/);
   });
   it("talking: normal pauses stay in; only a long silence or a whole false start comes out", () => {
@@ -47,6 +47,36 @@ describe("checkCloudEdit", () => {
     expect(talk([0, 6], [8, 9]).errors.join()).toMatch(/shortest here is 2 s/);
     expect(talk([0, 3], [5, 8], [10, 13], [15, 18]).warnings.join()).toMatch(/3 jumps in 12 s feels chopped/);
     expect(talk([0, 30], [32, 50]).warnings).toEqual([]);
+  });
+  it("a trading talk may go from his face to the chart take and back, and run longer", () => {
+    const cut = (n: number, inS: number, outS: number) => ({ mediaId: id(n), inS, outS, speed: 1 as const });
+    const talk = (clips: Edl["clips"], videoType: "yap" | "trading" = "trading") => checkCloudEdit({ template: "talking", videoType, edl: edl({ audio: "voice", clips }) });
+    expect(talk([cut(1, 0, 14), cut(2, 3, 63), cut(1, 14.4, 34)]).errors).toEqual([]); // back to the first take: a scene, not a skip
+    expect(talk([cut(1, 0, 60), cut(2, 0, 70)]).errors.join()).toMatch(/8 to 120 s/);
+    expect(talk([1, 2, 3, 4, 5, 6, 7].map((n) => cut(n, 0, 5))).errors.join()).toMatch(/at most 6 takes/);
+    expect(talk([cut(1, 0, 40), cut(1, 50, 104)], "yap").errors.join()).toMatch(/8 to 90 s/);
+  });
+  it("covers: over a talk only, never a flash, never past the clip, never the same footage twice", () => {
+    const cover = (n: number, inS: number, startS: number, endS: number) => ({ mediaId: id(n), inS, startS, endS, fit: "fill" as const });
+    const talk = (covers: Edl["covers"], d?: Map<string, number>) => checkCloudEdit({ template: "talking", videoType: "yap", edl: edl({ audio: "voice", clips: [{ mediaId: id(1), inS: 0, outS: 30, speed: 1 }], covers }) }, d);
+    expect(talk([cover(2, 0, 4, 9), cover(3, 2, 9, 14)])).toEqual({ errors: [], warnings: [] });
+    expect(talk([cover(2, 0, 4, 5)]).errors.join()).toMatch(/up for 1 s; at least 2 s/);
+    expect(talk([cover(2, 8, 4, 9)], new Map([[id(2), 10]])).errors.join()).toMatch(/up to 13 s, but that clip is 10 s/);
+    expect(talk([cover(2, 0, 4, 9), cover(3, 0, 9.5, 14)]).errors.join()).toMatch(/back for less than a second/);
+    expect(talk([cover(2, 0, 4, 9), cover(2, 3, 12, 16)]).errors.join()).toMatch(/Cover 2 shows footage that's already/);
+    expect(talk([cover(1, 2, 4, 9)]).errors.join()).toMatch(/Cover 1 shows footage that's already/);
+    expect(talk([cover(2, 0, 0, 5)]).warnings.join()).toMatch(/doesn't open on him/);
+    expect(talk([cover(2, 0, 2, 29)]).warnings.join()).toMatch(/90% of the video/);
+    expect(errs(day({ covers: [cover(9, 0, 1, 4)] }))).toMatch(/Covers are for talking videos/);
+  });
+  it("a trading edit: his trading clips cut to a sound that carries it; numbers are fine there", () => {
+    const sound = { soundId: id(9), offsetS: 0, volume: 1 };
+    const trade = (over: Partial<Edl> = {}, videoType: "trading" | "workout" = "trading") => errs({ template: "montage", videoType, edl: edl({ clips: [{ mediaId: id(1), inS: 0, outS: 14, speed: 1 }, { mediaId: id(2), inS: 3, outS: 4, speed: 1 }, { mediaId: id(3), inS: 0, outS: 3, speed: 1 }], sound, originalVolume: 0.05, ...over }) });
+    expect(trade()).toBe("");
+    expect(trade({ texts: [text("down 225 by noon", 0, 3, { y: 0.6 })] })).toBe("");
+    expect(trade({ sound: null })).toMatch(/cut to a sound/);
+    expect(trade({ originalVolume: 0.5 })).toMatch(/sound carries a trading edit/);
+    expect(trade({}, "workout")).toMatch(/for Trading clips/);
   });
   it("captions: only on talking videos, clear of the buttons and of the other words", () => {
     const words: Array<[string, number, number]> = [["you", 0.2, 0.4], ["obviously", 0.4, 0.9]];

@@ -31,7 +31,7 @@ import {
 } from "@autopilot/media";
 import { HAS_FFMPEG } from "../../../../packages/media/src/__tests__/ffmpeg-available.js";
 import { makeClip } from "../../../../packages/media/src/__tests__/synthetic-clips.js";
-import { editorCancel, editorClipNotes, editorClips, editorComplete, editorEditStatus, editorFile, editorHandIn, editorRules, editorSign, editorSounds, editorState, type EditorDeps } from "../../../web/lib/editor/api.js";
+import { editorAddSound, editorCancel, editorClipNotes, editorClips, editorComplete, editorEditStatus, editorFile, editorHandIn, editorRules, editorSign, editorSounds, editorState, type EditorDeps } from "../../../web/lib/editor/api.js";
 import { fakeStorage } from "../../../web/lib/uploads/__tests__/fake-storage.js";
 import { resolveSound, runAutoEditOnce, runAutoEditPlanOnce } from "../jobs/auto-edit.js";
 import { runMediaIngestOnce, type IngestRunner } from "../jobs/media-ingest.js";
@@ -250,6 +250,49 @@ describe.skipIf(!url)("cloud edits (db, fake R2)", () => {
     }
   });
 
+  it("a session puts a cut of his audio into Sounds; a name that gives a place away is refused", async () => {
+    const puts: string[] = [];
+    const add = (title: string, body = new Uint8Array([0x49, 0x44, 0x33, ...new TextEncoder().encode(run)])) =>
+      editorAddSound({ ...d, put: async (k) => void puts.push(k) }, new Request(`http://local/x?name=a.mp3&use=any&title=${encodeURIComponent(title)}`, { method: "POST", body }));
+    expect((await json(await add("Quote from Secretville"))).body.error).toMatch(/private term/);
+    expect(puts).toEqual([]);
+    const { body } = await json(await add("Quote, then the drop"));
+    expect(puts).toHaveLength(1);
+    expect(((await json(await editorSounds(d))).body.sounds as any[]).find((s) => s.id === body.id)).toMatchObject({ name: "Quote, then the drop", use: "any" });
+  });
+
+  it("what lies over a talk is his footage too: usable, a source of the edit, and not shown again elsewhere", async () => {
+    const [talk, set, chart] = [await clip({ type: "yap" }), await clip({ type: "workout" }), await clip({ type: "trading" })];
+    const plan = (covers: Edl["covers"], over: Record<string, unknown> = {}) => ({
+      ...gym(talk, { template: "talking", videoType: "yap", ...over }, { audio: "voice", clips: [{ mediaId: talk, inS: 0, outS: 20, speed: 1 }], covers }),
+    });
+    const at = (mediaId: string, inS: number, startS: number, endS: number) => ({ mediaId, inS, startS, endS, fit: "fill" as const });
+    const errors = async (p: object) => ((await json(await editorHandIn(d, post({ ...p, checkOnly: true })))).body.errors ?? []).join("\n") as string;
+    expect(await errors(plan([at(await clip({ exampleFor: "trading", lifecycle: "archived" }), 0, 3, 8)]))).toMatch(/can't be used/);
+    expect(await errors(plan([at(set, 27, 3, 8)]))).toMatch(/30 s long/);
+    const { id, r } = await handIn(plan([at(set, 4, 3, 8), at(chart, 0, 8, 14)]));
+    expect(r.kind).toBe("done");
+    expect((await db.query(`select source_ids from auto_edits where id = $1`, [id])).rows[0].source_ids).toEqual([talk, set, chart]);
+    // The gym part he talked over is taken (4 to 9 s); the rest of that clip isn't.
+    expect((await listCloudClips(db, { onlyIds: [set] }))[0]!.shown).toEqual([[4, 9]]);
+    expect(await errors(gym(set))).toMatch(/already shows that part/);
+    expect(await errors(gym(set, {}, { clips: [{ mediaId: set, inS: 12, outS: 22, speed: 1 }] }))).toBe("");
+  });
+
+  it("a trading edit is cut to a sound of his; one he keeps for the gym is refused", async () => {
+    const song = String((await db.query(`insert into sounds (name, r2_key) values ('Quote', $1) returning id`, [`sounds/${run}-${++n}.mp3`])).rows[0].id);
+    const id = await clip({ type: "trading" });
+    const plan = gym(id, { template: "montage", videoType: "trading" }, { sound: { soundId: song, offsetS: 0, volume: 1 }, originalVolume: 0.05 });
+    const errors = async () => ((await json(await editorHandIn(d, post({ ...plan, checkOnly: true })))).body.errors ?? []).join(" ");
+    expect(await errors()).toBe("");
+    await setSoundUse(db as never, song, { use: "gym" });
+    expect(await errors()).toMatch(/for gym videos/);
+    await setSoundUse(db as never, song, { use: "any" });
+    const { r } = await handIn(plan);
+    const [item] = await listReviewItems(db, { mediaIds: [(r as { mediaId: string }).mediaId] });
+    expect(item).toMatchObject({ templateLabel: "Trading edit", videoType: "trading" });
+  });
+
   it("'Not an example' puts a clip back where editors can see it", async () => {
     const id = await clip({ exampleFor: "gym-edit", lifecycle: "archived" });
     await unmarkExample(db, [id]);
@@ -265,7 +308,7 @@ describe.skipIf(!url)("cloud edits (db, fake R2)", () => {
     expect(await errors(gym(id, { caption: "training in Secretville" }))).toMatch(/Caption: .*private term/);
     expect(await errors(gym(id, { title: "Leg day at Example Fitness" }))).toMatch(/Title: .*place/);
     expect(await errors(gym(id, { caption: "follow for more" }))).toMatch(/call to action/);
-    expect(await errors(gym(id, { template: "montage" }))).toMatch(/template/);
+    expect(await errors(gym(id, { template: "beats" }))).toMatch(/template/);
     expect(await errors(gym(await clip({ exampleFor: "workout", lifecycle: "archived" })))).toMatch(/can't be used/);
     expect(await errors(gym(await clip({ lifecycle: "posted", role: "final" })))).toMatch(/is posted/);
     expect(await errors(gym(await clip({ type: "yap" })))).toMatch(/marked yap/);

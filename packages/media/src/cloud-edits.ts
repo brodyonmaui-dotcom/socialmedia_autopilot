@@ -6,7 +6,7 @@
  */
 import { LONG_TAKE_S, NOT_EXAMPLE_SQL, REDO_PENDING_SQL, SENT_BACK_SQL } from "@autopilot/core";
 import { outputDuration, parseEdl, type Edl } from "./edl.js";
-import { checkCloudEdit, isCloudTemplate, isCloudVideoType, mentionsWeight, type CloudTemplate, type CloudVideoType } from "./cloud-rules.js";
+import { checkCloudEdit, CLOUD_TEMPLATES, isCloudTemplate, isCloudVideoType, mentionsWeight, type CloudTemplate, type CloudVideoType } from "./cloud-rules.js";
 import { getSoundNotes, soundMisfit, type SoundUse } from "./cloud-sounds.js";
 import { getClipNotes, styleSources, type ClipNote, type StyleSource } from "./cloud-clips.js";
 import { addCloudNote, getCloudNotes, getCloudRules, type CloudNote, type CloudRules } from "./cloud-memory.js";
@@ -71,12 +71,24 @@ export interface CloudClip {
   note: ClipNote | null;
 }
 
+/** Everything an edit has on screen, as parts of its clips: its cuts, and what lies over a talk (covers). */
+export const onScreen = (e: Pick<Edl, "clips" | "covers">): Array<{ mediaId: string; inS: number; outS: number }> => [
+  ...e.clips,
+  ...(e.covers ?? []).map((c) => ({ mediaId: c.mediaId, inS: c.inS, outS: Math.round((c.inS + c.endS - c.startS) * 1000) / 1000 })),
+];
+/** The same from a stored edit (`plan` = a jsonb column), as one jsonb list in the shape of its clips. */
+const ON_SCREEN_SQL = (plan: string) => `(select coalesce(jsonb_agg(x), '[]'::jsonb) from (
+    select c as x from jsonb_array_elements(case when jsonb_typeof(${plan}->'clips') = 'array' then ${plan}->'clips' else '[]'::jsonb end) c
+    union all
+    select jsonb_build_object('mediaId', c->'mediaId', 'inS', c->'inS', 'outS', (c->>'inS')::numeric + (c->>'endS')::numeric - (c->>'startS')::numeric)
+      from jsonb_array_elements(case when jsonb_typeof(${plan}->'covers') = 'array' then ${plan}->'covers' else '[]'::jsonb end) c) parts)`;
+
 /** What live edits already show of these clips (`skip` = the edit being redone and the other versions of the same video; split breakdowns are recaps, so they don't count). */
 async function shownRanges(db: AutoEditDb, ids: string[], skip: readonly string[] = []): Promise<Map<string, Array<[number, number]>>> {
   const out = new Map<string, Array<[number, number]>>();
   if (!ids.length) return out;
   const { rows } = await db.query(
-    `select coalesce(a.edl, e.params)->'clips' as clips from auto_edits a left join media r on r.id = a.result_media_id
+    `select ${ON_SCREEN_SQL("coalesce(a.edl, e.params)")} as clips from auto_edits a left join media r on r.id = a.result_media_id
        left join lateral (select params from media_edits where result_media_id = r.id order by requested_at desc limit 1) e on true
       where a.source_ids && $1::uuid[] and ${LIVE_EDIT_SQL} and not (a.id = any($2::uuid[])) and a.template <> 'split-breakdown'`,
     [ids, skip],
@@ -102,7 +114,7 @@ async function earlierRanges(db: AutoEditDb, ids: string[], skip: readonly strin
   const out = new Map<string, Array<[number, number]>>();
   if (!ids.length) return out;
   const { rows } = await db.query(
-    `select a.source_ids as ids, coalesce(a.edl->'clips', '[]'::jsonb) as clips from auto_edits a
+    `select a.source_ids as ids, ${ON_SCREEN_SQL("a.edl")} as clips from auto_edits a
        left join media r on r.id = a.result_media_id
       where a.source_ids && $1::uuid[] and a.edl is not null and ${LIVE_EDIT_SQL} and not (a.id = any($2::uuid[]))
      union all
@@ -301,7 +313,7 @@ async function familyOf(db: AutoEditDb, id: string): Promise<Family | null> {
 }
 const sameVideo = (a: Edl, raw: unknown): boolean => {
   const b = parseEdl(raw);
-  const key = (e: Edl) => JSON.stringify([e.clips, e.texts, e.captions ?? null, e.sound]);
+  const key = (e: Edl) => JSON.stringify([e.clips, e.covers ?? null, e.texts, e.captions ?? null, e.sound]);
   return b.ok && key(a) === key(b.edl);
 };
 
@@ -318,7 +330,7 @@ async function stillWaiting(q: AutoEditDb, id: string, lock = false): Promise<bo
 
 export async function checkCloudHandIn(db: AutoEditDb, input: CloudEditInput, lint: CloudLint): Promise<CheckResult> {
   const no = (...errors: string[]): CheckResult => ({ ok: false, errors });
-  if (!isCloudTemplate(input?.template)) return no("template: gym-edit, day-breakdown, split-breakdown or talking.");
+  if (!isCloudTemplate(input?.template)) return no(`template: ${CLOUD_TEMPLATES.join(", ")}.`);
   if (!isCloudVideoType(input.videoType)) return no("videoType: workout, physique, yap or trading.");
   const template = input.template;
   const videoType = input.videoType;
@@ -361,7 +373,9 @@ export async function checkCloudHandIn(db: AutoEditDb, input: CloudEditInput, li
   if (family?.live.some((v) => v.id !== replaces && sameVideo(edl, v.edl))) errors.push("That's exactly a version he already has. Change the words on screen, the opening or the cut.");
 
   // The clips: his own, still usable, not already in another edit.
-  const sourceIds = [...new Set(edl.clips.map((c) => c.mediaId))];
+  const seen = onScreen(edl);
+  const sourceIds = [...new Set(seen.map((c) => c.mediaId))];
+  const takes = new Set(edl.clips.map((c) => c.mediaId));
   const { rows } = await db.query(`select m.id, m.lifecycle, m.duration_s, m.video_type, ${SOURCE_SQL} as usable, ${REUSABLE_SQL} as reusable from media m where m.id = any($1::uuid[])`, [sourceIds]);
   const shown = await shownRanges(db, sourceIds, skip);
   const byId = new Map((rows as Array<Record<string, unknown>>).map((r) => [String(r.id), r]));
@@ -380,12 +394,13 @@ export async function checkCloudHandIn(db: AutoEditDb, input: CloudEditInput, li
     if (kind === "skip") errors.push(`Clip ${tag} was set aside: ${notes[id]!.text}`);
     if (!r || r.usable !== true) errors.push(`Clip ${tag} can't be used (gone, a style example, or a finished edit).`);
     else if (more.includes(id)) {
-      if (edl.clips.some((c) => (earlier.get(id) ?? []).some(([a, b]) => Math.min(b, c.outS) - Math.max(a, c.inS) > TOUCH_S))) errors.push(`Clip ${tag}: an earlier video already shows part of that. Cut footage nothing has used yet.`);
+      if (seen.some((c) => c.mediaId === id && (earlier.get(id) ?? []).some(([a, b]) => Math.min(b, c.outS) - Math.max(a, c.inS) > TOUCH_S))) errors.push(`Clip ${tag}: an earlier video already shows part of that. Cut footage nothing has used yet.`);
     } else if (!(recap || family?.sources.includes(id) ? ["new", "ready", "used"] : ["new", "ready"]).includes(String(r.lifecycle))) errors.push(`Clip ${tag} is ${String(r.lifecycle)}, so it can't be used.`);
-    else if (!recap && edl.clips.some((c) => c.mediaId === id && (shown.get(id) ?? []).some(([a, b]) => Math.min(b, c.outS) - Math.max(a, c.inS) > 1))) errors.push(`Clip ${tag}: another edit already shows that part. Cut a different one.`);
+    else if (!recap && seen.some((c) => c.mediaId === id && (shown.get(id) ?? []).some(([a, b]) => Math.min(b, c.outS) - Math.max(a, c.inS) > 1))) errors.push(`Clip ${tag}: another edit already shows that part. Cut a different one.`);
     const speaks = videoType === "yap" || videoType === "trading";
     const t = r?.video_type as string | null | undefined;
-    if (t && (t === "yap" || t === "trading") !== speaks) errors.push(`Clip ${tag} is marked ${t}, not ${videoType}.`);
+    // A cover may show anything of his: the chart, or the set he's talking about.
+    if (t && takes.has(id) && (t === "yap" || t === "trading") !== speaks) errors.push(`Clip ${tag} is marked ${t}, not ${videoType}.`);
     const d = num(r?.duration_s);
     if (d) durations.set(id, d);
   }
@@ -396,7 +411,7 @@ export async function checkCloudHandIn(db: AutoEditDb, input: CloudEditInput, li
   // The words: voice.md and the location boundary, on the caption, the title and everything on screen.
   if (caption) for (const m of lint(caption, "caption")) errors.push(`Caption: ${m}.`);
   if (title) for (const m of lint(title, "title")) errors.push(`Title: ${m}.`);
-  if (template !== "talking") for (const [what, t] of [["Caption", caption], ["Title", title]] as const) if (t && mentionsWeight(t)) errors.push(`${what}: never the weight. Talk about the reps, or going to failure.`);
+  if (videoType === "workout" || videoType === "physique") for (const [what, t] of [["Caption", caption], ["Title", title]] as const) if (t && mentionsWeight(t)) errors.push(`${what}: never the weight. Talk about the reps, or going to failure.`);
   for (const t of edl.texts) for (const m of lint(t.text.replace(/\n/g, " "), "hook")) errors.push(`Text "${t.text.replace(/\n/g, " ").slice(0, 30)}": ${m}.`);
   if (edl.captions) for (const m of lint(edl.captions.words.map((w) => w[0]).join(" "), "speech")) errors.push(`Captions: ${m}.`);
   const note = line(input.note, 300);
@@ -416,7 +431,7 @@ export async function checkCloudHandIn(db: AutoEditDb, input: CloudEditInput, li
   if (edl.sound) {
     const s = await db.query(`select 1 from sounds where id = $1 and archived_at is null`, [edl.sound.soundId]);
     if (!s.rows[0]) errors.push("That sound isn't in Sounds.");
-    const misfit = soundMisfit((await getSoundNotes(db))[edl.sound.soundId]?.use, template === "talking");
+    const misfit = soundMisfit((await getSoundNotes(db))[edl.sound.soundId]?.use, videoType === "yap" || videoType === "trading");
     if (misfit) errors.push(misfit);
   }
   if (errors.length) return { ok: false, errors: [...new Set(errors)] };

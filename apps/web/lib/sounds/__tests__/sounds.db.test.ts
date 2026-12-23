@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { CLOUD_SOUNDS_KEY, SOUND_NOTE_LIMITS } from "@autopilot/media/src/cloud-sounds.js";
+import { CLOUD_SOUNDS_KEY, setSoundUse, SOUND_NOTE_LIMITS } from "@autopilot/media/src/cloud-sounds.js";
 import { SOUND_MAX_BYTES, SOUND_NOTE_MAX } from "../limits.js";
 import { addSound, archiveSound, listSounds, sniffSound } from "../sounds.js";
 import { handleSoundUpload } from "../upload.js";
@@ -111,6 +111,21 @@ describe.skipIf(!url)("sounds data layer (db)", () => {
     expect((await send("name=x.mp3", bytes, { "content-length": String(bytes.length + 5) })).status).toBe(400);
     expect((await send("name=x.mp3", bytes, { "content-length": String(SOUND_MAX_BYTES + 1) })).status).toBe(413);
     expect((await send("name=x.txt", new Uint8Array([1, 2, 3]))).status).toBe(422);
+  });
+
+  it("a session adds new sounds only: what he has, chose or archived stays as he left it", async () => {
+    const send = (body: Uint8Array, q = "") => handleSoundUpload({ db, put, session: true, log: () => {} }, new Request(`http://x/app/api/editor/sounds?name=cut.mp3&title=Cut&use=gym${q}`, { method: "POST", body: body as BodyInit }));
+    const bytes = (t: string) => new Uint8Array([...MP3, ...new TextEncoder().encode(`${t} ${run}`)]);
+    const { id, already } = (await (await send(bytes("cut"))).json()) as { id: string; already: boolean };
+    expect(already).toBe(false);
+    const his = async () => (await listSounds(db)).find((s) => s.id === id);
+    expect(await his()).toMatchObject({ name: "Cut", use: "gym" });
+    await setSoundUse(db as never, id, { use: "talk" });
+    expect(await (await send(bytes("cut"))).json()).toEqual({ id, already: true });
+    expect(await his()).toMatchObject({ use: "talk" });
+    await archiveSound(db, id);
+    expect((await send(bytes("cut"))).status).toBe(422);
+    expect(await his()).toBeUndefined();
   });
 
   it("archiveSound hides it from the picker; re-adding the file brings it back", async () => {

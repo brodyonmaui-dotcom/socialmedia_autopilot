@@ -73,7 +73,7 @@ export interface RunEdlInputs extends Omit<EdlInputs, "clipHasAudio" | "plainFon
 export async function runEdl(edl: Edl, inputs: RunEdlInputs, opts: { timeoutMs?: number } = {}): Promise<{ outPath: string; durationS: number; after: FixStats }> {
   const timeoutMs = opts.timeoutMs ?? EDL_LIMITS.timeoutMs;
   const out = resolve(inputs.outPath);
-  const reads = [...inputs.clipPaths, ...(inputs.soundPath ? [inputs.soundPath] : [])].map((p) => resolve(p));
+  const reads = [...inputs.clipPaths, ...(inputs.coverPaths ?? []), ...(inputs.soundPath ? [inputs.soundPath] : [])].map((p) => resolve(p));
   if (reads.includes(out)) throw new FixError("The export must be a new file, never over a clip.", "unsafe");
   if (existsSync(out)) throw new FixError("The output file already exists; nothing was overwritten.", "unsafe");
   if (inputs.fontPath && edl.texts.length && !existsSync(inputs.fontPath)) throw new FixError("The text font is missing in the worker. Rebuild the worker image.", "refused");
@@ -82,10 +82,14 @@ export async function runEdl(edl: Edl, inputs: RunEdlInputs, opts: { timeoutMs?:
   inputs = { ...inputs, fontFor: inputs.fontFor ?? studioFontFor() };
   try {
     const probes = new Map<string, Awaited<ReturnType<typeof probe>>>();
-    for (const p of new Set(inputs.clipPaths)) probes.set(p, await probe(p));
+    for (const p of new Set([...inputs.clipPaths, ...(inputs.coverPaths ?? [])])) probes.set(p, await probe(p));
     edl.clips.forEach((c, i) => {
       const pr = probes.get(inputs.clipPaths[i]!)!;
       if (pr.durationS > 0 && c.outS > pr.durationS + 0.05) throw new FixError(`Clip ${i + 1}'s out point is past the end of the clip.`, "refused");
+    });
+    (edl.covers ?? []).forEach((c, i) => {
+      const len = probes.get(inputs.coverPaths?.[i] ?? "")?.durationS ?? 0;
+      if (len > 0 && c.inS + c.endS - c.startS > len + 0.05) throw new FixError(`Cover ${i + 1} runs past the end of its clip.`, "refused");
     });
     const hasAudio = inputs.clipPaths.map((p) => probes.get(p)!.hasAudio);
     if (edl.clips.length > EDL_LIMITS.singlePassMaxClips) {

@@ -84,6 +84,10 @@ describe("captions from what was heard", () => {
   it("each word at the moment it's heard in the cut video; words cut out are gone", () => {
     const heard: Words = [{ s: 1, e: 9, w: [["So", 1, 1.4], ["um", 4, 4.3], ["listen.", 6.9, 7.5]] }];
     expect(captionWords(heard, [{ inS: 0.5, outS: 3 }, { inS: 7, outS: 9 }])).toEqual([["So", 0.5, 0.9], ["listen.", 2.5, 3]]);
+    // Two takes: each cut's words come from its own.
+    const chart: Words = [{ s: 0, e: 2, w: [["Here", 1, 1.5]] }];
+    const cuts = [{ mediaId: "a", inS: 0, outS: 3 }, { mediaId: "b", inS: 0.5, outS: 2 }, { mediaId: "c", inS: 0, outS: 2 }];
+    expect(captionWords(new Map([["a", heard], ["b", chart]]), cuts)).toEqual([["So", 1, 1.4], ["Here", 3.5, 4]]);
   });
 });
 

@@ -41,13 +41,13 @@ Formats that work are a skeleton: how long, what comes first, how often it chang
 9. **Let the last rep land.** End half a second to a second after the last rep or the last word. Never cut mid-rep or mid-word.
 
 ## Formats
-| | Gym edit | Day breakdown | Split breakdown | Talking |
-|---|---|---|---|---|
-| Length ✔ | 7–20 s | 20–65 s | 18–45 s | 8–90 s |
-| Cuts ✔ | 1–2, each 2 s+ | 4–12, each 2 s+ | 6–30, each 0.9 s+ | as few as possible, each 2 s+, from one take |
-| First frame | first rep | title ✔ over a pose or his best set | title ✔ + a strong rep | him mid-sentence |
-| Words | none, or one dry line ✔ | title, then each exercise | title, day headers, pill, tally | every word as he says it |
-| Sound | song over gym sound, or gym sound alone | same | same | his voice; bed ≤ 0.15 or none ✔ |
+| | Gym edit | Day breakdown | Split breakdown | Talking | Trading edit |
+|---|---|---|---|---|---|
+| Length ✔ | 7–20 s | 20–65 s | 18–45 s | 8–90 s, trading to 120 s | 7–40 s |
+| Cuts ✔ | 1–2, each 2 s+ | 4–12, each 2 s+ | 6–30, each 0.9 s+ | as few as possible, each 2 s+, from one take (trading: up to 6) | 1–12, each 0.9 s+ |
+| First frame | first rep | title ✔ over a pose or his best set | title ✔ + a strong rep | him mid-sentence | him at the screens |
+| Words | none, or one dry line ✔ | title, then each exercise | title, day headers, pill, tally | every word as he says it | none, or one line ✔ |
+| Sound | song over gym sound, or gym sound alone | same | same | his voice; bed ≤ 0.15 or none ✔ | a sound that carries it ✔, the room ≤ 0.15 ✔ |
 
 - **Gym edit:** one continuous set, 4 to 10 clear reps, whole range of motion in frame. The harder-looking set wins, not the heavier.
 - **Day breakdown:** his own logs are the model: 3 to 4 s of a pose or the best set, then 7 to 9 exercises in the order he trained, 4 to 6 s each, one song, 32 to 55 s in all. Label = exercise, then sets × reps **only if he gave them** (his split, the clip's topic, or he says it). Never guess a rep count or an exercise; leave it off.
@@ -58,6 +58,9 @@ Formats that work are a skeleton: how long, what comes first, how often it chang
   - More than about one jump per 8 s feels chopped. ✔ (warning) Pick another part instead.
   - Keep his order ✔ and his meaning. Never join two half-sentences into something he didn't say.
   - **Words on screen: every word comes up as he says it.** He tried it against an opening line only and kept this one (2026-12-22). One version is enough; make a second (`variantOf`) only when two openings are both strong, or he asks.
+- **Trading, when he explains:** his own finished one is the model: his face with the hook, about a minute of the screen he films while explaining, then his face again. Each take in its own order.
+- **Something shown over his voice** (`covers`): the chart, the set or the thing he's talking about, on the word it's about. At least 2 s each ✔, never back to his face for less than a second in between ✔, never footage already in the video ✔. He opens the video himself and is on screen for a fifth of it at least ✔ (warning).
+- **Trading edit, when he doesn't talk:** him at the desk while the quote runs, the charts close up from the drop on. Calm, dark, few cuts. His screens and his room, or it isn't worth making.
 - **Dead space goes everywhere:** walking to the bar, fiddling with the phone, waiting between sets, the empty stretches of a long recording. Take the whole gap out in one cut. Don't trim the small pauses.
 - **Shorts from a long recording** (a long yap, a podcast): the talking rules, plus:
   - One short = one idea, 20 to 60 s, that makes sense to someone who saw nothing else. No "like I said", no answer without its question.
@@ -75,13 +78,13 @@ Formats that work are a skeleton: how long, what comes first, how often it chang
 - Sizes: title 0.075, label or line 0.06.
 
 ## Songs
-From his Sounds only (`editor sounds`), the least used first, never one a rule rules out. He says there what each one is for, gym or talking ✔, and sometimes which part to use: his note wins. Otherwise start on a part that already moves, not on a slow intro. Someone speaking in it (a speech, lyrics up front) never goes under his own voice. If nothing fits: no song, and say so in `note`.
+From his Sounds only (`editor sounds`), the least used first, never one a rule rules out. He says there what each one is for, gym or talking ✔, and sometimes which part to use: his note wins. Otherwise start on a part that already moves, not on a slow intro. Someone speaking in it (a speech, a film quote, lyrics up front) never goes under his own voice: those are for videos without talking. With a quote and a drop in it, the picture changes on the drop. If nothing fits: no song, and say so in `note`.
 
 ## Caption and title
 voice.md decides. One thought, specific to this footage. Not a summary of the video, no question bait. Trading: only numbers he said himself, with "Not financial advice."
 
 ## Never
-- **Anything that shows where he is:** the name or logo of a gym, school, team, town or employer on a wall, a sign or someone else, street views, number plates, mail, badges, maps, screens with an address or account. Whatever is written on the weights, the machines or his own clothes and belt is fine (his words, 2026-12-22). Look for this in **every** source frame, not just the final. If it can't be cut around, don't use the clip.
+- **Anything that shows where he is:** the name or logo of a gym, school, team, town or employer on a wall, a sign or someone else, street views, number plates, mail, badges, maps, screens with a name, an address, an account number or a balance (trading: check every frame of a chart). Whatever is written on the weights, the machines or his own clothes and belt is fine (his words, 2026-12-22). Look for this in **every** source frame, not just the final. If it can't be cut around, don't use the clip.
 - Another person's face as the subject, or anyone who might mind (changing room, kids).
 - A failed or risky rep played for laughs, body shaming, "before/after" claims, medical or money promises.
 - An example video (another creator's) or a finished video of his own as footage. ✔

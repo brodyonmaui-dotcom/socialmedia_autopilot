@@ -5,7 +5,8 @@
  */
 import { captionLines, EDL_CAPTIONS, EDL_LIMITS, outputDuration, textLayout, type Edl, type EdlText } from "./edl.js";
 
-export const CLOUD_TEMPLATES = ["gym-edit", "day-breakdown", "split-breakdown", "talking"] as const;
+/** "montage" = a trading edit: him at the screens and the charts, cut to a sound (a quote, then the drop), nobody talking. */
+export const CLOUD_TEMPLATES = ["gym-edit", "day-breakdown", "split-breakdown", "talking", "montage"] as const;
 export type CloudTemplate = (typeof CLOUD_TEMPLATES)[number];
 export const isCloudTemplate = (v: unknown): v is CloudTemplate => (CLOUD_TEMPLATES as readonly unknown[]).includes(v);
 export const CLOUD_VIDEO_TYPES = ["workout", "physique", "yap", "trading"] as const;
@@ -49,15 +50,18 @@ interface FormatRule {
   clips: [number, number];
   /** Shortest cut on screen, seconds. */
   minCutS: number;
+  /** What it's made from. */
+  types: readonly CloudVideoType[];
   maxTexts: number;
   /** A text must be on screen from the first frame. */
   titleFirst: boolean;
 }
 export const CLOUD_FORMATS: Record<CloudTemplate, FormatRule> = {
-  "gym-edit": { label: "Gym edit", length: [7, 20], clips: [1, 2], minCutS: 2, maxTexts: 1, titleFirst: false },
-  "day-breakdown": { label: "Day breakdown", length: [20, 65], clips: [4, 12], minCutS: 2, maxTexts: 16, titleFirst: true },
-  "split-breakdown": { label: "Split breakdown", length: [18, 45], clips: [6, 30], minCutS: 0.9, maxTexts: 40, titleFirst: true },
-  talking: { label: "Talking", length: [8, 90], clips: [1, 15], minCutS: 2, maxTexts: 2, titleFirst: false },
+  "gym-edit": { label: "Gym edit", length: [7, 20], clips: [1, 2], minCutS: 2, types: ["workout", "physique"], maxTexts: 1, titleFirst: false },
+  "day-breakdown": { label: "Day breakdown", length: [20, 65], clips: [4, 12], minCutS: 2, types: ["workout"], maxTexts: 16, titleFirst: true },
+  "split-breakdown": { label: "Split breakdown", length: [18, 45], clips: [6, 30], minCutS: 0.9, types: ["workout"], maxTexts: 40, titleFirst: true },
+  talking: { label: "Talking", length: [8, 90], clips: [1, 15], minCutS: 2, types: ["yap", "trading"], maxTexts: 2, titleFirst: false },
+  montage: { label: "Trading edit", length: [7, 40], clips: [1, 12], minCutS: 0.9, types: ["trading"], maxTexts: 1, titleFirst: false },
 };
 
 /**
@@ -66,6 +70,11 @@ export const CLOUD_FORMATS: Record<CloudTemplate, FormatRule> = {
  * whole false start or detour. TOUCH = two pieces that follow on, which is only a change of framing.
  */
 export const TALKING_CUT = { minSkipS: 1.5, touchS: 0.05, calmS: 8 } as const;
+
+/** Trading days (his own finished one, 94 s, is face, then the chart he films while explaining, then face): a few takes in one video. */
+export const TRADING_TALK = { takesMax: 6, maxS: 120 } as const;
+/** Pictures over his voice: calm, never a flash; more than this share of the video and he's hardly in it. */
+export const COVER = { minS: 2, shareMax: 0.8 } as const;
 
 export interface CloudEditPlan {
   template: CloudTemplate;
@@ -99,12 +108,13 @@ export function checkCloudEdit(p: CloudEditPlan, durations: ReadonlyMap<string, 
   const { edl } = p;
   const f = CLOUD_FORMATS[p.template];
   const talking = p.template === "talking";
-  const speaks = p.videoType === "yap" || p.videoType === "trading";
-  if (talking !== speaks) errors.push(talking ? "Talking is for Yap and Trading takes." : `${f.label} is for Workout and Physique clips.`);
-  if ((p.template === "day-breakdown" || p.template === "split-breakdown") && p.videoType === "physique") errors.push(`${f.label} is for Workout clips.`);
+  /** Lifting on screen: no weights, words above the waist, the gym under the song. */
+  const gym = !talking && p.template !== "montage";
+  if (!f.types.includes(p.videoType)) errors.push(`${f.label} is for ${f.types.map((t) => t[0]!.toUpperCase() + t.slice(1)).join(" and ")} ${talking ? "takes" : "clips"}.`);
 
   const total = outputDuration(edl);
-  if (total < f.length[0] || total > f.length[1]) errors.push(`${f.label} runs ${f.length[0]} to ${f.length[1]} s; this one is ${s1(total)}.`);
+  const maxS = talking && p.videoType === "trading" ? TRADING_TALK.maxS : f.length[1];
+  if (total < f.length[0] || total > maxS) errors.push(`${f.label} runs ${f.length[0]} to ${maxS} s; this one is ${s1(total)}.`);
   if (edl.clips.length < f.clips[0] || edl.clips.length > f.clips[1]) errors.push(`${f.label} takes ${f.clips[0]} to ${f.clips[1]} cuts; this one has ${edl.clips.length}.`);
 
   // Cuts: long enough to see, real speed, inside the file, no footage shown twice.
@@ -122,9 +132,12 @@ export function checkCloudEdit(p: CloudEditPlan, durations: ReadonlyMap<string, 
     }
   });
   if (talking) {
-    if (new Set(edl.clips.map((c) => c.mediaId)).size > 1) errors.push("A talking video comes from one take.");
-    if (edl.clips.some((c, i) => i > 0 && c.inS < edl.clips[i - 1]!.outS - 0.001)) errors.push("A talking video keeps what was said in the order it was said.");
-    const skips = edl.clips.slice(1).map((c, i) => c.inS - edl.clips[i]!.outS);
+    const takes = new Set(edl.clips.map((c) => c.mediaId)).size;
+    if (p.videoType === "trading" && takes > TRADING_TALK.takesMax) errors.push(`A trading video takes at most ${TRADING_TALK.takesMax} takes; this one has ${takes}.`);
+    else if (p.videoType !== "trading" && takes > 1) errors.push("A talking video comes from one take. To show something else while he talks, use covers.");
+    if (edl.clips.some((c, i) => edl.clips.slice(0, i).some((o) => o.mediaId === c.mediaId && c.inS < o.outS - 0.001))) errors.push("A talking video keeps what was said in the order it was said.");
+    // What comes out between two pieces of the same take; another take is a change of scene, not a jump.
+    const skips = edl.clips.slice(1).map((c, i) => (c.mediaId === edl.clips[i]!.mediaId ? c.inS - edl.clips[i]!.outS : 0));
     skips.forEach((s, i) => {
       if (s > TALKING_CUT.touchS && s < TALKING_CUT.minSkipS - 0.001) errors.push(`Between cuts ${i + 1} and ${i + 2} only ${s1(s)} comes out. Leave normal pauses in: cut silences over 2 s (keep about 0.25 s of air on each side) or a whole false start.`);
     });
@@ -132,6 +145,21 @@ export function checkCloudEdit(p: CloudEditPlan, durations: ReadonlyMap<string, 
     if (jumps > Math.ceil(total / TALKING_CUT.calmS)) warnings.push(`${jumps} jumps in ${s1(total)} feels chopped. Keep only the ones it needs.`);
     if (edl.audio !== "voice") errors.push('Set audio to "voice" on a talking video.');
   }
+  const covers = edl.covers ?? [];
+  if (covers.length && !talking) errors.push("Covers are for talking videos. Anything else is cut from its clips.");
+  covers.forEach((c, i) => {
+    const d = c.endS - c.startS;
+    if (d < COVER.minS - 0.001) errors.push(`Cover ${i + 1} is up for ${s1(d)}; at least ${COVER.minS} s, or it flashes by.`);
+    const len = durations.get(c.mediaId);
+    const from = c.inS;
+    const twice = (o: { mediaId: string; inS: number }, end: number) => o.mediaId === c.mediaId && Math.min(end, from + d) - Math.max(o.inS, from) > 0.1;
+    if (edl.clips.some((o) => twice(o, o.outS)) || covers.slice(0, i).some((o) => twice(o, o.inS + o.endS - o.startS))) errors.push(`Cover ${i + 1} shows footage that's already in this video.`);
+    if (len != null && c.inS + d > len + 0.05) errors.push(`Cover ${i + 1} needs its clip up to ${s1(c.inS + d)}, but that clip is ${s1(len)} long.`);
+    if (i > 0 && c.startS - covers[i - 1]!.endS > 0.001 && c.startS - covers[i - 1]!.endS < 1) errors.push(`Between covers ${i} and ${i + 1} his face is back for less than a second. Let them touch, or leave him longer.`);
+  });
+  const covered = covers.reduce((n, c) => n + c.endS - c.startS, 0);
+  if (covered > COVER.shareMax * total) warnings.push(`Something else is on screen for ${Math.round((covered / total) * 100)}% of the video. Let him be seen, at least at the start and the end.`);
+  else if (covers[0] && covers[0].startS < 1) warnings.push("It doesn't open on him. His own ones do.");
   if (p.template === "split-breakdown" && new Set(edl.clips.map((c) => c.mediaId)).size < 4) errors.push("A split breakdown needs at least 4 different clips.");
   if (p.template === "day-breakdown" && new Set(edl.clips.map((c) => c.mediaId)).size < 3) errors.push("A day breakdown needs at least 3 different clips.");
 
@@ -141,7 +169,7 @@ export function checkCloudEdit(p: CloudEditPlan, durations: ReadonlyMap<string, 
   const font = CLOUD_LOOK.font[talking ? "talking" : "gym"];
   edl.texts.forEach((t, i) => {
     if ((t.font ?? "classic") !== font) errors.push(`Text ${short(t.text)}: the font here is always ${font}.`);
-    if (!talking && mentionsWeight(t.text)) errors.push(`Text ${short(t.text)}: never the weight. Say the reps, or "to failure".`);
+    if (gym && mentionsWeight(t.text)) errors.push(`Text ${short(t.text)}: never the weight. Say the reps, or "to failure".`);
     if (!(CLOUD_LOOK.colors as readonly string[]).includes(t.color ?? "#FFFFFF")) errors.push(`Text ${short(t.text)}: text is white (black only on a white pill).`);
     if (t.bg === "outline") errors.push(`Text ${short(t.text)}: no outlined text.`);
     if (/!/.test(t.text)) errors.push(`Text ${short(t.text)}: no exclamation marks on screen.`);
@@ -152,7 +180,7 @@ export function checkCloudEdit(p: CloudEditPlan, durations: ReadonlyMap<string, 
     if (p.template !== "split-breakdown" && t.endS - t.startS < need - 0.05) errors.push(`Text ${short(t.text)} is up ${s1(t.endS - t.startS)}; it needs ${s1(need)} to read.`);
     const b = box(t);
     if (b.top < EDL_LIMITS.topMargin - 0.005 || b.bottom > 1 - EDL_LIMITS.bottomMargin + 0.05) errors.push(`Text ${short(t.text)} sits under the app's buttons. Keep all of it between ${EDL_LIMITS.topMargin} and 0.83 of the height.`);
-    else if (!talking && b.bottom > CLOUD_LOOK.gymTextBottom) errors.push(`Text ${short(t.text)} hangs at waist height. In gym videos all words stay in the upper half (it ends at ${Math.round(b.bottom * 100) / 100}).`);
+    else if (gym && b.bottom > CLOUD_LOOK.gymTextBottom) errors.push(`Text ${short(t.text)} hangs at waist height. In gym videos all words stay in the upper half (it ends at ${Math.round(b.bottom * 100) / 100}).`);
     for (let j = 0; j < i; j++) {
       const o = edl.texts[j]!;
       const ob = box(o);
@@ -175,7 +203,9 @@ export function checkCloudEdit(p: CloudEditPlan, durations: ReadonlyMap<string, 
   // Sound: his real sound is always there. The song leads in a gym video and stays under his voice in a talking one.
   if (edl.originalVolume < CLOUD_LOOK.minOriginalVolume) errors.push(`Keep the real sound in: originalVolume at least ${CLOUD_LOOK.minOriginalVolume}.`);
   if (talking && edl.sound && edl.sound.volume > CLOUD_LOOK.maxVoiceBed) errors.push(`The music is too loud here: at most ${CLOUD_LOOK.maxVoiceBed}.`);
-  if (!talking && edl.sound && edl.audio !== "gym") errors.push('Set audio to "gym" when there\'s a song, so grunts and plates don\'t jump over it.');
+  if (p.template === "montage" && !edl.sound) errors.push("A trading edit is cut to a sound: pick one.");
+  if (p.template === "montage" && edl.originalVolume > CLOUD_LOOK.maxVoiceBed) errors.push(`The sound carries a trading edit: originalVolume at most ${CLOUD_LOOK.maxVoiceBed}.`);
+  if (gym && edl.sound && edl.audio !== "gym") errors.push('Set audio to "gym" when there\'s a song, so grunts and plates don\'t jump over it.');
   if (edl.coverS == null) errors.push("Pick a cover frame (coverS).");
   if (edl.fit === "fit") warnings.push("Blurred side bars: only for a clip filmed sideways.");
   return { errors: [...new Set(errors)], warnings: [...new Set(warnings)] };
