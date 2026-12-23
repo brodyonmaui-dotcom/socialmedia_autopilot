@@ -35,6 +35,16 @@ describe("checkCloudEdit", () => {
     expect(asked.warnings.join()).toMatch(/pops up at 5 s/);
     expect(checkCloudEdit({ ...long, edl: edl({ clips: [{ mediaId: id(1), inS: 0, outS: 70, speed: 1 }] }) }, undefined, { asked: true }).errors.join()).toMatch(/7 to 60 s/);
   });
+  it("a joke in two parts he asked for: the second line comes with the cut; without his asking it stays one text", () => {
+    const joke = (second: number): CloudEditPlan => ({
+      template: "gym-edit",
+      videoType: "workout",
+      edl: edl({ clips: [{ mediaId: id(1), inS: 1, outS: 4, speed: 1 }, { mediaId: id(1), inS: 60, outS: 69, speed: 1 }], texts: [text("let’s skip today", 0, 3), text("two minutes later:", second, second + 4)] }),
+    });
+    expect(checkCloudEdit(joke(3), undefined, { asked: true })).toMatchObject({ errors: [], warnings: expect.not.arrayContaining([expect.stringMatching(/pops up/)]) });
+    expect(checkCloudEdit(joke(5), undefined, { asked: true }).warnings.join()).toMatch(/pops up at 5 s/);
+    expect(errs(joke(3))).toMatch(/at most 1 text/);
+  });
   it("gym edit: words from the first frame and centered, or none", () => {
     const line = (startS: number, over: Partial<EdlText> = {}) => errs({ template: "gym-edit", videoType: "workout", edl: edl({ texts: [text("lost count at six", startS, startS + 3, over)] }) });
     expect(line(0)).toBe("");

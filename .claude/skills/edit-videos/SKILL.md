@@ -43,7 +43,7 @@ He watches a list in Review: what's next, how far it is, when it's ready. Work i
               "texts": [],
               "sound": { "soundId": "…", "offsetS": 4, "volume": 1 }, "originalVolume": 0.3, "audio": "gym", "coverS": 4 } }
    ```
-   A text, when the video needs one: `{ "text": "looked lighter in my head", "startS": 0, "endS": 4, "position": "top", "style": "bold", "font": "clean", "bg": "shadow", "size": 0.06, "y": 0.18 }`. In a gym edit it's there from 0 and centered, or it isn't there.
+   A text, when the video needs one: `{ "text": "looked lighter in my head", "startS": 0, "endS": 4, "position": "top", "style": "bold", "font": "clean", "bg": "shadow", "size": 0.06, "y": 0.18 }`. In a gym edit it's there from 0 and centered, or it isn't there. Only when he asked for a joke in two parts: a second text that starts exactly at a cut.
    `template`: gym-edit, day-breakdown, split-breakdown, talking, montage (= trading edit). Text times are on the finished video. Sound and font per kind:
    - **Gym:** font `clean`, words in the upper half. With a song: `"audio": "gym"` and `gymShare` (0.3 unless he says otherwise); `render` measures both sounds and sets the two volumes itself. `sound: null` = TikTok goes to his inbox so he can add one.
    - **Talking:** `"audio": "voice"`, font `classic` for a hook line, `sound` null or at most 0.15.

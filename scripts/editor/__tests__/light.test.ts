@@ -33,8 +33,12 @@ describe("clip light", () => {
       expect(darker.avg).toBeLessThan(brighter.avg);
       expect(lightProblem(darker)).toBeNull();
       expect(lightProblem(brighter)).toBeNull();
-      expect(look.filter).toMatch(/^curves=master='0\.000\/0\.000 .* 1\.000\/0\.950',eq=saturation=0\.85$/);
+      expect(look.filter).toMatch(/^curves=master='0\.000\/0\.000 .* 1\.000\/0\.950',eq=saturation=0\.\d\d$/);
     }
+    // The harder the curve bends, the more colour comes out: skin in a bright gym turned red (2026-12-23).
+    const colour = (h: Float64Array) => Number(/saturation=(.+)$/.exec(gymLook(h)!.filter)![1]);
+    expect(colour(gym(45, 105))).toBeGreaterThan(0.7);
+    expect(colour(gym(110, 185))).toBeLessThan(0.65);
     expect(gymLook(new Float64Array(256))).toBeNull();
   });
   it("a hand-set gamma is capped and works on a normal clip", () => {

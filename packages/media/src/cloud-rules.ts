@@ -59,7 +59,7 @@ interface FormatRule {
   length: [number, number];
   clips: [number, number];
   /** How far length and cuts may go when he asked for this very video. */
-  asked?: { maxS: number; clips: number };
+  asked?: { maxS: number; clips: number; texts?: number };
   /** Shortest cut on screen, seconds. */
   minCutS: number;
   /** What it's made from. */
@@ -69,7 +69,7 @@ interface FormatRule {
   titleFirst: boolean;
 }
 export const CLOUD_FORMATS: Record<CloudTemplate, FormatRule> = {
-  "gym-edit": { label: "Gym edit", length: [7, 20], clips: [1, 2], asked: { maxS: 60, clips: 12 }, minCutS: 2, types: ["workout", "physique"], maxTexts: 1, titleFirst: false },
+  "gym-edit": { label: "Gym edit", length: [7, 20], clips: [1, 2], asked: { maxS: 60, clips: 12, texts: 2 }, minCutS: 2, types: ["workout", "physique"], maxTexts: 1, titleFirst: false },
   "day-breakdown": { label: "Day breakdown", length: [20, 65], clips: [4, 12], asked: { maxS: 90, clips: 20 }, minCutS: 2, types: ["workout"], maxTexts: 16, titleFirst: true },
   "split-breakdown": { label: "Split breakdown", length: [18, 45], clips: [6, 30], asked: { maxS: 60, clips: 40 }, minCutS: 0.9, types: ["workout"], maxTexts: 40, titleFirst: true },
   talking: { label: "Talking", length: [8, 90], clips: [1, 15], minCutS: 2, types: ["yap", "trading"], maxTexts: 2, titleFirst: false },
@@ -178,16 +178,21 @@ export function checkCloudEdit(p: CloudEditPlan, durations: ReadonlyMap<string, 
   if (p.template === "day-breakdown" && new Set(edl.clips.map((c) => c.mediaId)).size < 3) errors.push("A day breakdown needs at least 3 different clips.");
 
   // Words on screen: one look, readable, inside the safe area, never on top of each other.
-  if (edl.texts.length > f.maxTexts) errors.push(`${f.label} takes at most ${f.maxTexts} text${f.maxTexts === 1 ? "" : "s"}; this one has ${edl.texts.length}.`);
+  const maxTexts = (o.asked && f.asked?.texts) || f.maxTexts;
+  if (edl.texts.length > maxTexts) errors.push(`${f.label} takes at most ${maxTexts} text${maxTexts === 1 ? "" : "s"}; this one has ${edl.texts.length}.`);
   if (f.titleFirst && !edl.texts.some((t) => t.startS <= 0.1)) errors.push(`${f.label} opens with its title on the first frame.`);
   const font = CLOUD_LOOK.font[talking ? "talking" : "gym"];
-  if (p.template === "gym-edit")
+  if (p.template === "gym-edit") {
+    // Where the picture changes: a joke in two parts ("same mf 2 minutes later:") may bring its second line there.
+    let end = 0;
+    const cuts = edl.clips.map((c) => (end += (c.outS - c.inS) / c.speed));
     for (const t of edl.texts) {
       // "Haphazardly popping on screen" and "off-centered and partially covering my head" (2026-12-23).
       const taste = o.asked ? warnings : errors;
-      if (t.startS > 0.1) taste.push(`Text ${short(t.text)} pops up at ${s1(t.startS)}. In a gym edit words are there from the first frame, or not at all.`);
+      if (t.startS > 0.1 && !(o.asked && cuts.some((c) => Math.abs(c - t.startS) < 0.06))) taste.push(`Text ${short(t.text)} pops up at ${s1(t.startS)}. In a gym edit words are there from the first frame, or not at all.`);
       if (Math.abs((t.x ?? 0.5) - 0.5) > 0.02 || (t.align ?? "center") !== "center") taste.push(`Text ${short(t.text)} is off center. Center it, clear of his head.`);
     }
+  }
   edl.texts.forEach((t, i) => {
     if ((t.font ?? "classic") !== font) errors.push(`Text ${short(t.text)}: the font here is always ${font}.`);
     if (gym && mentionsWeight(t.text)) errors.push(`Text ${short(t.text)}: never the weight. Say the reps, or "to failure".`);
