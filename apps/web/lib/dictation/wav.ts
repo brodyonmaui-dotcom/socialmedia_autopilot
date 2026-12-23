@@ -34,6 +34,58 @@ export function encodeWav(samples: Float32Array): ArrayBuffer {
   return buf;
 }
 
+/**
+ * Cuts a running recording into pieces at pauses, so the words can be written down while he's still talking. A piece ends
+ * after 6 s or more once it has been quiet for 0.3 s; after 20 s without a pause, at the quietest moment of the last 10 s.
+ */
+export class PauseCutter {
+  private parts: Float32Array[] = [];
+  private pending: number[] = [];
+  private loud: number[] = []; // loudness per 100 ms
+  private readonly win: number;
+  constructor(readonly rate: number) {
+    this.win = Math.round(rate / 10);
+  }
+  /** More samples in; a finished piece out, or null. */
+  push(samples: Float32Array): Float32Array | null {
+    const before = this.loud.length;
+    for (const x of samples) {
+      this.pending.push(x);
+      if (this.pending.length < this.win) continue;
+      const w = Float32Array.from(this.pending);
+      this.pending = [];
+      this.parts.push(w);
+      this.loud.push(Math.sqrt(w.reduce((a, v) => a + v * v, 0) / w.length));
+    }
+    const n = this.loud.length;
+    if (n < 60 || n === before) return null;
+    const speech = [...this.loud].sort((a, b) => a - b)[Math.floor(n * 0.9)]!;
+    if (this.loud.slice(-3).every((l) => l < Math.max(0.003, speech * 0.2))) return this.take(n - 1);
+    if (n < 200) return null;
+    let at = n - 100;
+    for (let i = at; i < n; i++) if (this.loud[i]! < this.loud[at]!) at = i;
+    return this.take(at);
+  }
+  /** What's left when he stops. */
+  rest(): Float32Array {
+    const tail = Float32Array.from(this.pending);
+    this.pending = [];
+    this.parts.push(tail);
+    return this.take(this.parts.length);
+  }
+  private take(n: number): Float32Array {
+    const cut = this.parts.splice(0, n);
+    this.loud.splice(0, n);
+    const out = new Float32Array(cut.reduce((a, c) => a + c.length, 0));
+    let at = 0;
+    for (const c of cut) {
+      out.set(c, at);
+      at += c.length;
+    }
+    return out;
+  }
+}
+
 /** "0:07" */
 export const clock = (s: number): string => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 

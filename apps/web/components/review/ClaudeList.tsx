@@ -102,7 +102,7 @@ function Row({ row, n, only }: { row: ListRow; n: number; only: boolean }) {
       {open ? (
         <div className="flex flex-col gap-4 pb-3 pt-2 sm:flex-row">
           {row.old ? (
-            <video controls playsInline preload="metadata" poster={row.old.posterUrl ?? undefined} aria-label={`${row.title}, the version you sent back`} src={row.old.clipUrl} className="aspect-[9/16] w-[min(60%,180px)] shrink-0 self-center rounded-ds-sm bg-ds-raised object-cover sm:self-start" />
+            <video controls playsInline preload="none" poster={row.old.posterUrl ?? undefined} aria-label={`${row.title}, the version you sent back`} src={row.old.clipUrl} className="aspect-[9/16] w-[min(60%,180px)] shrink-0 self-center rounded-ds-sm bg-ds-raised object-cover sm:self-start" />
           ) : null}
           <div className="flex min-w-0 flex-1 flex-col items-start gap-3">
             {row.problem ? <p className="text-[14px] text-ds-text">{row.problem}</p> : null}

@@ -221,4 +221,23 @@
     animation: none !important;
   }
 }
+/* Tap feedback: grows towards the end and waits there until the page is in (components/ui/NavProgress.tsx). */
+@keyframes ds-nav-grow {
+  from { transform: scaleX(0.08); }
+  to { transform: scaleX(0.9); }
+}
+.ds-nav-progress {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 90;
+  height: 3px;
+  background: var(--color-ds-accent, currentColor);
+  transform-origin: left;
+  transform: scaleX(0.9);
+  pointer-events: none;
+  animation: ds-nav-grow 6s cubic-bezier(0.1, 0.7, 0.2, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ds-nav-progress { animation: none; }
+}
 /* === end design system v3 === */

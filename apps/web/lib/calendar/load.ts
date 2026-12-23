@@ -97,13 +97,11 @@ export async function loadCalendar(pool: Pool, opts: { from: string; to: string;
   const ctxByBatch = new Map<string, WarningContext>();
   const { timeZone, source: timeZoneSource } = creatorZone();
   const store = new PgBatchStore(pool);
-  for (const r of rows as Array<{ batch_id: string }>) {
-    const batch = await store.loadBatch(r.batch_id);
-    if (batch) batches.push(batch);
-  }
+  for (const batch of await Promise.all((rows as Array<{ batch_id: string }>).map((r) => store.loadBatch(r.batch_id)))) if (batch) batches.push(batch);
   // One sibling query for every batch in view (not one per batch).
   const siblings = await loadClipSiblings(pool, batches.flatMap((b) => b.items), opts.now);
-  for (const batch of batches) ctxByBatch.set(batch.id, await freshen(pool, batch, opts.now, undefined, siblings));
+  const ctxs = await Promise.all(batches.map((b) => freshen(pool, b, opts.now, undefined, siblings)));
+  batches.forEach((b, i) => ctxByBatch.set(b.id, ctxs[i]!));
   const items = batches.flatMap((b) => b.items).filter((i) => {
     if (!i.scheduledFor) return i.status === "draft";
     const d = localDate(new Date(i.scheduledFor), timeZone);
@@ -123,15 +121,11 @@ export async function loadEditorEntries(pool: Pool, now: Date, limit = 4): Promi
   );
   const { timeZone } = creatorZone();
   const store = new PgBatchStore(pool);
-  const loaded: BatchView[] = [];
-  for (const r of rows as Array<{ batch_id: string }>) {
-    const batch = await store.loadBatch(r.batch_id);
-    if (batch) loaded.push(batch);
-  }
+  const loaded = (await Promise.all((rows as Array<{ batch_id: string }>).map((r) => store.loadBatch(r.batch_id)))).filter((b) => b !== null);
   const siblings = await loadClipSiblings(pool, loaded.flatMap((b) => b.items), now);
   const items = [];
+  await Promise.all(loaded.map((b) => freshen(pool, b, now, undefined, siblings)));
   for (const batch of loaded) {
-    await freshen(pool, batch, now, undefined, siblings);
     items.push(...batch.items.filter((i) => i.origin === "editor" && i.status === "draft"));
   }
   const newest = new Map<string, string>();

@@ -12,7 +12,7 @@ import { RedoSheet } from "./RedoSheet.js";
 import { SaveVideo } from "./SaveVideo.js";
 
 /** One card per edit waiting in Review: player, caption, platforms with their next open times, judge chip, the four buttons. */
-export function ReviewCardView({ card }: { card: ReviewCard }) {
+export function ReviewCardView({ card, first = false }: { card: ReviewCard; first?: boolean }) {
   const { item } = card;
   const router = useRouter();
   const [platforms, setPlatforms] = useState<ReviewPlatform[]>(["instagram", "tiktok", "youtube"]);
@@ -59,7 +59,7 @@ export function ReviewCardView({ card }: { card: ReviewCard }) {
         <video
           controls
           playsInline
-          preload="metadata"
+          preload={first ? "metadata" : "none"} // only the top one gets ready ahead of time
           poster={item.posterUrl ?? undefined}
           aria-label={`${typeName(item.videoType)} edit preview`}
           src={item.clipUrl}

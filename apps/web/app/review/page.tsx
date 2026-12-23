@@ -83,9 +83,9 @@ export default async function ReviewPage({ searchParams }: { searchParams: Searc
             </div>
           ) : (
             <ul aria-label="Edits to review" className="flex flex-col gap-3 lg:gap-4">
-              {data.cards.map((c) => (
+              {data.cards.map((c, i) => (
                 <li key={c.item.mediaId}>
-                  <ReviewCardView card={c} />
+                  <ReviewCardView card={c} first={i === 0} />
                 </li>
               ))}
             </ul>

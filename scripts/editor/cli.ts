@@ -416,33 +416,42 @@ export async function main(argv: string[]): Promise<void> {
     const r0 = await localReport(plan, planned);
     if (r0.errors.length) throw new Error(`rules broken:\n- ${r0.errors.join("\n- ")}`);
     await report(plan, "cutting");
+    const took: string[] = [];
+    const timed = async <T>(step: string, f: () => Promise<T>): Promise<T> => {
+      const t = Date.now();
+      const r = await f();
+      took.push(`${step} ${((Date.now() - t) / 1000).toFixed(1)}`);
+      return r;
+    };
     const fonts = studioFonts();
     const soundPath = planned.sound ? await fetchFile("sound", planned.sound.soundId) : undefined;
     const gym = plan.template !== "talking" && plan.template !== "montage";
     const byHand = !!Object.keys(plan.gamma ?? {}).length || (planned.grade ?? "none") !== "none";
     const peaks = new Map<string, number>();
     const looks = new Map<string, string>();
-    for (const id of new Set([...planned.clips, ...(planned.covers ?? [])].map((c) => c.mediaId))) {
-      const { src, info } = await openClip(id);
-      const peak = info.hdr ? 1 : await measurePeak(src, info);
-      peaks.set(id, peak);
-      const g = plan.gamma?.[id];
-      const done = [info.hdr ? "HDR to normal" : "", pictureFilter({ ...info, hdr: false }, { peak }) ? `white was at ${Math.round(peak * 100)}%` : "", g && g !== 1 ? `gamma ${g}` : ""].filter(Boolean);
-      if (gym && !byHand) {
-        // One curve per clip, from all its cuts in this video, so the light doesn't jump between them.
-        const look = gymLook(await lumaHistogram(src, planned.clips.filter((c) => c.mediaId === id), pictureFilter(info, { peak })), plan.light);
-        if (look) looks.set(id, look.filter);
-        if (look) done.push(`gym look${plan.light ? `, ${plan.light}` : ""}`);
+    await timed("light", async () => {
+      for (const id of new Set([...planned.clips, ...(planned.covers ?? [])].map((c) => c.mediaId))) {
+        const { src, info } = await openClip(id);
+        const peak = info.hdr ? 1 : await measurePeak(src, info);
+        peaks.set(id, peak);
+        const g = plan.gamma?.[id];
+        const done = [info.hdr ? "HDR to normal" : "", pictureFilter({ ...info, hdr: false }, { peak }) ? `white was at ${Math.round(peak * 100)}%` : "", g && g !== 1 ? `gamma ${g}` : ""].filter(Boolean);
+        if (gym && !byHand) {
+          // One curve per clip, from all its cuts in this video, so the light doesn't jump between them.
+          const look = gymLook(await lumaHistogram(src, planned.clips.filter((c) => c.mediaId === id), pictureFilter(info, { peak })), plan.light);
+          if (look) looks.set(id, look.filter);
+          if (look) done.push(`gym look${plan.light ? `, ${plan.light}` : ""}`);
+        }
+        if (done.length) say(`light: ${id.slice(0, 8)} (${done.join(", ")})`);
       }
-      if (done.length) say(`light: ${id.slice(0, 8)} (${done.join(", ")})`);
-    }
+    });
     // A cut that needs its picture changed, or comes out of a long recording, is made once as its own small file.
-    const cuts = await pool(planned.clips, 2, async (c, i) => {
+    const cuts = await timed("cuts", () => pool(planned.clips, 2, async (c, i) => {
       const { src, info } = await openClip(c.mediaId);
       const filter = pictureFilter(info, { peak: peaks.get(c.mediaId)!, gamma: plan.gamma?.[c.mediaId], focus: focusOf(plan, i), look: looks.get(c.mediaId) });
       if (!filter && !src.remote && info.durationS <= LONG_S) return { path: src.input, clip: c };
       return { path: await cutPiece(src, info, { id: c.mediaId, inS: c.inS, outS: c.outS, filter, dir: dir("pieces") }), clip: { ...c, inS: 0, outS: Math.round((c.outS - c.inS) * 1000) / 1000 } };
-    });
+    }));
     // What lies over the talk gets the same light, cut out of its own clip; a sideways one keeps its crop for runEdl.
     const laid = await pool(planned.covers ?? [], 2, async (c) => {
       const { src, info } = await openClip(c.mediaId);
@@ -456,18 +465,18 @@ export async function main(argv: string[]): Promise<void> {
     const clips = cuts.map((c) => c.clip);
     const clipPaths = cuts.map((c) => c.path);
     const clipHasAudio = await Promise.all(planned.clips.map(async (c) => (await openClip(c.mediaId)).info.hasAudio));
-    const edl = gym && soundPath ? { ...(await setMix(file, plan, { ...planned, clips }, { clipPaths, clipHasAudio, soundPath, fontPath: fonts.bold })) } : { ...planned, clips, ...covers };
-    const r = await runEdl(edl, { clipPaths, coverPaths, soundPath, fontPath: fonts.bold, plainFontPath: fonts.plain, fontFor: studioFontFor(), outPath: draft });
+    const edl = gym && soundPath ? { ...(await timed("mix", () => setMix(file, plan, { ...planned, clips }, { clipPaths, clipHasAudio, soundPath, fontPath: fonts.bold }))) } : { ...planned, clips, ...covers };
+    const r = await timed("render", () => runEdl(edl, { clipPaths, coverPaths, soundPath, fontPath: fonts.bold, plainFontPath: fonts.plain, fontFor: studioFontFor(), outPath: draft }));
     renameSync(draft, out); // replaces this plan's earlier try, only once the new one is complete
     writeFileSync(madeFile(out), madeOf(plan, { ...planned, originalVolume: edl.originalVolume, sound: edl.sound }));
-    const qa = await runQa(out);
+    const qa = await timed("qa", () => runQa(out));
     const s = join(dir("sheets"), `${basename(out, ".mp4")}-out.jpg`);
-    await sheet(localSource(out), await sourceInfo(localSource(out)), s, {});
+    await timed("frames", async () => sheet(localSource(out), await sourceInfo(localSource(out)), s, {}));
     const done = localSource(out);
-    const note = gym ? lightProblem(lightOf(await lumaHistogram(done, [{ inS: 0, outS: r.durationS }], null))) : null;
+    const note = gym ? lightProblem(lightOf(await timed("light check", () => lumaHistogram(done, [{ inS: 0, outS: r.durationS }], null)))) : null;
     await report(plan, "checking");
     if (note) say(`LIGHT, fix this before you hand it in: ${note}`);
-    return say(`${out} ${r.durationS.toFixed(1)}s ${Math.round(statSync(out).size / 1e6)}MB · qa: ${[...qa.issues, ...qa.warnings].map((i: any) => i.message ?? i.code ?? String(i)).join("; ") || "clean"} · frames: ${s}`);
+    return say(`${out} ${r.durationS.toFixed(1)}s ${Math.round(statSync(out).size / 1e6)}MB · qa: ${[...qa.issues, ...qa.warnings].map((i: any) => i.message ?? i.code ?? String(i)).join("; ") || "clean"} · frames: ${s} · seconds: ${took.join(", ")}`);
   }
   // submit
   if (!existsSync(out)) throw new Error("Render it first, then look at it.");

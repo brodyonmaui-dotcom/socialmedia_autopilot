@@ -15,6 +15,8 @@ export interface ServeClipInput {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NO_STORE = "private, no-store";
+/** A clip never changes (its key is the hash of its bytes), so watching it again doesn't download it again. */
+const KEEP = "private, max-age=2592000, immutable";
 /** `bytes=0-`, `bytes=100-200`, `bytes=-500`; anything else (multi-range, junk) is dropped and the whole file is sent. */
 const RANGE = /^bytes=(\d*)-(\d*)$/;
 
@@ -58,7 +60,7 @@ export async function serveClip(i: ServeClipInput): Promise<Response> {
     console.error(`clip: upstream status ${upstream.status}`);
     return plain(502, "upstream error");
   }
-  const headers = new Headers({ "Content-Type": "video/mp4", "Cache-Control": NO_STORE, "Accept-Ranges": "bytes", "X-Content-Type-Options": "nosniff" });
+  const headers = new Headers({ "Content-Type": "video/mp4", "Cache-Control": KEEP, "Accept-Ranges": "bytes", "X-Content-Type-Options": "nosniff" });
   const len = upstream.headers.get("content-length");
   if (len && /^\d+$/.test(len)) headers.set("Content-Length", len);
   // Only a 206 carries a Content-Range; a 200 (upstream ignored Range) goes out as a plain 200 with the whole file.

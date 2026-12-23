@@ -22,7 +22,8 @@ export interface ServePosterInput {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NO_STORE = "private, no-store";
-const CACHE = "private, max-age=86400";
+/** A poster belongs to one video's exact bytes (posters/<hash>.jpg), so the phone keeps it. */
+const CACHE = "private, max-age=2592000, immutable";
 const DEMO_PREFIX = "demo/";
 
 const plain = (status: number, body: string): Response =>

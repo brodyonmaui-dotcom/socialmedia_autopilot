@@ -13,6 +13,12 @@ export interface DictateDeps {
 }
 const json = (status: number, body: object) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 
+/** The box opened: the model loads while he starts talking. Best effort; the recording itself says so when speech is down. */
+export async function warmDictate(d: DictateDeps): Promise<Response> {
+  await (d.fetch ?? fetch)(`${d.url}/warm`, { method: "POST", signal: AbortSignal.timeout(3000) }).catch(() => null);
+  return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
+}
+
 export async function handleDictate(d: DictateDeps, req: Request): Promise<Response> {
   const tooLong = () => json(413, { error: "That recording is too long. Keep it under 3 minutes." });
   if (Number(req.headers.get("content-length") ?? 0) > DICTATE_MAX_BYTES) return tooLong();
