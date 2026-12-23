@@ -10,7 +10,7 @@ export const TYPE_MENU: ReadonlyArray<{ value: VideoType | ""; label: string }> 
   { value: "", label: "Clear type" },
 ];
 
-export const AUTO_EDIT_TYPE_HINT = "Auto-edit uses unsorted clips you've typed Workout or Physique — set types in Sort your library";
+export const AUTO_EDIT_TYPE_HINT = "It also helps Claude pick the right clips for an edit";
 
 const clips = (n: number) => (n === 1 ? "1 clip" : `${n} clips`);
 

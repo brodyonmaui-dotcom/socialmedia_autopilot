@@ -16,20 +16,20 @@ describe("reviewNudgeMessage", () => {
   });
 
   it("none waiting and none made for 2 days: what feeds the pipeline; none waiting but edits being made: nothing to say", () => {
-    expect(reviewNudgeMessage({ waiting: 0, oldestDays: 0, madeRecently: 0, ...rest })).toMatch(/No new edits in 2 days.*Library → Upload.*Review → Make edits/);
+    expect(reviewNudgeMessage({ waiting: 0, oldestDays: 0, madeRecently: 0, ...rest })).toMatch(/No new edits in 2 days.*Library → Upload.*Review → Make an edit/);
     expect(reviewNudgeMessage({ waiting: 0, oldestDays: 0, madeRecently: 2, ...rest })).toBeNull();
   });
 
   it("the edits failed: says so, never asks for more clips", () => {
     const one = reviewNudgeMessage({ waiting: 0, oldestDays: 0, madeRecently: 0, failedRecently: 1, cloudEditor: false })!;
-    expect(one).toBe("No new edits in 2 days: the one that was started failed. Open Review → Make edits to try again.");
+    expect(one).toBe("No new edits in 2 days: the one that was started failed. Open Review → Make an edit to try again.");
     expect(reviewNudgeMessage({ waiting: 0, oldestDays: 0, madeRecently: 0, failedRecently: 3, cloudEditor: false })).toMatch(/the 3 that were started failed/);
     expect(one).not.toMatch(/Upload/);
   });
 
   it("Claude's cloud editor is on: the nightly edits are off, so ask Claude (also when edits failed); waiting edits come first", () => {
     const m = reviewNudgeMessage({ waiting: 0, oldestDays: 0, madeRecently: 0, failedRecently: 0, cloudEditor: true })!;
-    expect(m).toMatch(/nightly automatic ones are off: ask Claude for new ones, or open Review → Make edits/);
+    expect(m).toMatch(/nightly automatic ones are off: open Review → Make an edit and say what you want/);
     expect(m).not.toMatch(/Upload/);
     expect(reviewNudgeMessage({ waiting: 0, oldestDays: 0, madeRecently: 0, failedRecently: 2, cloudEditor: true })).toMatch(/2 that were started failed\. Claude makes your edits now/);
     expect(reviewNudgeMessage({ waiting: 1, oldestDays: 0, madeRecently: 0, failedRecently: 2, cloudEditor: true })).toMatch(/^1 edit is waiting in Review/);

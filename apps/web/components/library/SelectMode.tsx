@@ -5,16 +5,15 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, useTransition, type ReactNode } from "react";
 import { addToCalendarForm, moveFolderForm } from "../../app/library/form-actions.js";
 import { markExampleAction, previewAddToCalendarAction, unmarkExampleAction } from "../../app/library/actions.js";
-import { makeEditFromPicksForm } from "../../app/review/actions.js";
+import { archiveClipsAction, rawTakeAction, readyAgainAction, unarchiveClipsAction } from "../../app/library/clip-actions.js";
 import type { AddPlan } from "../../lib/library/add-to-calendar.js";
-import { calendarLockNote } from "../../lib/library/screen.js";
-import { DEFAULT_MAKE_TEMPLATE, MAKE_TEMPLATES, templateChoice } from "../../lib/review/make.js";
+import { APP_FOLDERS, calendarLockNote, FOLDER_HELP } from "../../lib/library/screen.js";
 import { EXAMPLE_PROMISE, EXAMPLE_TARGETS, markedNote, unmarkedNote } from "../../lib/styles/examples.js";
-import type { EditTemplate } from "@autopilot/media/src/template-settings.js";
 import { PLATFORM_NAME } from "../../lib/platforms/view.js";
 import { SetTypeButton, TypeNote, type TypeApplied } from "./SetTypeButton.js";
-import { Button, Checkbox, cx, Dialog, Input, InlineNotice, Select } from "../ui/index.js";
-import { ChoiceChips } from "../ui/ChoiceChips.js";
+import { Button, Checkbox, cx, Dialog, Input, InlineNotice, Menu, Select } from "../ui/index.js";
+import { AskForm } from "../review/AskForm.js";
+import { UndoNote, type Undoable } from "./UndoNote.js";
 
 const PLATFORMS = ["instagram", "youtube", "tiktok"] as const;
 const SKIP_TEXT = { duplicate: "already planned or posted there within a week", "no-slot": "no open slot in the next 7 days", unavailable: "not available (no clean file, or hidden)", locked: "already posted, archived or a raw take" } as const;
@@ -23,7 +22,7 @@ const pickBoxes = (root: ParentNode) => Array.from(root.querySelectorAll<HTMLInp
 
 /**
  * Select mode: wraps the grid. The cards hold plain checkboxes (`name="pick"`); this reads them on every change, shows the
- * sticky bottom bar ("N selected", Move to folder…, Add to calendar…) and owns both dialogs. Nothing is sent until a
+ * sticky bottom bar ("N selected", Make an edit…, Archive, Raw take, Add to calendar…) and owns the dialogs. Nothing is sent until a
  * dialog's own form is submitted; Add to calendar only ever creates drafts.
  */
 export function SelectShell({ children, folders, canMove, back, doneHref, examplesView = false }: { children: ReactNode; folders: string[]; canMove: boolean; back: string; doneHref: string; examplesView?: boolean }) {
@@ -36,6 +35,8 @@ export function SelectShell({ children, folders, canMove, back, doneHref, exampl
   const [typeNote, setTypeNote] = useState<TypeApplied | null>(null);
   const [exNote, setExNote] = useState<string | null>(null);
   const [unmarking, unmark] = useTransition();
+  const [moved, setMoved] = useState<Undoable | null>(null);
+  const [moving, move] = useTransition();
 
   const recount = useCallback(() => {
     const on = root.current ? pickBoxes(root.current).filter((b) => b.checked) : [];
@@ -49,9 +50,44 @@ export function SelectShell({ children, folders, canMove, back, doneHref, exampl
     return () => el.removeEventListener("change", recount);
   }, [recount]);
 
+  /** Archive or Raw take for everything ticked, with Undo. The moved cards leave the page, so nothing stays ticked. */
+  const moveTicked = (fn: () => Promise<Undoable>) =>
+    move(async () => {
+      setTypeNote(null);
+      setMoved(await fn().catch(() => ({ text: "Something went wrong. Nothing was changed. Try again." })));
+      for (const b of root.current ? pickBoxes(root.current) : []) b.checked = false;
+      recount();
+      router.refresh();
+    });
+  const count = (n: number) => (n === 1 ? "1 clip" : `${n} clips`);
+  const archive = () =>
+    moveTicked(async () => {
+      const r = await archiveClipsAction(ids);
+      if (!r.ok) return { text: r.error };
+      const stayed = r.stayed ? ` ${r.stayed} stayed: posted or on the calendar.` : "";
+      return { text: `Archived ${count(r.was.length)}.${stayed}`, undo: r.was.length ? () => unarchiveClipsAction(r.was) : undefined };
+    });
+  const rawTake = () =>
+    moveTicked(async () => {
+      const r = await rawTakeAction(ids);
+      return r.ok ? { text: `Moved ${count(r.ids.length)} to Raw takes.`, undo: () => readyAgainAction(r.ids) } : { text: r.error };
+    });
+
   return (
     <div ref={root} className="pb-24">
       {children}
+      {moved ? (
+        <div className="pointer-events-none fixed inset-x-0 bottom-44 z-30 mx-auto w-full max-w-[var(--ds-max)] px-[var(--ds-gutter)] sm:bottom-20">
+          <UndoNote
+            note={moved}
+            onDismiss={() => setMoved(null)}
+            onDone={() => {
+              setMoved(null);
+              router.refresh();
+            }}
+          />
+        </div>
+      ) : null}
       {exNote ? (
         <div className="fixed inset-x-0 bottom-24 z-30 mx-auto w-full max-w-[var(--ds-max)] px-[var(--ds-gutter)] sm:bottom-20">
           <InlineNotice tone="info" live>
@@ -105,11 +141,15 @@ export function SelectShell({ children, folders, canMove, back, doneHref, exampl
             </>
           ) : (
             <>
-              {canMove ? (
-                <Button variant="outline" size="sm" disabled={ids.length === 0} onClick={() => setDialog("move")}>
-                  Move to folder…
-                </Button>
-              ) : null}
+              <Button size="sm" disabled={ids.length === 0} onClick={() => setDialog("edit")}>
+                Make an edit…
+              </Button>
+              <Button variant="outline" size="sm" disabled={ids.length === 0 || moving} onClick={archive}>
+                Archive
+              </Button>
+              <Button variant="outline" size="sm" disabled={ids.length === 0 || moving} onClick={rawTake}>
+                Raw take
+              </Button>
               <SetTypeButton
                 ids={ids}
                 onApplied={(a) => {
@@ -117,15 +157,16 @@ export function SelectShell({ children, folders, canMove, back, doneHref, exampl
                   router.refresh();
                 }}
               />
-              <Button variant="outline" size="sm" disabled={ids.length === 0} onClick={() => setDialog("edit")}>
-                Make an edit…
-              </Button>
-              <Button variant="outline" size="sm" disabled={ids.length === 0} onClick={() => setDialog("example")}>
-                Use as style example…
-              </Button>
-              <Button size="sm" disabled={ids.length === 0 || locked === ids.length} onClick={() => setDialog("add")}>
+              <Button variant="outline" size="sm" disabled={ids.length === 0 || locked === ids.length} onClick={() => setDialog("add")}>
                 Add to calendar…
               </Button>
+              <Menu
+                label="More for the ticked clips"
+                items={[
+                  ...(canMove ? [{ label: "Move to folder…", disabled: ids.length === 0, onSelect: () => setDialog("move") }] : []),
+                  { label: "Use as style example…", disabled: ids.length === 0, onSelect: () => setDialog("example") },
+                ]}
+              />
             </>
           )}
           {/* next/link adds the /app basePath (a plain anchor left the app: Caddy's "not public" 404). */}
@@ -135,7 +176,21 @@ export function SelectShell({ children, folders, canMove, back, doneHref, exampl
         </div>
       </div>
       {canMove ? <MoveDialog open={dialog === "move"} onClose={() => setDialog(null)} ids={ids} folders={folders} back={back} /> : null}
-      <MakeEditDialog open={dialog === "edit"} onClose={() => setDialog(null)} ids={ids} />
+      <Dialog open={dialog === "edit"} onClose={() => setDialog(null)} title={`Make an edit with ${count(ids.length)}`}>
+        {ids.length > 40 ? (
+          <p className="text-[15px] text-ds-text">Pick at most 40 clips for one edit.</p>
+        ) : (
+          <AskForm
+            clipIds={ids}
+            live={dialog === "edit"}
+            helper="It goes on Claude's list. Clips from Ready move to Raw takes, so they don't post as they are."
+            onSent={(note) => {
+              setDialog(null);
+              moveTicked(async () => ({ text: note }));
+            }}
+          />
+        )}
+      </Dialog>
       <ExampleDialog
         open={dialog === "example"}
         onClose={() => setDialog(null)}
@@ -178,9 +233,10 @@ function MoveDialog({ open, onClose, ids, folders, back }: { open: boolean; onCl
         {ids.map((id) => (
           <input key={id} type="hidden" name="mediaId" value={id} />
         ))}
+        <p className="ds-helper">{FOLDER_HELP}</p>
         <Select label="Existing folder" name="existing" defaultValue="">
           <option value="">No folder (group by week)</option>
-          {folders.map((f) => (
+          {folders.filter((f) => !APP_FOLDERS.has(f)).map((f) => (
             <option key={f} value={f}>
               {f}
             </option>
@@ -190,42 +246,6 @@ function MoveDialog({ open, onClose, ids, folders, back }: { open: boolean; onCl
         <Button type="submit" className="self-start">
           Move
         </Button>
-      </form>
-    </Dialog>
-  );
-}
-
-/**
- * "Make an edit…": the ticked clips (1 to 40, new or ready) become one auto edit in the chosen template; it lands in Review.
- * The gym templates take Workout clips; Talking takes a Yap or Trading take; the old montage keeps its Workout / Physique style.
- */
-function MakeEditDialog({ open, onClose, ids }: { open: boolean; onClose: () => void; ids: string[] }) {
-  const [template, setTemplate] = useState<EditTemplate>(DEFAULT_MAKE_TEMPLATE);
-  const choice = templateChoice(template);
-  return (
-    <Dialog open={open} onClose={onClose} title={`Make an edit from ${ids.length === 1 ? "1 clip" : `${ids.length} clips`}`}>
-      <form action={makeEditFromPicksForm} className="flex flex-col gap-3">
-        {ids.map((id) => (
-          <input key={id} type="hidden" name="mediaId" value={id} />
-        ))}
-        <ChoiceChips legend="What kind of edit" name="template" options={MAKE_TEMPLATES.map((t) => ({ value: t.value, label: t.label }))} value={template} onChange={setTemplate} columns="grid-cols-2" helper={choice.hint} />
-        {template === "montage" ? (
-          <Select label="Style" name="videoType" defaultValue="workout" helper="Uses your saved settings for that type (change them under Edit styles).">
-            <option value="workout">Workout</option>
-            <option value="physique">Physique</option>
-          </Select>
-        ) : null}
-        {template === "talking" ? (
-          <Select label="Which take" name="videoType" defaultValue="yap" helper="Uses that tab's talking style under Edit styles.">
-            <option value="yap">Yap</option>
-            <option value="trading">Trading</option>
-          </Select>
-        ) : null}
-        <p className="ds-helper">The video is made in a few minutes and waits in Review. Nothing is scheduled or posted.</p>
-        <Button type="submit" disabled={ids.length === 0 || ids.length > 40} className="self-start">
-          Make the edit
-        </Button>
-        {ids.length > 40 ? <p className="ds-helper">Pick at most 40 clips.</p> : null}
       </form>
     </Dialog>
   );

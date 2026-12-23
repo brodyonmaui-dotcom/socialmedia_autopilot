@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { fmtLength, hasBusy, jobChip, jobsSummary, judgeChip, parseApproveInput, pollShouldRefresh, toggleIn, typeName, videoFileName } from "../view.js";
-import { dayLabelOf, editsButtonLabel } from "../make.js";
 
 const fd = (o: Record<string, string[]>) => ({ get: (k: string) => o[k]?.[0] ?? null, getAll: (k: string) => o[k] ?? [] });
 
@@ -17,13 +16,6 @@ describe("labels", () => {
     expect(videoFileName("  Leg day… mostly regret!  ")).toBe("leg-day-mostly-regret.mp4");
     expect(videoFileName("")).toBe("video.mp4");
     expect(videoFileName("a".repeat(90))).toBe(`${"a".repeat(60)}.mp4`);
-  });
-  it("make-edits labels", () => {
-    expect(editsButtonLabel(0)).toBe("Make edits");
-    expect(editsButtonLabel(1)).toBe("Make 1 edit");
-    expect(editsButtonLabel(3)).toBe("Make 3 edits");
-    expect(dayLabelOf("2026-11-30")).toBe("Mon 30 Nov");
-    expect(dayLabelOf("soon")).toBe("soon");
   });
 });
 

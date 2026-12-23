@@ -11,8 +11,11 @@
 //   pnpm -s editor look <id|file> [--from 0] [--to 20] [--every 1]     contact sheet with times
 //   pnpm -s editor hear <id> [--from 600 --to 690]                     speech; a long take: phrases, then words of a part
 //   pnpm -s editor captions <plan.json>                                writes the spoken words into the plan, to proofread
-//   pnpm -s editor plan <redo or edit id> [name]                       that edit as a plan file again, ready to change
-//   pnpm -s editor check|render|submit <plan.json> · status <editId>
+//   pnpm -s editor plan <request, redo or edit id> [name]              a plan file to start from: his request, or that edit as it was
+//   pnpm -s editor check|render|submit <plan.json> · status <editId>    plan, render and submit move the bar in Review
+//   pnpm -s editor moments <file.json>  { "takes": [{ clip, moments: [{ from, to, title, why, said }] }] }: parts of a long talk, for him to pick from
+//   pnpm -s editor cant <request id> "why"                             it can't be made; he reads why in Review
+//   pnpm -s editor leave                                               done for now: Review stops saying Claude is at work
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
@@ -20,7 +23,7 @@ import { checkCloudEdit, CLOUD_FORMATS, edlLoudnessArgs, GYM_SOUND, hashtagProbl
 import { api, download, get, postFile, uploadEdit } from "./api.js";
 import { gymLook, lightOf, lightProblem, type LightWish } from "./light.js";
 import { listen, soundLine } from "./listen.js";
-import { formatState, todoLine } from "./state.js";
+import { formatState, longTakes, todoLine } from "./state.js";
 import { captionWords, formatWords, phrases, type Words } from "./speech.js";
 import { cutPiece, DOWNLOAD_MAX_BYTES, localSource, LONG_S, lumaHistogram, measurePeak, pictureFilter, pool, remoteSize, remoteSource, sceneTimes, sh, sourceInfo, type Source, type SourceInfo } from "./source.js";
 
@@ -54,6 +57,8 @@ export interface Plan {
   title: string;
   note?: string;
   redoId?: string;
+  /** Something he asked for (his list) that this video answers. */
+  askId?: string;
   /** Another version of an edit waiting in Review, or (fixOf) the one that takes its place. */
   variantOf?: string;
   fixOf?: string;
@@ -61,7 +66,7 @@ export interface Plan {
   gamma?: Record<string, number>;
   /** Gym videos get the look he likes by themselves (gymLook); this moves it one step. A `gamma` or a `grade` by hand turns it off. */
   light?: LightWish;
-  /** Gym videos with a song: how much of the sound is the gym, 0.3 to 0.4 (GYM_SOUND). `render` works out the volumes. */
+  /** Gym videos with a song: how much of the sound is the gym, 0.25 to 0.4 (GYM_SOUND). `render` works out the volumes. */
   gymShare?: number;
   /** Wide footage: where the speaker is, 0 (left) to 1 (right). One number, or one per cut (null = the middle). */
   focus?: number | Array<number | null>;
@@ -172,6 +177,25 @@ async function pauses(id: string, from: number, to: number): Promise<Array<{ sta
   return parseSilenceSegments(r.stderr, to - from).map((x) => ({ start: from + x.start, end: from + x.end }));
 }
 
+/** Tells the app how far this video is, for the bar he sees. Never a reason to stop. */
+const progress = (body: Record<string, unknown>) => api("POST", "/progress", body).catch(() => null);
+const report = (plan: Plan, stage: "looking" | "cutting" | "checking" | "sending") => progress(plan.redoId || plan.askId ? { id: plan.redoId ?? plan.askId, stage } : { id: "own", stage, name: plan.title || "An idea of its own" });
+
+/** A plan to fill in for something he asked for: his style, his clips. */
+export function askFile(a: Record<string, any>): Plan {
+  const speaks = a.clips[0]?.videoType === "yap" || a.clips[0]?.videoType === "trading" || a.style === "talking" || a.style === "montage";
+  const cuts = a.part ? [a.part] : a.clips.map((c: Record<string, any>) => ({ mediaId: c.id, inS: 0, outS: Math.round((c.durationS ?? 10) * 100) / 100 }));
+  return {
+    askId: a.id,
+    template: a.style ?? (speaks ? "talking" : "gym-edit"),
+    videoType: a.style === "montage" ? "trading" : speaks ? (a.clips[0]?.videoType === "trading" ? "trading" : "yap") : "workout",
+    caption: "",
+    title: "",
+    note: "",
+    edl: { v: 1, fit: "fill", clips: cuts.map((c: Record<string, any>) => ({ mediaId: c.mediaId, inS: c.inS, outS: c.outS, speed: 1 })), texts: [], sound: null, originalVolume: 1, coverS: 1 },
+  };
+}
+
 const focusOf = (plan: Plan, i: number) => (Array.isArray(plan.focus) ? plan.focus[i] : plan.focus) ?? null;
 /** Light, crop and mix are done here; the app only remembers them, for the session that changes this edit later (`plan`). */
 const forServer = ({ gamma, light, focus, gymShare, captionsFor: _, ...plan }: Plan) => ({ ...plan, bench: { gamma, light, focus, gymShare } });
@@ -204,7 +228,7 @@ async function localReport(plan: Plan, edl: Edl) {
   if (!isCloudTemplate(plan.template) || !isCloudVideoType(plan.videoType)) throw new Error(`template: ${Object.keys(CLOUD_FORMATS).join(", ")} · videoType: workout, physique, yap, trading`);
   const durations = new Map<string, number>();
   for (const id of new Set([...edl.clips, ...(edl.covers ?? [])].map((c) => c.mediaId))) durations.set(id, (await openClip(id)).info.durationS);
-  const r = checkCloudEdit({ template: plan.template, videoType: plan.videoType, edl }, durations, { asked: !!plan.redoId });
+  const r = checkCloudEdit({ template: plan.template, videoType: plan.videoType, edl }, durations, { asked: !!(plan.redoId || plan.askId) });
   if (Array.isArray(plan.focus) && plan.focus.length !== edl.clips.length) r.errors.push(`focus needs one value per cut: ${edl.clips.length}, not ${plan.focus.length}.`);
   if (plan.gymShare != null && !(plan.gymShare >= GYM_SOUND.min && plan.gymShare <= GYM_SOUND.max)) r.errors.push(`gymShare goes from ${GYM_SOUND.min} to ${GYM_SOUND.max}.`);
   if (edl.captions && plan.captionsFor !== cutsOf(edl)) r.errors.push("The cuts changed after the captions were made. Run: editor captions <plan>.");
@@ -236,7 +260,24 @@ export async function main(argv: string[]): Promise<void> {
   }
   if (cmd === "todo") {
     const [s, c] = await Promise.all([get<Record<string, any>>("/state"), get<{ clips: Array<Record<string, any>> }>("/clips?days=60&limit=300")]);
+    if (!opt.quiet) await progress({ here: true });
     return say(todoLine(s, c.clips));
+  }
+  if (cmd === "leave") {
+    await progress({ left: true });
+    return say("ok, the app knows you're done for now");
+  }
+  if (cmd === "cant") {
+    if (!UUID.test(pos[0] ?? "") || !pos[1]) throw new Error('cant <request id> "why, for him to read"');
+    const r = await api<{ errors?: string[] }>("POST", "/progress", { id: pos[0], cant: pos.slice(1).join(" ") });
+    if (r.status !== 200) throw new Error((r.body.errors ?? [`The app answered ${r.status}.`]).join("\n- "));
+    return say("he sees why in Review");
+  }
+  if (cmd === "moments") {
+    if (!pos[0] || !existsSync(pos[0])) throw new Error("moments <file.json>");
+    const r = await api<{ errors?: string[]; takes?: number; saved?: number }>("POST", "/moments", JSON.parse(readFileSync(pos[0], "utf8")));
+    if (r.status !== 200) throw new Error((r.body.errors ?? [`The app answered ${r.status}.`]).join("\n- "));
+    return say(`${r.body.saved} moments from ${r.body.takes} takes, for him to pick from`);
   }
   if (cmd === "notes" || cmd === "rules") {
     if (!pos[0] || !existsSync(pos[0])) throw new Error(`${cmd} <file.json>`);
@@ -297,8 +338,9 @@ export async function main(argv: string[]): Promise<void> {
     const { clips } = await get<{ clips: Array<Record<string, any>> }>(`/clips?${p}`);
     // Finished videos and clips set aside aren't footage; what an earlier session saw saves looking again.
     const shown = opt.all ? clips : clips.filter((c) => !c.note || c.note.kind === "footage");
+    const long = new Set(longTakes(clips).map((c) => c.id));
     for (const c of shown)
-      say(`${c.id} ${c.day} ${c.recordedAt.slice(11, 16)}Z ${c.durationS ? `${Math.round(c.durationS)}s` : "?s"} ${c.width && c.height ? `${c.width}x${c.height} ` : ""}${c.videoType ?? "untyped"} ${c.role} ${c.lifecycle}${c.topic ? ` topic="${c.topic}"` : ""}${c.folder ? ` folder="${c.folder}"` : ""}${c.shown.length ? ` shown=${JSON.stringify(c.shown)}` : ""} ${c.name ?? ""}${c.note ? ` | ${c.note.kind === "footage" ? "" : `${c.note.kind.toUpperCase()}${c.note.format ? ` ${c.note.format}` : ""}: `}${c.note.text}` : ""}`);
+      say(`${c.id} ${c.day} ${c.recordedAt.slice(11, 16)}Z ${c.durationS ? `${Math.round(c.durationS)}s` : "?s"} ${c.width && c.height ? `${c.width}x${c.height} ` : ""}${c.videoType ?? "untyped"} ${c.role} ${c.lifecycle}${c.topic ? ` topic="${c.topic}"` : ""}${c.folder ? ` folder="${c.folder}"` : ""}${c.shown.length ? ` shown=${JSON.stringify(c.shown)}` : ""} ${c.name ?? ""}${c.note ? ` | ${c.note.kind === "footage" ? "" : `${c.note.kind.toUpperCase()}${c.note.format ? ` ${c.note.format}` : ""}: `}${c.note.text}` : ""}${long.has(c.id) ? " · long talk, not gone through" : ""}`);
     return say(`${shown.length} clips${shown.length < clips.length ? ` (${clips.length - shown.length} finished or set aside: --all)` : ""}`);
   }
   if (cmd === "get" || cmd === "get-sound") {
@@ -313,6 +355,7 @@ export async function main(argv: string[]): Promise<void> {
       );
     return;
   }
+  if (cmd === "look" || cmd === "hear") void progress({ here: true }); // these can take a while: Review keeps showing that Claude is at work
   if (cmd === "look") {
     const isId = !!pos[0] && UUID.test(pos[0]);
     if (!pos[0] || (!isId && !existsSync(pos[0]))) throw new Error("look <clip id | file>");
@@ -351,16 +394,18 @@ export async function main(argv: string[]): Promise<void> {
     return say(`${words.length} words written into ${pos[0]}. Read them, correct what was misheard:\n${words.map((w) => w[0]).join(" ")}`);
   }
   if (cmd === "plan") {
-    const { plan } = await get<{ plan: Record<string, any> | null }>(`/edits/${pos[0]}`);
+    const ask = ((await get<{ asks?: Array<Record<string, any>> }>("/state")).asks ?? []).find((a) => a.id === pos[0]?.toLowerCase());
+    const { plan } = ask ? { plan: { ...askFile(ask) } as Record<string, any> } : await get<{ plan: Record<string, any> | null }>(`/edits/${pos[0]}`);
     if (!plan?.edl) throw new Error("That edit has no plan to start from.");
     const file = join(ROOT, `${(pos[1] ?? pos[0]!.slice(0, 8)).replace(/\.json$/i, "").replace(/[^\w-]+/g, "-")}.json`);
     mkdirSync(ROOT, { recursive: true });
-    writeFileSync(file, `${JSON.stringify(planFile(plan), null, 1)}\n`, { flag: "wx" }); // never over a plan that's there
-    return say(`${file} (${plan.redoId ? "answers his redo" : plan.fixOf ? "takes the place of the one in Review" : "a copy: handing it in makes a new video"})`);
+    writeFileSync(file, `${JSON.stringify(ask ? plan : planFile(plan), null, 1)}\n`, { flag: "wx" }); // never over a plan that's there
+    if (plan.redoId || ask) await report(plan as Plan, "looking");
+    return say(`${file} (${ask ? "what he asked for: his clips whole, now cut it" : plan.redoId ? "answers his redo" : plan.fixOf ? "takes the place of the one in Review" : "a copy: handing it in makes a new video"})`);
   }
   if (cmd === "status") return say(JSON.stringify(await get(`/edits/${pos[0]}`)));
   const file = pos[0];
-  if (!file || !["check", "render", "submit"].includes(cmd)) throw new Error("editor todo|state|clips|sounds|listen|add-sounds|get|get-sound|notes|rules|look|hear|captions|plan|check|render|submit|status");
+  if (!file || !["check", "render", "submit"].includes(cmd)) throw new Error("editor todo|state|clips|sounds|listen|add-sounds|get|get-sound|notes|rules|look|hear|captions|moments|plan|check|render|submit|cant|leave|status");
   if (cmd === "check") {
     const { edl } = await check(file);
     return say(`ok: ${outputDuration(edl)}s, ${edl.clips.length} cuts, ${edl.texts.length} texts`);
@@ -370,6 +415,7 @@ export async function main(argv: string[]): Promise<void> {
     const { plan, edl: planned } = readPlan(file);
     const r0 = await localReport(plan, planned);
     if (r0.errors.length) throw new Error(`rules broken:\n- ${r0.errors.join("\n- ")}`);
+    await report(plan, "cutting");
     const fonts = studioFonts();
     const soundPath = planned.sound ? await fetchFile("sound", planned.sound.soundId) : undefined;
     const gym = plan.template !== "talking" && plan.template !== "montage";
@@ -419,6 +465,7 @@ export async function main(argv: string[]): Promise<void> {
     await sheet(localSource(out), await sourceInfo(localSource(out)), s, {});
     const done = localSource(out);
     const note = gym ? lightProblem(lightOf(await lumaHistogram(done, [{ inS: 0, outS: r.durationS }], null))) : null;
+    await report(plan, "checking");
     if (note) say(`LIGHT, fix this before you hand it in: ${note}`);
     return say(`${out} ${r.durationS.toFixed(1)}s ${Math.round(statSync(out).size / 1e6)}MB · qa: ${[...qa.issues, ...qa.warnings].map((i: any) => i.message ?? i.code ?? String(i)).join("; ") || "clean"} · frames: ${s}`);
   }
@@ -426,6 +473,7 @@ export async function main(argv: string[]): Promise<void> {
   if (!existsSync(out)) throw new Error("Render it first, then look at it.");
   const { plan, edl } = await check(file);
   if (!existsSync(madeFile(out)) || readFileSync(madeFile(out), "utf8") !== madeOf(plan, edl)) throw new Error("The video changed after the last render. Render it again.");
+  await report(plan, "sending");
   const open = await api<{ id?: string; partSize?: number; errors?: string[] }>("POST", "/edits", { ...forServer(plan), edl, sizeBytes: statSync(out).size });
   if (!open.body.id) throw new Error((open.body.errors ?? ["The app didn't take it."]).join("\n"));
   const id = open.body.id;

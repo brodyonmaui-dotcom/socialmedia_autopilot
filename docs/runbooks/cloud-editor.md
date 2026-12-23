@@ -1,6 +1,6 @@
 # Cloud editor: Claude edits, the app keeps the keys
 
-He films and uploads from the phone. A Claude cloud session looks at the clips, cuts and renders a video, and hands it in. It waits in **Review**. He approves, redoes or discards on the phone. Rules: [editing-style.md](../editing-style.md). Steps for Claude: `.claude/skills/edit-videos`.
+He films and uploads from the phone. A Claude cloud session looks at the clips, cuts and renders a video, and hands it in. It waits in **Review**. He approves, redoes or discards on the phone. What he wants made next he puts on **Claude's list** (Review → Make an edit, or any clip in the Library → Make an edit with this). Rules: [editing-style.md](../editing-style.md). Steps for Claude: `.claude/skills/edit-videos`.
 
 ## What the session can and can't do
 `/app/api/editor/*`, one token (`EDITOR_API_TOKEN`), code in `apps/web/lib/editor`:
@@ -8,9 +8,9 @@ He films and uploads from the phone. A Claude cloud session looks at the clips, 
 | Can | Can't |
 |---|---|
 | list his clips, sounds, examples and own finished videos; get one-hour download links to them | see messages, platform tokens, settings |
-| read the queue, recent captions, his rules and words, waiting redos, how his posts did | approve, schedule, post, delete |
-| hand in one finished video per edit (Review only, at most 25 waiting) | touch a video once it's filed, except to replace one he sent back |
-| keep one line per video it looked at and sound it listened to (`POST /notes`), sort his words into short rules (`POST /rules`) | bring back a rule he took off; change any other setting |
+| read the queue, recent captions, his rules and words, waiting redos and requests, how his posts did | approve, schedule, post, delete |
+| hand in one finished video per edit (Review only, at most 25 waiting; what he asked for always gets in) | touch a video once it's filed, except to replace one he sent back |
+| keep one line per video it looked at and sound it listened to (`POST /notes`), sort his words into short rules (`POST /rules`), say how far a video is or why it can't be made (`POST /progress`), suggest moments from a long talk (`POST /moments`) | bring back a rule he took off; change any other setting |
 | add a new sound cut from audio he sent (`POST /sounds/add`) | change, replace or bring back a sound he has or archived |
 
 Each hand-in is checked before upload (editing rules, voice and privacy lint, clip still free, no repeats) and goes through the normal ingest (all metadata stripped, location check).
@@ -25,7 +25,7 @@ Each hand-in is checked before upload (editing rules, voice and privacy lint, cl
 4. In the cloud environment: a network secret for the app's host (header `Authorization`, prefix `Bearer`) and the variable `EDITOR_API_BASE=https://<the app's host>`. The session never sees the token.
 5. Check from a cloud session: `pnpm -s editor state`.
 
-With the token set, the app's own nightly top-up stands down, so two editors never use the same clips. "Make edits" in Review still works by hand.
+With the token set, the app's own nightly top-up stands down, so two editors never use the same clips.
 
 ## Turn it off
 Empty `EDITOR_API_TOKEN` on the server and recreate web and worker (`docker compose up -d`). Every editor request is then refused, and the nightly top-up is back on (Edit styles → 0 turns that off too). If the token may have leaked: replace it on the server and in the network secret.
@@ -43,8 +43,17 @@ Empty `EDITOR_API_TOKEN` on the server and recreate web and worker (`docker comp
 
 A finished video of his or a clip that was set aside is refused as footage (a redo of an edit already made from it is fine).
 
+## The list and the times on it
+- **What's on it:** his Redos (`auto_edits`, origin `cloud-redo`) and his requests (`cloud_editor_queue`, one settings row; code `packages/media/src/cloud-queue.ts`). Order: the one marked "Do this first", redos, requests. No limit on how many get made; Claude's own ideas stop at 10 waiting in Review (`REVIEW_TARGET` in `scripts/editor/state.ts`).
+- **The bar:** `editor plan`, `render` and `submit` report the step by themselves. A session that hasn't been heard of for 15 minutes counts as gone; `editor leave` says so right away.
+- **The times** come from how long the last ones took (per format, the middle of the last eight), before that from fixed guesses. Nobody at work: counted from the next scheduled run.
+- **Moments:** talks (yap or trading from 75 s, unsorted clips from 3 min) are listened to once; he taps "Make this" or "Skip" in Review. `cloud_editor_moments`.
+- **New to a session** is a clip filmed in the last 60 days. Talks, and anything uploaded in the last two weeks, count by the upload instead, so old footage he sends up now is seen.
+
 ## The schedule
-One session ("EDITOR") with one scheduled task. Each run asks `pnpm -s editor todo` first and stops there when nothing waits. Real work goes to one agent with an empty memory: everything it needs is in `state`, the skill and the style guide. (Doing the work in the session itself made it carry 268,000 tokens of old footage into every later run.)
+Every hour at :48 from 8 to 21 o'clock, his time. The app can't read the schedule, so it's written down twice: here in the scheduled task, and as `EDITOR_RUNS` in `packages/media/src/cloud-queue.ts` (the times on his list hang on it). Change both together.
+
+One session ("EDITOR") with one scheduled task. Each run asks `pnpm -s editor todo` first and stops there when nothing waits (that costs next to nothing). Real work goes to one agent with an empty memory: everything it needs is in `state`, the skill and the style guide. (Doing the work in the session itself made it carry 268,000 tokens of old footage into every later run.)
 
 ## When something's off
 | Seen | Means |
@@ -53,7 +62,8 @@ One session ("EDITOR") with one scheduled task. Each run asks `pnpm -s editor to
 | "refused the token" | the network secret and the server's token differ |
 | "isn't JSON … basic auth" | Caddy wasn't restarted after the deploy |
 | "already shows that part" | another live edit uses those seconds; cut different ones or discard that edit |
-| a Redo says "Waiting for Claude" | normal: done in the next session |
+| a video on the list says "Starts around …" | normal: that's the next session |
+| "Claude should have started at …" | the scheduled run didn't come or couldn't reach the app: look at the editing session |
 | "finished video of his" / "was set aside" | an earlier session noted that clip; correct it with `editor notes` if it's wrong |
 | "took this off the list" | he removed that rule on Edit styles |
 
@@ -64,7 +74,7 @@ One session ("EDITOR") with one scheduled task. Each run asks `pnpm -s editor to
 - **Sounds:** he adds them on the Sounds page, as many as he likes in one go (mp3, m4a, wav, aac, or a saved video: only its sound is used; 60 MB each), and says what they're for. That choice and his note sit in one settings row (`cloud_editor_sounds`), like the clip lines; length, tempo and drop in the `sounds` table. A sound for talking videos can't go under a gym edit, or the other way round. The upload is a route of its own (`POST /media/sound`) that the middleware skips: Next cuts a body off after 10 MB there.
 - **Something shown over his voice:** `covers` in the EDL (`packages/media/src/edl.ts`), up to 12. The picture of another clip lies over the talk, silent, under the captions. Its footage counts as used like any other cut.
 - **Trading edit** is stored as template `montage` (the database only knows five names); Review calls it "Trading edit" when Claude made it.
-- **Gym sound:** `"gymShare"` in the plan (0.3 to 0.4) is how much of what you hear is the gym. `render` measures both sounds and works out the two volumes; with `"audio": "gym"` a compressor holds down grunts and dropped plates.
+- **Gym sound:** `"gymShare"` in the plan (0.25 to 0.4, normally 0.3) is how much of what you hear is the gym. `render` measures both sounds and works out the two volumes; with `"audio": "gym"` a compressor holds down grunts and dropped plates.
 
 ## How it's stored
 An `auto_edits` row, origin `cloud` or `cloud-redo` (the worker's auto-editor never claims a waiting `cloud-redo`), with the EDL, caption, title and note; `upload_id` ties it to the upload. Ingest files the media row, the `media_edits` link and the finished edit in one transaction (`finishCloudEdit`), so "used" clips and Discard work as before.

@@ -64,7 +64,7 @@ export default async function StylesPage({ searchParams }: { searchParams: Searc
   const SIDE = `flex min-w-0 flex-col gap-3 lg:col-span-5 lg:col-start-8 lg:gap-4 [&>section]:h-auto [&>section]:shrink-0 ${claudeCard ? "lg:row-start-2" : "lg:row-span-2 lg:row-start-1"}`;
   const topUpCard = daily?.claudeOn ? (
     <Card title="Daily top-up" titleId="topup" subtitle="Off: Claude makes your edits now.">
-      <p className="text-[14px] text-ds-muted">The app no longer cuts its own videos each day, so the two never use the same clips. You can still tap Make edits in Review.</p>
+      <p className="text-[14px] text-ds-muted">The app no longer cuts its own videos each day, so the two never use the same clips. Want one now? Tap Make an edit in Review, or under any clip in the Library.</p>
     </Card>
   ) : daily ? (
     <Card title="Daily top-up" titleId="topup" subtitle="Edits made for you each day.">

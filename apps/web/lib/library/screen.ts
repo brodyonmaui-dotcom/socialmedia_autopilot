@@ -164,6 +164,27 @@ export const EMPTY_BY_STATUS: Record<LibraryStatus, { title: string; body: strin
 
 // ---------- Lifecycle badges and the calendar lock ----------
 
+/** Folders confuse when they look like instructions, so the screen says what they are. */
+export const FOLDER_HELP = "Folders only keep clips together in the Library. They don't tell Claude anything: for a video, use Make an edit.";
+/** Folders the app itself fills with finished edits: not offered when he moves a clip. */
+export const APP_FOLDERS: ReadonlySet<string> = new Set(["Claude edits", "Auto edits"]);
+
+/** One line under the clip: what its place in the Library means. */
+export function lifecycleHelp(c: Pick<LibraryClip, "lifecycle" | "role" | "exampleFor">): string {
+  if (c.exampleFor) return "Another creator's video, only there to learn a style from.";
+  if (c.role === "raw") return c.lifecycle === "used" ? "Raw take: a posted video was cut from it." : "Raw take: something to cut from. It never posts as it is.";
+  const L: Record<Lifecycle, string> = {
+    new: "Not sorted yet. Claude can cut from it.",
+    review: "Waiting for your OK in Review.",
+    ready: "Ready means finished: it may go on your calendar as it is. Nothing posts without your OK.",
+    scheduled: "On your calendar.",
+    posted: "It went out.",
+    archived: "Out of the way. Never posted and never cut from.",
+    used: "A posted video was cut from it.",
+  };
+  return L[c.lifecycle];
+}
+
 /** The word on a card for where the clip is. A raw take says so before anything else. */
 export function lifecycleLabel(c: Pick<LibraryClip, "lifecycle" | "role">): string {
   if (c.role === "raw") return c.lifecycle === "used" ? "Raw, edited" : "Raw take";

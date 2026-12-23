@@ -75,7 +75,7 @@ describe.skipIf(!url)("a cloud edit from Approve to posted (db, fake adapters)",
     },
     qa: async () => ({}) as QaResult,
   };
-  const words = () => ({ caption: `last set felt slower than it looks ${run} ${++n}`, title: `The slow last set ${run} ${n}` });
+  const words = () => ({ caption: `last set felt slower than it looks ${run} ${++n}\n\n#gym #pullday #gymbro`, title: `The slow last set ${run} ${n}` });
   const cut = (mediaId: string, inS: number, outS: number) => ({ mediaId, inS, outS, speed: 1 });
   const edl = (clips: object[], over: object = {}) => ({ v: 1, fit: "fill", clips, texts: [], sound: null, originalVolume: 1, coverS: 1, ...over });
   const gym = (id: string, inS = 2, over: object = {}) => ({ template: "gym-edit", videoType: "workout", ...words(), edl: edl([cut(id, inS, inS + 10)], over) });

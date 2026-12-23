@@ -10,6 +10,7 @@ import { checkCloudEdit, CLOUD_TEMPLATES, hashtagProblem, isCloudTemplate, isClo
 import { getSoundNotes, soundMisfit, type SoundUse } from "./cloud-sounds.js";
 import { getClipNotes, styleSources, type ClipNote, type StyleSource } from "./cloud-clips.js";
 import { addCloudNote, getCloudNotes, getCloudRules, type CloudNote, type CloudRules } from "./cloud-memory.js";
+import { askOf, getAsk, workDone, type CloudAsk } from "./cloud-queue.js";
 import { raiseEditReady } from "./edit-alerts.js";
 import type { AutoEditDb } from "./sessions.js";
 
@@ -19,7 +20,7 @@ export const CLOUD_EDIT_FOLDER = "Claude edits";
 export const CLOUD_ORIGIN = "cloud";
 /** The creator tapped Redo on a cloud edit: waits as 'queued' for the next session (never the worker's auto-editor). */
 export const CLOUD_REDO_ORIGIN = "cloud-redo";
-/** Most cloud edits waiting in Review at once, so a runaway session can't bury the creator. */
+/** Most cloud edits waiting in Review at once, so a runaway session can't bury the creator. What he asked for always gets in. */
 export const CLOUD_REVIEW_MAX = 25;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -146,15 +147,22 @@ async function earlierRanges(db: AutoEditDb, ids: string[], skip: readonly strin
   return out;
 }
 
-/** Clips a session may cut from, newest recording first. Untyped and Ready clips are included on purpose, and so are used talking takes. */
+/**
+ * How new a clip is: when it was filmed. An old talk he uploads now is new to a session, so talks go by the later of
+ * filmed and uploaded, and so does anything uploaded in the last two weeks.
+ */
+const NEWNESS_SQL = `case when m.video_type in ('yap','trading') or m.duration_s > ${LONG_TAKE_S} or m.created_at > now() - interval '14 days'
+            then greatest(coalesce(m.captured_at, m.created_at), m.created_at) else coalesce(m.captured_at, m.created_at) end`;
+
+/** Clips a session may cut from, newest first. Untyped and Ready clips are included on purpose, and so are used talking takes. */
 export async function listCloudClips(db: AutoEditDb, opts: { sinceDays?: number; limit?: number; videoType?: string | null; includeUsed?: boolean; onlyIds?: string[] } = {}): Promise<CloudClip[]> {
   const { rows } = await db.query(
     `select m.id, m.source_path, m.folder, m.video_type, m.topic, m.role, m.lifecycle, m.duration_s, m.width, m.height,
             coalesce(m.qa->'probe'->>'rotation', '0') in ('90','270') as turned, ${REUSABLE_SQL} as reusable, coalesce(m.captured_at, m.created_at) as at
        from media m
-      where ${SOURCE_SQL} and (m.lifecycle = any($1::text[]) or (${REUSABLE_SQL} and (m.video_type is not null or m.duration_s > ${LONG_TAKE_S}))) and coalesce(m.captured_at, m.created_at) > now() - make_interval(days => $2::int)
+      where ${SOURCE_SQL} and (m.lifecycle = any($1::text[]) or (${REUSABLE_SQL} and (m.video_type is not null or m.duration_s > ${LONG_TAKE_S}))) and ${NEWNESS_SQL} > now() - make_interval(days => $2::int)
         and ($3::text is null or m.video_type = $3) and ($5::uuid[] is null or m.id = any($5::uuid[]))
-      order by at desc, m.id limit $4`,
+      order by ${NEWNESS_SQL} desc, m.id limit $4`,
     [opts.includeUsed ? ["new", "ready", "used"] : ["new", "ready"], Math.max(1, Math.min(3650, opts.sinceDays ?? 60)), opts.videoType ?? null, Math.max(1, Math.min(300, opts.limit ?? 150)), opts.onlyIds ?? null],
   );
   const notes = await getClipNotes(db);
@@ -232,6 +240,8 @@ export interface CloudEditInput {
   note?: unknown;
   /** A waiting Redo (cloudState().redos) this edit answers. */
   redoId?: unknown;
+  /** Something he asked for (cloud-queue.ts) that this edit answers. */
+  askId?: unknown;
   /** Another version (other words on screen, another opening) of an edit still waiting in Review. */
   variantOf?: unknown;
   /** Claude's own edit still waiting in Review that this one takes the place of: his words about another video showed the same fault. */
@@ -251,6 +261,7 @@ export interface CheckedCloudEdit {
   title: string;
   note: string | null;
   redoId: string | null;
+  askId: string | null;
   variantOf: string | null;
   fixOf: string | null;
   bench: BenchSettings | null;
@@ -363,6 +374,12 @@ export async function checkCloudHandIn(db: AutoEditDb, input: CloudEditInput, li
     const { rows } = variantOf ? await db.query(`select 1 from auto_edits a join media r on r.id = a.result_media_id where a.id = $1 and a.origin in ('${CLOUD_ORIGIN}','${CLOUD_REDO_ORIGIN}') and a.status = 'done' and r.lifecycle = 'review'`, [variantOf]) : { rows: [] };
     if (!rows[0]) return no("variantOf: that video isn't waiting in Review.");
   }
+  let ask: CloudAsk | null = null;
+  if (input.askId != null) {
+    if (replaces) return no("A redo or a fix already knows what it answers: leave askId out.");
+    ask = await getAsk(db, input.askId);
+    if (!ask) return no("askId: that request isn't on his list any more.");
+  }
   const family = replaces || variantOf ? await familyOf(db, (replaces ?? variantOf)!) : null;
   const skip = family?.ids ?? [];
   if (variantOf && family) {
@@ -386,28 +403,32 @@ export async function checkCloudHandIn(db: AutoEditDb, input: CloudEditInput, li
   const earlier = await earlierRanges(db, more, skip);
   const durations = new Map<string, number>();
   const notes = await getClipNotes(db);
+  const warnings: string[] = [];
+  // What he picked himself: his choice wins over what's usually free to use. Only a clip set aside (a place, a stranger) stays out.
+  const wanted = ask ?? (family ? await askOf(db, family.ids) : null);
+  const picked = (id: string) => (wanted?.clipIds.includes(id) ? warnings : errors);
   for (const id of sourceIds) {
     const r = byId.get(id);
     const tag = id.slice(0, 8);
     // A redo may keep its own clips, whatever a session noted about them since.
     const kind = family?.sources.includes(id) ? null : notes[id]?.kind;
-    if (kind === "finished") errors.push(`Clip ${tag} is a finished video of his: learn from it, cut from his footage.`);
+    if (kind === "finished") picked(id).push(`Clip ${tag} is a finished video of his: learn from it, cut from his footage.`);
     if (kind === "skip") errors.push(`Clip ${tag} was set aside: ${notes[id]!.text}`);
     if (!r || r.usable !== true) errors.push(`Clip ${tag} can't be used (gone, a style example, or a finished edit).`);
     else if (more.includes(id)) {
-      if (seen.some((c) => c.mediaId === id && (earlier.get(id) ?? []).some(([a, b]) => Math.min(b, c.outS) - Math.max(a, c.inS) > TOUCH_S))) errors.push(`Clip ${tag}: an earlier video already shows part of that. Cut footage nothing has used yet.`);
-    } else if (!(recap || family?.sources.includes(id) ? ["new", "ready", "used"] : ["new", "ready"]).includes(String(r.lifecycle))) errors.push(`Clip ${tag} is ${String(r.lifecycle)}, so it can't be used.`);
-    else if (!recap && seen.some((c) => c.mediaId === id && (shown.get(id) ?? []).some(([a, b]) => Math.min(b, c.outS) - Math.max(a, c.inS) > 1))) errors.push(`Clip ${tag}: another edit already shows that part. Cut a different one.`);
+      if (seen.some((c) => c.mediaId === id && (earlier.get(id) ?? []).some(([a, b]) => Math.min(b, c.outS) - Math.max(a, c.inS) > TOUCH_S))) picked(id).push(`Clip ${tag}: an earlier video already shows part of that. Cut footage nothing has used yet.`);
+    } else if (!(recap || family?.sources.includes(id) ? ["new", "ready", "used"] : ["new", "ready"]).includes(String(r.lifecycle))) (r.lifecycle === "archived" ? errors : picked(id)).push(`Clip ${tag} is ${String(r.lifecycle)}, so it can't be used.`);
+    else if (!recap && seen.some((c) => c.mediaId === id && (shown.get(id) ?? []).some(([a, b]) => Math.min(b, c.outS) - Math.max(a, c.inS) > 1))) picked(id).push(`Clip ${tag}: another edit already shows that part. Cut a different one.`);
     const speaks = videoType === "yap" || videoType === "trading";
     const t = r?.video_type as string | null | undefined;
     // A cover may show anything of his: the chart, or the set he's talking about.
-    if (t && takes.has(id) && (t === "yap" || t === "trading") !== speaks) errors.push(`Clip ${tag} is marked ${t}, not ${videoType}.`);
+    if (t && takes.has(id) && (t === "yap" || t === "trading") !== speaks) picked(id).push(`Clip ${tag} is marked ${t}, not ${videoType}.`);
     const d = num(r?.duration_s);
     if (d) durations.set(id, d);
   }
-  const report = checkCloudEdit({ template, videoType, edl }, durations, { asked: redoId !== null });
+  const report = checkCloudEdit({ template, videoType, edl }, durations, { asked: redoId !== null || wanted !== null });
   errors.push(...report.errors);
-  const warnings = [...report.warnings];
+  warnings.push(...report.warnings);
 
   // The words: voice.md and the location boundary, on the caption, the title and everything on screen.
   if (caption) for (const m of lint(caption, "caption")) errors.push(`Caption: ${m}.`);
@@ -439,7 +460,7 @@ export async function checkCloudHandIn(db: AutoEditDb, input: CloudEditInput, li
     if (misfit) errors.push(misfit);
   }
   if (errors.length) return { ok: false, errors: [...new Set(errors)] };
-  return { ok: true, edit: { template, videoType, edl, sourceIds, caption: caption!, title: title!, note, redoId, variantOf, fixOf, bench: parseBench(input.bench), durationS: outputDuration(edl) }, warnings };
+  return { ok: true, edit: { template, videoType, edl, sourceIds, caption: caption!, title: title!, note, redoId, askId: ask?.id ?? null, variantOf, fixOf, bench: parseBench(input.bench), durationS: outputDuration(edl) }, warnings };
 }
 
 /** Records a checked edit against its open upload ('running' until the worker files the video in Review). */
@@ -448,7 +469,7 @@ const benchRow = (e: CheckedCloudEdit) => (e.bench ? JSON.stringify({ bench: e.b
 export async function openCloudEdit(db: AutoEditDb, e: CheckedCloudEdit, uploadId: string): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
   if (!e.redoId) {
     const n = await db.query(`select count(*)::int as n from auto_edits a left join media m on m.id = a.result_media_id where a.origin in ('${CLOUD_ORIGIN}','${CLOUD_REDO_ORIGIN}') and (a.status = 'running' or (a.status = 'done' and m.lifecycle = 'review'))`);
-    if (!e.fixOf && Number(n.rows[0]?.n ?? 0) >= CLOUD_REVIEW_MAX) return { ok: false, error: `${CLOUD_REVIEW_MAX} edits already wait in Review. Let the creator catch up first.` };
+    if (!e.fixOf && !e.askId && Number(n.rows[0]?.n ?? 0) >= CLOUD_REVIEW_MAX) return { ok: false, error: `${CLOUD_REVIEW_MAX} edits already wait in Review. Let the creator catch up first.` };
     const family = e.variantOf ? await familyOf(db, e.variantOf) : null;
     let options: string | null = null;
     if (family) {
@@ -462,13 +483,16 @@ export async function openCloudEdit(db: AutoEditDb, e: CheckedCloudEdit, uploadI
        values ($1, $2::uuid[], '{}'::jsonb, 1, 'running', '${CLOUD_ORIGIN}', now(), $3, $4::jsonb, $5, $6, $7, $8, coalesce($9::jsonb, (select template_options from auto_edits where id = $10::uuid)), $10::uuid, $11::jsonb) returning id`,
       [e.videoType, e.sourceIds, e.template, JSON.stringify(e.edl), e.caption, e.title, e.note, uploadId, options, e.fixOf, benchRow(e)],
     );
-    return { ok: true, id: String(ins.rows[0].id) };
+    const id = String(ins.rows[0].id);
+    await workDone(db, { id: e.askId ?? "own", editId: id, askId: e.askId, style: e.template });
+    return { ok: true, id };
   }
   const upd = await db.query(
     `update auto_edits a set status = 'running', started_at = now(), finished_at = null, error = null, video_type = $2, source_ids = $3::uuid[], template = $4, edl = $5::jsonb, caption = $6, title = $7, note = $8, upload_id = $9, template_info = $10::jsonb
       where a.id = $1 and ${REDO_OPEN_SQL} returning a.id`,
     [e.redoId, e.videoType, e.sourceIds, e.template, JSON.stringify(e.edl), e.caption, e.title, e.note, uploadId, benchRow(e)],
   );
+  if (upd.rows[0]) await workDone(db, { id: e.redoId, editId: e.redoId, askId: null, style: e.template });
   return upd.rows[0] ? { ok: true, id: String(upd.rows[0].id) } : { ok: false, error: "That redo isn't waiting any more." };
 }
 

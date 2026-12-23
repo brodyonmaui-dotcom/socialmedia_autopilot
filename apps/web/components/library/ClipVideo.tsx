@@ -9,7 +9,7 @@ import { posterSrc, Thumb } from "../ui/index.js";
  */
 export function ClipVideo({ mediaId, hasPoster, label, duration }: { mediaId: string; hasPoster: boolean; label: string; duration: string | null }) {
   const [failed, setFailed] = useState(false);
-  if (failed) return <Thumb mediaId={hasPoster ? mediaId : null} alt={`${label} poster`} duration={duration} className="w-[96px] sm:w-[160px]" />;
+  if (failed) return <Thumb mediaId={hasPoster ? mediaId : null} alt={`${label} poster`} duration={duration} className="w-[120px] sm:w-[200px]" />;
   return (
     <video
       controls
@@ -19,7 +19,7 @@ export function ClipVideo({ mediaId, hasPoster, label, duration }: { mediaId: st
       aria-label={`${label} preview`}
       src={`/app/media/clip/${encodeURIComponent(mediaId)}`}
       onError={() => setFailed(true)}
-      className="aspect-[9/16] w-[96px] shrink-0 rounded-ds-sm bg-ds-raised object-cover sm:w-[160px]"
+      className="aspect-[9/16] w-[120px] shrink-0 self-start rounded-ds-sm bg-ds-raised object-cover sm:w-[200px]"
     />
   );
 }
