@@ -374,7 +374,7 @@ export async function runMediaIngestOnce(d: MediaIngestDeps): Promise<MediaInges
     sizeBytes = statSync(out).size;
     const hash = await timed("hash", () => sha256File(out));
 
-    const existing = (await d.db.query("select id from media where content_hash = $1", [hash])).rows[0] as { id: string } | undefined;
+    const existing = (await d.db.query("select id, (lifecycle = 'archived' and r2_key is null) as removed from media where content_hash = $1", [hash])).rows[0] as { id: string; removed: boolean } | undefined;
     let mediaId: string;
     let inserted = false;
     // A video Claude made in a cloud session: it goes to Review with its edit, never to the unsorted clips.
@@ -382,6 +382,13 @@ export async function runMediaIngestOnce(d: MediaIngestDeps): Promise<MediaInges
     // Cut short right after its edit was filed: the video is in Review already, only this row still has to close.
     const filed = !cloud && existing && (await d.db.query("select 1 from auto_edits where upload_id = $1 and status = 'done' and result_media_id = $2", [job.id, existing.id])).rows.length > 0;
     if (!cloud && !filed && (await isCloudUpload(d.db, job.id))) throw new CloudEditError("The edit was closed before its video arrived. Hand it in again.");
+    // Archived, its file taken out of storage, and now sent again: the same clip gets its file back.
+    const back = existing?.removed ? String(existing.id) : null;
+    if (back) {
+      const key = `library/${hash}.mp4`;
+      await timed("store", () => d.storage!.upload(key, out, "video/mp4"));
+      await d.db.query(`update media set r2_key = $2, updated_at = now() where id = $1`, [back, key]);
+    }
     if (existing && cloud) {
       mediaId = String(existing.id);
       await inTransaction(d.db, (q) => finishCloudEdit(q, cloud, mediaId, false));
@@ -391,6 +398,16 @@ export async function runMediaIngestOnce(d: MediaIngestDeps): Promise<MediaInges
       if (job.example_for && isExampleFor(job.example_for)) {
         const m = await markAsExample(d.db, [mediaId], job.example_for);
         if (!m.ok) log(`[media-ingest] ${tag}: the duplicate couldn't be marked as a style example (${m.error}); mark it from the Library`);
+      } else if (back) {
+        // What he chose for it this time counts.
+        await d.db.query(`update media set lifecycle = 'new', lifecycle_at = now(), role = $2, video_type = $3, topic = $4, folder = coalesce($5, folder), updated_at = now() where id = $1`, [
+          back,
+          job.role ?? "final",
+          job.video_type ?? null,
+          job.topic ?? null,
+          job.folder,
+        ]);
+        inserted = true; // "Done", not "Duplicate"
       }
     } else {
       const key = `library/${hash}.mp4`;

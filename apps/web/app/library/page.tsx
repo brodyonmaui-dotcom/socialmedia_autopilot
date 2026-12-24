@@ -1,11 +1,12 @@
 import Form from "next/form";
 import { AppFrame } from "../../components/AppFrame.js";
 import { loadFrameCounts } from "../../components/frame-counts.js";
-import { ClipDialog, ClipTile, FocusScroll, SelectSectionButton, SelectShell } from "../../components/library/index.js";
+import { ArchiveSpace, ClipDialog, ClipTile, FocusScroll, SelectSectionButton, SelectShell } from "../../components/library/index.js";
 import { Button, ButtonLink, ChipLink, cx, Dropdown, EmptyState, FOCUS, Icon, InlineNotice, PageHeader, SearchField } from "../../components/ui/index.js";
 import { requireSession } from "../../lib/auth/require.js";
 import { getPool } from "../../lib/db.js";
 import { hasFolderColumn, keptFixCopyOf, loadClipUses, loadFolders, loadLibrary, loadLibraryCounts, type LibraryClip } from "../../lib/library/data.js";
+import { loadArchiveSpace } from "../../lib/library/archive-space.js";
 import { countReadyOpen, loadClipExtras } from "../../lib/library/ready.js";
 import { loadPillars } from "../../lib/library/pillars.js";
 import { clipUseLines, EMPTY_BY_STATUS, groupClips, groupOptions, libraryUrl, parseLibraryParams, pillarOptions, resultNote, sectionOrderFor, sortOptions, statusChips, tagOptions } from "../../lib/library/screen.js";
@@ -82,6 +83,7 @@ async function renderLibrary(p: ReturnType<typeof parseLibraryParams>, sp: Await
   // Only the open clip's next few uses (one small query; the grid keeps its count only).
   const extras = open ? await loadClipExtras(pool, open.mediaId).catch(() => null) : null;
   const toGoThrough = p.status === "ready" && !p.select ? await countReadyOpen(pool).catch(() => 0) : 0;
+  const space = p.status === "archived" && !p.select ? await loadArchiveSpace(pool).catch(() => null) : null;
   const uses = open && open.usedIn > 0 ? clipUseLines(await loadClipUses(pool, open.mediaId, now), zone) : [];
 
   const unsorted = counts.unsorted ?? 0;
@@ -200,6 +202,8 @@ async function renderLibrary(p: ReturnType<typeof parseLibraryParams>, sp: Await
           )}
         </div>
       </div>
+
+      {space ? <ArchiveSpace space={space} /> : null}
 
       {toGoThrough > 0 ? (
         <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-ds-lg border border-ds-line bg-ds-card p-4 lg:mb-4">

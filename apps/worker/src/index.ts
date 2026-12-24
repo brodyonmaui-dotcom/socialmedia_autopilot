@@ -16,6 +16,7 @@ import { commentCredentialsFromEnv, createInstagramDmSource, credentialsFromEnv,
 import { killEnvFromEnv } from "@autopilot/engagement";
 import { PgEngagementStore } from "./jobs/engagement-store.js";
 import { r2StorageFromEnv, setFfmpegCrossProcessLock } from "@autopilot/media";
+import { registerArchiveCleanJob } from "./jobs/archive-clean.js";
 import { registerMediaFingerprintJob } from "./jobs/media-fingerprint.js";
 import { retireOldJobs } from "./jobs/retired.js";
 import { clearLeftoverTempDirs, registerMediaIngestJob } from "./jobs/media-ingest.js";
@@ -117,6 +118,8 @@ clearLeftoverTempDirs(); // a restart keeps the container's /tmp; before any med
 setFfmpegCrossProcessLock(pgFfmpegLock(pool, { exclusive: false }));
 // F26 A: duplicate guard v2 fingerprints for clips that have none yet (20 per tick, one ffmpeg at a time).
 await registerMediaFingerprintJob(boss, { db: pool, storage: mediaStorage });
+// The files of videos he archived a week ago leave storage, once he has said so on Library → Archived.
+await registerArchiveCleanJob(boss, { db: pool, storage: mediaStorage });
 console.log(`[media] storage=${mediaStorage ? "r2" : "not set (media jobs fail with a config alert)"}`);
 
 // Browser upload (F23): an 'uploaded' file → metadata stripped, location re-checked → a Library clip; the raw

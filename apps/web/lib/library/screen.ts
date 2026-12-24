@@ -156,7 +156,7 @@ export const EMPTY_BY_STATUS: Record<LibraryStatus, { title: string; body: strin
   ready: { title: "Nothing marked ready", body: "File clips as Ready to post in Sort your library, or approve an edit." },
   scheduled: { title: "Nothing scheduled", body: "Clips with an upcoming post show up here." },
   posted: { title: "Nothing posted yet", body: "Clips that went out, or that you filed as Posted already, show up here." },
-  archived: { title: "Nothing archived", body: "Clips you archive are kept here, out of the way." },
+  archived: { title: "Nothing archived", body: "Clips you archive wait here for a week, then their videos are removed from the app." },
   raw: { title: "No raw takes", body: "Raw takes waiting to be edited show up here." },
   examples: { title: "No style examples", body: "Videos by other creators that you marked as style examples show up here. They are never posted or used as footage." },
   all: { title: "No clips yet", body: "Upload videos from your phone. They show up here once processing is done." },
@@ -179,7 +179,7 @@ export function lifecycleHelp(c: Pick<LibraryClip, "lifecycle" | "role" | "examp
     ready: "Ready means finished: it may go on your calendar as it is. Nothing posts without your OK.",
     scheduled: "On your calendar.",
     posted: "It went out.",
-    archived: "Out of the way. Never posted and never cut from.",
+    archived: "Out of the way. Never posted and never cut from, and removed from the app after a while.",
     used: "A posted video was cut from it.",
   };
   return L[c.lifecycle];

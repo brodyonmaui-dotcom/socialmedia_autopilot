@@ -10,6 +10,7 @@ import {
   CreateMultipartUploadCommand,
   DeleteObjectCommand,
   GetObjectCommand,
+  ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
   UploadPartCommand,
@@ -41,6 +42,11 @@ export interface MultipartStorage {
   abortMultipart(key: string, uploadId: string): Promise<void>;
   /** Deletes one object. Deleting a missing key is not an error (S3 semantics). */
   deleteObject(key: string): Promise<void>;
+}
+
+/** What storage holds, by key, in bytes. */
+export interface ListedStorage {
+  sizes(): Promise<Map<string, number>>;
 }
 
 const isNoSuchUpload = (err: unknown) => {
@@ -155,7 +161,7 @@ export function isTransientStorageError(err: unknown): boolean {
 }
 
 /** Same env names as the laptop ingest agent (tools/ingest-agent). Null when any is missing. */
-export function r2StorageFromEnv(env: NodeJS.ProcessEnv): (MediaStorage & ByteStorage & MultipartStorage) | null {
+export function r2StorageFromEnv(env: NodeJS.ProcessEnv): (MediaStorage & ByteStorage & MultipartStorage & ListedStorage) | null {
   const accountId = env.R2_ACCOUNT_ID?.trim();
   const accessKeyId = env.R2_ACCESS_KEY_ID?.trim();
   const secretAccessKey = env.R2_SECRET_ACCESS_KEY?.trim();
@@ -166,7 +172,7 @@ export function r2StorageFromEnv(env: NodeJS.ProcessEnv): (MediaStorage & ByteSt
 }
 
 /** The storage calls on one bucket (split from the env so tests can point the real client at a local stub). */
-export function s3Storage(client: S3Client, bucket: string, idleMs = STORAGE_IDLE_MS): MediaStorage & ByteStorage & MultipartStorage {
+export function s3Storage(client: S3Client, bucket: string, idleMs = STORAGE_IDLE_MS): MediaStorage & ByteStorage & MultipartStorage & ListedStorage {
   /**
    * An upload call that may not stall. Each attempt's body goes out in small pieces, so it shows when they stop (the
    * SDK's own socketTimeout doesn't see a big buffer move over TLS). A buffer stays the SDK's to resend.
@@ -192,7 +198,17 @@ export function s3Storage(client: S3Client, bucket: string, idleMs = STORAGE_IDL
         body?.destroy();
       }
     });
-  const s: MediaStorage & ByteStorage & MultipartStorage = {
+  const s: MediaStorage & ByteStorage & MultipartStorage & ListedStorage = {
+    async sizes() {
+      const out = new Map<string, number>();
+      let from: string | undefined;
+      do {
+        const r = await client.send(new ListObjectsV2Command({ Bucket: bucket, ContinuationToken: from }));
+        for (const o of r.Contents ?? []) if (o.Key) out.set(o.Key, Number(o.Size ?? 0));
+        from = r.IsTruncated ? r.NextContinuationToken : undefined;
+      } while (from);
+      return out;
+    },
     async download(key, toPath) {
       await whileMoving(idleMs, async (signal, moved) => {
         const res = await client.send(new GetObjectCommand({ Bucket: bucket, Key: key }), { abortSignal: signal });

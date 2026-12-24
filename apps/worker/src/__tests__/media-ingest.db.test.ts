@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { applyCreatorLifecycle } from "@autopilot/db";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { probeLocationTagKeys, type QaResult } from "@autopilot/media";
@@ -154,6 +155,21 @@ describe.skipIf(!url)("media-ingest job (db, fake storage + runner)", () => {
     expect(storage.calls.filter((c) => c === "upload").length).toBe(uploadsBefore);
     expect(storage.objects.has(key)).toBe(false);
     expect((await db.query("select count(*)::int n from media where source_path = $1", [`second-${run}.mp4`])).rows[0].n).toBe(0);
+  });
+
+  it("archived, its file taken out of storage, then uploaded again: the same clip is back with what he chose this time", async () => {
+    const first = await uploaded(`bytes-back-${run}`, { name: `back-${run}.mp4` });
+    const a = (await ingest([first])) as { mediaId: string };
+    const key = (await db.query("select r2_key from media where id = $1", [a.mediaId])).rows[0].r2_key as string;
+    await db.query("update media set lifecycle = 'archived', r2_key = null where id = $1", [a.mediaId]);
+    storage.objects.delete(key);
+    const [gone] = await applyCreatorLifecycle(db, [a.mediaId], { kind: "unfile" });
+    expect(gone).toMatchObject({ ok: false, reason: expect.stringContaining("Upload it again") });
+    const second = await uploaded(`bytes-back-${run}`, { name: `back-${run}.mp4` });
+    await db.query("update uploads set role = 'raw', video_type = 'yap', topic = 'a topic' where id = $1", [second]);
+    expect(await ingest([second])).toEqual({ kind: "done", uploadId: second, mediaId: a.mediaId });
+    expect(storage.objects.has(key)).toBe(true);
+    expect((await db.query("select r2_key, lifecycle, role, video_type, topic from media where id = $1", [a.mediaId])).rows[0]).toEqual({ r2_key: key, lifecycle: "new", role: "raw", video_type: "yap", topic: "a topic" });
   });
 
   it("failure: plain reason, no media row, raw kept 24 h, then the cleanup deletes it", async () => {
