@@ -173,9 +173,17 @@ export async function addToCalendar(
     if (unlocked.length) throw new Error("add-to-calendar: plan reached a week outside its lock; try again");
 
     const pillar = new Map<string, string | null>();
+    const remakes = new Set<string>(); // new tries of a reel he already posted
     if (plan.lines.length) {
-      const { rows } = await client.query(`select id, video_type from media where id = any($1::uuid[])`, [[...new Set(plan.lines.map((l) => l.mediaId))]]);
-      for (const r of rows as Array<{ id: string; video_type: string | null }>) pillar.set(r.id, r.video_type); // creator-set type (the legacy pillar is unreliable)
+      const { rows } = await client.query(
+        `select m.id, m.video_type, exists (select 1 from auto_edits a where a.result_media_id = m.id and a.template_info->>'remakeOf' is not null) as remake
+           from media m where m.id = any($1::uuid[])`,
+        [[...new Set(plan.lines.map((l) => l.mediaId))]],
+      );
+      for (const r of rows as Array<{ id: string; video_type: string | null; remake: boolean }>) {
+        pillar.set(r.id, r.video_type); // creator-set type (the legacy pillar is unreliable)
+        if (r.remake) remakes.add(r.id);
+      }
     }
     const since = new Date(o.now.getTime() - CAPTION_REPEAT_DAYS * 86_400_000);
     const avoid = new Set<string>(
@@ -198,17 +206,23 @@ export async function addToCalendar(
     for (const l of [...plan.lines].sort((a, b) => a.scheduledFor.localeCompare(b.scheduledFor) || a.platform.localeCompare(b.platform))) {
       const week = weekOf(l.scheduledFor);
       const batchId = await batchFor(week);
-      const key = libraryIngestKey(l.mediaId, l.platform, localDate(new Date(l.scheduledFor), o.timeZone));
+      const baseKey = libraryIngestKey(l.mediaId, l.platform, localDate(new Date(l.scheduledFor), o.timeZone));
+      // Rejected rows keep their key. Counting them gives a free key only when every earlier one is rejected; with a
+      // live one left, the count lands on a key that is taken, and the insert below does nothing.
+      const rejected = (await client.query(`select count(*)::int as n from batch_items where status = 'rejected' and (ingest_key = $1 or ingest_key like $1 || ':again-%')`, [baseKey])).rows[0].n as number;
+      const key = rejected ? `${baseKey}:again-${rejected}` : baseKey;
       const over = o.overrides?.[l.mediaId];
       const typed = over?.caption === undefined ? undefined : over.caption.trim();
       const caption = typed !== undefined ? typed : l.platform === "instagram" && captionGroupForClip(pillar.get(l.mediaId)) ? (composeTemplateCaption({ group: captionGroupForClip(pillar.get(l.mediaId))!, platform: "instagram", clipContext: l.label, recentCaptions: avoid, recentHashtagSets: hashtagSetsOf([...avoid].slice(-5).reverse()), seed: key }) ?? "") : "";
       const title = l.platform === "youtube" ? (over?.title?.trim() ?? "") : null;
+      // A new try never reaches his followers by accident: as a trial reel or not at all, as in Review (which may still change it).
+      const trial = l.platform === "instagram" && remakes.has(l.mediaId) ? JSON.stringify({ graduationStrategy: "MANUAL", only: true }) : null;
       const ins = await client.query(
         `insert into batch_items (batch_id, media_id, platform, caption, title, scheduled_for, status, origin, ingest_key, trial, created_at, updated_at)
-         values ($1, $2, $3, $4, $5, $6::timestamptz, 'draft', 'library', $7, null, $8, $8)
+         values ($1, $2, $3, $4, $5, $6::timestamptz, 'draft', 'library', $7, $9::jsonb, $8, $8)
          on conflict (ingest_key) where ingest_key is not null do nothing
          returning id`,
-        [batchId, l.mediaId, l.platform, caption, title, l.scheduledFor, key, o.now],
+        [batchId, l.mediaId, l.platform, caption, title, l.scheduledFor, key, o.now, trial],
       );
       const id = ins.rows[0]?.id as string | undefined;
       if (!id) {

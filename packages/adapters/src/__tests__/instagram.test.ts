@@ -1,8 +1,8 @@
-import { DEFAULT_RETRY_POLICY } from "@autopilot/core";
+import { classifyFailure, DEFAULT_RETRY_POLICY } from "@autopilot/core";
 import { describe, expect, it } from "vitest";
 import { PlatformRequestError } from "../http.js";
 import { createInstagramAdapter } from "../instagram.js";
-import { fixture, hasLocationKey, json, router, samplePost } from "./helpers.js";
+import { fixture, hasLocationKey, json, router, samplePost, type Route } from "./helpers.js";
 
 const cfg = { accessToken: "page-token", igUserId: "1784", pollIntervalMs: 0, maxPolls: 3 };
 const isCreate = (u: string, i?: RequestInit) => u.endsWith("/1784/media") && i?.method === "POST";
@@ -134,9 +134,43 @@ describe("createInstagramAdapter", () => {
     expect(r.calls).toHaveLength(0);
   });
 
-  it("network failure propagates as a TypeError (the engine records unknown)", async () => {
-    const adapter = createInstagramAdapter({ ...cfg, fetch: async () => { throw new TypeError("fetch failed"); } });
-    await expect(adapter.publish(samplePost)).rejects.toBeInstanceOf(TypeError);
+  // Only media_publish makes a reel public: a dropped connection before it is safe to try again, one during it is not.
+  describe("network errors", () => {
+    const drop = () => { throw new TypeError("fetch failed: https://graph.example/?access_token=SECRET"); };
+    const created = [isCreate, () => json(fixture("ig-container-created"))] as Route;
+    const finished = [isStatus, () => json(fixture("ig-status-finished"))] as Route;
+    const run = (routes: Route[], post = samplePost, signal?: AbortSignal) => {
+      const r = router(routes);
+      return createInstagramAdapter({ ...cfg, fetch: r.fetch }).publish(post, { signal }).then(() => { throw new Error("expected a failure"); }, (err: Error) => ({ err, calls: r.calls }));
+    };
+
+    it("while the container is made (plain or trial) or checked: retried, nothing sent to media_publish, no address in the message", async () => {
+      const trial = { ...samplePost, trial: { graduationStrategy: "MANUAL" as const } };
+      for (const [routes, post] of [[[[isCreate, drop]], samplePost], [[[isCreate, drop]], trial], [[created, [isStatus, drop]], samplePost]] as Array<[Route[], typeof samplePost]>) {
+        const { err, calls } = await run(routes, post);
+        expect(classifyFailure(err)).toBe("rejected");
+        expect(err.cause).toBeInstanceOf(TypeError);
+        expect(err.message).toMatch(/nothing was posted/);
+        expect(err.message).not.toMatch(/https?:|SECRET/);
+        expect(calls.some((c) => isPublish(c.url))).toBe(false);
+      }
+    });
+
+    it("during media_publish: the outcome stays unknown", async () => {
+      const { err } = await run([created, finished, [isPublish, drop]]);
+      expect(err).toBeInstanceOf(TypeError);
+      expect(classifyFailure(err)).toBe("timeout");
+    });
+
+    it("the outbox's own deadline stays unknown, whatever error the stopped call gives", async () => {
+      const ctl = new AbortController();
+      const stop = (e: Error) => () => { ctl.abort(); throw e; };
+      for (const e of [new DOMException("aborted", "AbortError"), new TypeError("terminated")]) {
+        expect(classifyFailure((await run([[isCreate, stop(e)]], samplePost, ctl.signal)).err)).toBe("timeout");
+      }
+      const slow = Object.assign(new Error("timed out"), { name: "TimeoutError" });
+      expect((await run([[isCreate, () => { throw slow; }]])).err).toBe(slow);
+    });
   });
 
   it("findExisting matches a recent media by caption, else null", async () => {

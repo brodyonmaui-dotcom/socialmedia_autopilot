@@ -245,6 +245,52 @@ describe.skipIf(!url)("library filters, marks and add-to-calendar (db)", () => {
       vi.useRealTimers();
     });
 
+    it("rejected in the calendar, added again the same day: a new draft each time, and a double submit still adds one", async () => {
+      await media("again");
+      const add = () => addToCalendar(pgPool, { mediaIds: [id.again!], platforms: ["youtube"], now: NOW, timeZone: TZ, sessionId: null });
+      const rows = async () => (await db.query(`select id, status, ingest_key, scheduled_for from batch_items where media_id = $1 order by ingest_key`, [id.again])).rows as Array<{ id: string; status: string; ingest_key: string; scheduled_for: Date }>;
+      for (let n = 1; n <= 3; n++) {
+        expect((await add()).added).toBe(1);
+        const twice = await add();
+        expect(twice).toMatchObject({ added: 0, skipped: [{ reason: "duplicate" }] });
+        const all = await rows();
+        expect(all).toHaveLength(n);
+        expect(all.filter((r) => r.status === "draft")).toHaveLength(1);
+        await db.query(`update batch_items set status = 'rejected' where media_id = $1 and status = 'draft'`, [id.again]);
+      }
+      const all = await rows();
+      const base = `library:${id.again}:youtube:${localDate(all[0]!.scheduled_for, TZ)}`;
+      expect(all.map((r) => r.ingest_key)).toEqual([base, `${base}:again-1`, `${base}:again-2`]);
+    });
+
+    it("the key alone stops a second live post where the duplicate guard doesn't look (a failed one), and rejected as already posted stays blocked", async () => {
+      await media("key");
+      const add = () => addToCalendar(pgPool, { mediaIds: [id.key!], platforms: ["youtube"], now: NOW, timeZone: TZ, sessionId: null });
+      const first = (await add()).created[0]!.itemId;
+      await db.query(`update batch_items set status = 'rejected' where id = $1`, [first]);
+      const second = (await add()).created[0]!.itemId;
+      await db.query(`update batch_items set status = 'failed' where id = $1`, [second]);
+      expect(await add()).toMatchObject({ added: 0, skipped: [{ reason: "duplicate" }] });
+      await db.query(`update batch_items set status = 'rejected' where id = $1`, [second]);
+      await db.query(`insert into batch_item_events (batch_item_id, kind, from_status, to_status, detail, at) values ($1, 'reject', 'draft', 'rejected', '{"reason":"already-posted"}'::jsonb, $2)`, [second, NOW]);
+      expect(await add()).toMatchObject({ added: 0, skipped: [{ reason: "locked" }] }); // the clip counts as posted now
+    });
+
+    it("a new try of a posted reel: on Instagram as a trial reel or not at all, also when it is added again after a reject", async () => {
+      await media("plain");
+      await media("retry");
+      await db.query(`insert into auto_edits (video_type, source_ids, style, seed, status, result_media_id, template_info) values ('workout', array[$2::uuid], '{}', 1, 'done', $1, jsonb_build_object('remakeOf', $3::text))`, [id.retry, id.plain, randomUUID()]);
+      const add = () => addToCalendar(pgPool, { mediaIds: [id.plain!, id.retry!], platforms: ["instagram", "youtube"], now: NOW, timeZone: TZ, sessionId: null });
+      const trials = async (key: string) => (await db.query(`select platform, trial from batch_items where media_id = $1 and status = 'draft' order by platform`, [id[key]])).rows;
+      const only = [{ platform: "instagram", trial: { graduationStrategy: "MANUAL", only: true } }, { platform: "youtube", trial: null }];
+      expect((await add()).added).toBe(4);
+      expect(await trials("retry")).toEqual(only);
+      expect(await trials("plain")).toEqual([{ platform: "instagram", trial: null }, { platform: "youtube", trial: null }]);
+      await db.query(`update batch_items set status = 'rejected' where media_id = $1`, [id.retry]);
+      expect((await add()).added).toBe(2);
+      expect(await trials("retry")).toEqual(only);
+    });
+
     it("respects the daily caps across a big selection", async () => {
       const cad = await loadCadence(db as never);
       const cap = cad.dailyCaps.instagram;
@@ -264,5 +310,38 @@ describe.skipIf(!url)("library filters, marks and add-to-calendar (db)", () => {
         expect(total).toBeLessThanOrEqual(cap);
       }
     });
+  });
+});
+
+/**
+ * The week lock needs two real connections, so this one commits: its own clip in a far-off year, archived with its posts
+ * rejected afterwards (nothing is deleted).
+ */
+describe.skipIf(!url)("add-to-calendar, two submits at once (db)", () => {
+  it("after a reject: one of the two adds a draft, the other finds it", async () => {
+    const pool = new pg.Pool({ connectionString: url, max: 4 });
+    const HASH = "test-add-twice";
+    const clear = () => pool.query(`update batch_items set status = 'rejected' where status <> 'rejected' and media_id = (select id from media where content_hash = $1)`, [HASH]);
+    try {
+      await clear();
+      const clip = (
+        await pool.query(
+          `insert into media (content_hash, source_path, r2_key, duration_s, status) values ($1, $2, $3, 14, 'ready')
+           on conflict (content_hash) do update set status = 'ready', lifecycle = 'new' returning id`,
+          [HASH, `${HASH}.mp4`, `library/${HASH}.mp4`],
+        )
+      ).rows[0].id as string;
+      const add = () => addToCalendar(pool, { mediaIds: [clip], platforms: ["youtube"], now: new Date("2096-04-02T08:00:00Z"), timeZone: TZ, sessionId: null });
+      expect((await add()).added).toBe(1);
+      await clear();
+      const both = await Promise.all([add(), add()]);
+      expect(both.map((r) => r.added).sort()).toEqual([0, 1]);
+      expect(both.flatMap((r) => r.skipped.map((s) => s.reason))).toEqual(["duplicate"]);
+      expect((await pool.query(`select count(*)::int n from batch_items where media_id = $1 and status <> 'rejected'`, [clip])).rows[0].n).toBe(1);
+    } finally {
+      await clear();
+      await pool.query(`update media set status = 'archived' where content_hash = $1`, [HASH]);
+      await pool.end();
+    }
   });
 });
