@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { askMoment, skipMoment } from "@autopilot/media/src/cloud-moments.js";
 import { getClipNotes } from "@autopilot/media/src/cloud-clips.js";
 import { addAsk, askFirst, removeAsk } from "@autopilot/media/src/cloud-queue.js";
+import { closeEditAlerts } from "@autopilot/media/src/edit-alerts.js";
 import { requireSession } from "../../lib/auth/require.js";
 import { creatorZone } from "../../lib/calendar/load.js";
 import { getPool } from "../../lib/db.js";
@@ -70,6 +71,7 @@ export async function removeAskAction(id: string): Promise<{ ok: boolean }> {
   await requireSession();
   try {
     const ok = isUuid(id) && (await removeAsk(getPool(), id));
+    if (ok) await closeEditAlerts(getPool()).catch((err: unknown) => failed("closing its alert", err));
     refresh();
     return { ok };
   } catch (err) {

@@ -448,6 +448,8 @@ export interface PendingRedo {
   byClaude: boolean;
   /** Claude tried and couldn't hand it in: it tries again next session. */
   failed: boolean;
+  /** Claude can't make it: why, for the creator. It isn't tried again until he sends it back anew. */
+  cant: string | null;
   /** What the creator said, whole. */
   words: string | null;
   chips: FeedbackChipId[];
@@ -501,18 +503,19 @@ const REVIEW_SQL = `select m.id, m.video_type, m.duration_s, m.poster_key, coale
        rd.redo
   from media m
   left join lateral (select a.* from auto_edits a where a.result_media_id = m.id order by a.finished_at desc nulls last, a.requested_at desc limit 1) a on true
-  left join lateral (select jsonb_build_object('id', x.id, 'origin', x.origin, 'status', x.status, 'words', coalesce(x.feedback_parsed->>'words', x.feedback), 'chips', x.feedback_parsed->'chips', 'at', x.requested_at) as redo
+  left join lateral (select jsonb_build_object('id', x.id, 'origin', x.origin, 'status', x.status, 'words', coalesce(x.feedback_parsed->>'words', x.feedback), 'chips', x.feedback_parsed->'chips', 'cant', x.feedback_parsed->>'cant', 'at', x.requested_at) as redo
                        from auto_edits x where x.replaces = a.id and ${REDO_PENDING_SQL("x")} order by x.requested_at desc limit 1) rd on true
   left join lateral (select e.params from media_edits e where e.result_media_id = m.id order by e.requested_at desc limit 1) e on true
  where m.lifecycle = 'review' and m.role = 'final' and m.status <> 'archived'`;
 
 function pendingRedo(v: unknown): PendingRedo | null {
-  const r = v as { id?: unknown; origin?: unknown; status?: unknown; words?: unknown; chips?: unknown; at?: unknown } | null;
+  const r = v as { id?: unknown; origin?: unknown; status?: unknown; words?: unknown; chips?: unknown; cant?: unknown; at?: unknown } | null;
   if (!r || typeof r !== "object" || !r.id) return null;
   return {
     id: String(r.id),
     byClaude: r.origin === "cloud-redo",
     failed: r.status === "failed",
+    cant: typeof r.cant === "string" && r.cant ? r.cant : null,
     words: typeof r.words === "string" && r.words ? r.words : null,
     chips: Array.isArray(r.chips) ? r.chips.filter(isFeedbackChip) : [],
     at: iso(r.at)!,

@@ -4,7 +4,7 @@ import { askedNote, askTitle, buildClaudeList, type RedoInput } from "../asks.js
 
 const now = new Date("2026-12-22T16:00:00Z");
 const ask = (id: string, over: Partial<OpenAsk> = {}): OpenAsk => ({ id, at: "2026-12-22T15:50:00Z", style: "gym-edit", words: "30 seconds", clipIds: ["c"], part: null, first: false, editIds: [], remake: null, cant: null, gone: false, clips: [{ id: "c", name: "curls-fixed.mp4", durationS: 40, videoType: "workout", lifecycle: "ready", hasPoster: true }], filing: false, lastError: null, ...over });
-const redo = (id: string, over: Partial<RedoInput> = {}): RedoInput => ({ id, mediaId: `m-${id}`, title: "Bicep day", style: "gym-edit", said: "Text higher up", chips: [], clipUrl: "/x", posterUrl: null, byClaude: true, failed: false, at: "2026-12-22T15:40:00Z", sent: "20 min ago", ...over });
+const redo = (id: string, over: Partial<RedoInput> = {}): RedoInput => ({ id, mediaId: `m-${id}`, title: "Bicep day", style: "gym-edit", said: "Text higher up", chips: [], clipUrl: "/x", posterUrl: null, byClaude: true, failed: false, cant: null, at: "2026-12-22T15:40:00Z", sent: "20 min ago", ...over });
 const list = (o: { asks?: OpenAsk[]; redos?: RedoInput[]; queue?: object; now?: Date; startable?: boolean }) => buildClaudeList({ asks: o.asks ?? [], redos: o.redos ?? [], queue: asQueue(o.queue ?? {}), now: o.now ?? now, timeZone: "UTC", agoText: () => "10 min ago", startable: o.startable });
 
 describe("Claude's list", () => {
@@ -13,6 +13,12 @@ describe("Claude's list", () => {
     expect(l.rows.map((r) => r.id)).toEqual(["first", "old", "new", "b", "c"]);
     expect(l.rows.at(-1)).toMatchObject({ cant: true, problem: "No talking clip fits.", when: "Couldn't be made" });
     expect(l.rows[0]).toMatchObject({ title: "Gym edit from curls-fixed", share: null, thumbId: "c" });
+  });
+  it("a redo Claude can't make stops waiting in line and says what's wrong", () => {
+    const l = list({ redos: [redo("stuck", { cant: "The clip ends before the last rep." }), redo("next", { at: "2026-12-22T15:45:00Z" })] });
+    expect(l.rows.map((r) => [r.id, r.cant, r.problem])).toEqual([["next", false, null], ["stuck", true, "The clip ends before the last rep."]]);
+    expect(l.rows[1]!.when).toBe("Couldn't be made, it needs you");
+    expect(list({ redos: [redo("stuck", { cant: "No." })] }).head).toMatch(/^Nothing on it right now/);
   });
   it("nobody at work: when it starts and when each should be ready, one after the other", () => {
     const l = list({ asks: [ask("a"), ask("b")] });

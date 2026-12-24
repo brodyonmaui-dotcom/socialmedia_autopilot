@@ -474,7 +474,7 @@ describe.skipIf(!url)("cloud edits (db, fake R2)", () => {
     const r2 = await requestCloudRedo(db, newMedia, { feedback: "Dimmer", chips: ["shorter"], chipLabels: ["Shorter"], remember: false });
     expect(await countReviewItems(db)).toBe(badge - 1);
     const waiting = async () => (await listReviewItems(db, { mediaIds: [newMedia] }))[0]!.redo;
-    expect(await waiting()).toEqual({ id: (r2 as { id: string }).id, byClaude: true, failed: false, words: "Dimmer", chips: ["shorter"], at: expect.any(String) });
+    expect(await waiting()).toEqual({ id: (r2 as { id: string }).id, byClaude: true, failed: false, cant: null, words: "Dimmer", chips: ["shorter"], at: expect.any(String) });
     // Still waiting for Claude after a try that failed; "Keep this version" ends it, and it isn't listed as a failure.
     await db.query("update auto_edits set status = 'failed', finished_at = now(), error = 'upload lost' where id = $1", [(r2 as { id: string }).id]);
     expect(await waiting()).toMatchObject({ byClaude: true, failed: true });
@@ -695,8 +695,13 @@ describe.skipIf(!url)("cloud edits (db, fake R2)", () => {
     expect((await tell({ id: b, cant: "Only footage from Secretville" })).status).toBe(422);
     expect((await tell({ id: b, cant: "No talking clip fits this yet. Film one?" })).status).toBe(200);
     expect((await openAsks(db)).at(-1)).toMatchObject({ id: b, cant: "No talking clip fits this yet. Film one?" });
+    const told = async () => (await db.query(`select message from alerts where kind = 'edit-ready' and acknowledged_at is null and message like 'Claude couldn''t%'`)).rows.map((r) => r.message);
+    await closeEditAlerts(db);
+    expect(await told()).toEqual(["Claude couldn't make one of the videos you asked for. Claude's list in Review says why."]);
     expect((await json(await editorState(d))).body.asks.map((x: any) => x.id)).not.toContain(b);
     expect(await removeAsk(db, b)).toBe(true);
+    await closeEditAlerts(db);
+    expect(await told()).toEqual([]); // he took it off: settled
     expect(await removeAsk(db, b)).toBe(false);
     expect(await open()).not.toContain(b);
     await tell({ left: true });
@@ -713,6 +718,40 @@ describe.skipIf(!url)("cloud edits (db, fake R2)", () => {
     expect(await tell({ left: true, by: "session-one" })).toEqual({ ok: true, busy: false });
     expect(await tell({ here: true, by: "session-two" })).toEqual({ ok: true, busy: false });
     await tell({ left: true, by: "session-two" });
+
+    // Looking whether there's something to do doesn't hold the list: the next one can start.
+    expect(await tell({ asks: true, by: "session-one" })).toEqual({ ok: true, busy: false });
+    expect(await tell({ asks: true, by: "session-two" })).toEqual({ ok: true, busy: false });
+    expect(await tell({ here: true, by: "session-two" })).toEqual({ ok: true, busy: false });
+    expect(await tell({ asks: true, nothing: true, by: "session-one" })).toEqual({ ok: true, busy: true });
+    expect((await getCloudQueue(db)).leftAt).toBeNull();
+    expect(await tell({ asks: true, nothing: true, by: "session-two" })).toEqual({ ok: true, busy: false });
+    expect((await getCloudQueue(db)).leftAt).not.toBeNull();
+  });
+
+  it("a redo that can't be made: he reads why, no session tries again, and his new words start a new one", async () => {
+    const src = await clip();
+    const made = await handIn(gym(src));
+    const mediaId = (made.r as { mediaId: string }).mediaId;
+    const again = (feedback: string) => requestCloudRedo(db, mediaId, { feedback, chips: [], chipLabels: [], remember: false }) as Promise<{ id: string; existing: boolean }>;
+    const listed = async () => (await json(await editorState(d))).body.redos.map((x: any) => x.redoId) as string[];
+    const first = await again("Show the failed rep");
+    expect(await listed()).toContain(first.id);
+    expect((await editorProgress(d, post({ id: first.id, cant: "The clip stops before the last rep." }))).status).toBe(200);
+    expect(await listed()).not.toContain(first.id);
+    expect((await listReviewItems(db, { mediaIds: [mediaId] }))[0]!.redo).toMatchObject({ id: first.id, cant: "The clip stops before the last rep.", failed: false });
+    const told = async () => (await db.query(`select message from alerts where kind = 'edit-ready' and acknowledged_at is null and message like 'Claude couldn''t%'`)).rows.map((r) => r.message);
+    await closeEditAlerts(db);
+    expect(await told()).toEqual([expect.stringMatching(/^Claude couldn't make your new version of “.+”\. Claude's list in Review says why\.$/)]);
+    const second = await again("Then end on the rep before it");
+    expect(second).toMatchObject({ existing: false });
+    expect(second.id).not.toBe(first.id);
+    expect(await listed()).toContain(second.id);
+    await closeEditAlerts(db);
+    expect(await told()).toEqual([]);
+    expect((await listReviewItems(db, { mediaIds: [mediaId] }))[0]!.redo).toMatchObject({ id: second.id, cant: null });
+    expect((await editorProgress(d, post({ id: first.id, cant: "Still not." }))).status).toBe(404);
+    expect(await cancelCloudRedo(db, mediaId)).toBe(true);
   });
 
   it("what one session heard in a clip is there for the next, until the file is another one", async () => {

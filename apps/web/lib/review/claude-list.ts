@@ -24,6 +24,7 @@ export function redoInput(item: ReviewItem, now: Date): RedoInput | null {
     posterUrl: item.posterUrl,
     byClaude: r.byClaude,
     failed: r.failed,
+    cant: r.cant,
     at: r.at,
     sent: relativeTime(r.at, now),
   };

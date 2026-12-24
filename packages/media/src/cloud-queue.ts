@@ -4,6 +4,7 @@
  * One settings row, no migration. Nothing here edits, approves or posts.
  */
 import { isCloudTemplate, type CloudTemplate } from "./cloud-rules.js";
+import { raiseCantMake } from "./edit-alerts.js";
 import type { AutoEditDb } from "./sessions.js";
 import { changeSettingRow, readSettingRow } from "./settings-row.js";
 
@@ -40,6 +41,8 @@ export interface CloudAsk {
   editIds: string[];
   /** Why it couldn't be made. */
   cant: string | null;
+  /** When it said so (its alert carries the same time). */
+  cantAt?: string | null;
   /** He took it off the list, or read why it couldn't be made. */
   gone: boolean;
 }
@@ -91,6 +94,7 @@ export function asQueue(v: unknown): CloudQueue {
               first: a.first === true,
               editIds: arr(a.editIds).filter(isUuid),
               cant: str(a.cant),
+              ...(str(a.cantAt) ? { cantAt: str(a.cantAt) } : {}),
               gone: a.gone === true,
             },
           ]
@@ -237,6 +241,17 @@ export async function sessionSeen(db: AutoEditDb, o: { left?: boolean; by?: stri
   }))!;
 }
 
+/**
+ * Asks without sitting down: is another session at work? A run that only looks whether there's something to do must not hold
+ * the list, or the next one (his "Start now") is turned away for a quarter of an hour. `nothing` = it found nothing and goes
+ * again, so Review stops saying that Claude is on its way.
+ */
+export async function sessionAsks(db: AutoEditDb, o: { nothing?: boolean; by?: string | null; now?: Date } = {}): Promise<{ busy: boolean }> {
+  const now = o.now ?? new Date();
+  if (o.nothing) return sessionSeen(db, { left: true, by: o.by, now });
+  return { busy: taken(await getCloudQueue(db), o.by, now) };
+}
+
 /** How far a video is. `id` = a request or a Redo; anything else is Claude's own idea and is kept under its name. */
 export async function noteWork(db: AutoEditDb, w: { id: string; stage: WorkStage; name?: string | null; by?: string | null }, now: Date = new Date()): Promise<{ busy: boolean }> {
   const at = now.toISOString();
@@ -257,7 +272,7 @@ export async function workDone(db: AutoEditDb, o: { id: string; editId: string; 
     return {
       q: {
         ...q,
-        asks: q.asks.map((a) => (a.id === o.askId ? { ...a, first: false, cant: null, editIds: [...a.editIds, o.editId].slice(-10) } : a)),
+        asks: q.asks.map((a) => (a.id === o.askId ? { ...a, first: false, cant: null, cantAt: null, editIds: [...a.editIds, o.editId].slice(-10) } : a)),
         work: q.work.filter((x) => x !== w),
         took: s >= 30 ? [...q.took, { style: o.style, s }].slice(-40) : q.took,
         seenAt: now.toISOString(),
@@ -268,11 +283,16 @@ export async function workDone(db: AutoEditDb, o: { id: string; editId: string; 
 }
 
 /** Claude can't make this one, and says why. It stays on the list until he has read it. */
-export async function cantAsk(db: AutoEditDb, id: string, why: string): Promise<boolean> {
-  const ok = await changeAsk(db, id, (a) => ({ ...a, first: false, cant: why.trim().slice(0, 300) }));
-  if (ok) await change(db, (q) => ({ q: { ...q, work: q.work.filter((w) => w.id !== id) }, out: true }));
-  return ok;
+export async function cantAsk(db: AutoEditDb, id: string, why: string, now: Date = new Date()): Promise<boolean> {
+  const at = now.toISOString();
+  const ok = await changeAsk(db, id, (a) => ({ ...a, first: false, cant: why.trim().slice(0, 300), cantAt: at }));
+  if (!ok) return false;
+  await dropWork(db, id);
+  await raiseCantMake(db, null, at);
+  return true;
 }
+/** Nobody is making this one any more. */
+export const dropWork = (db: AutoEditDb, id: string) => change(db, (q) => ({ q: { ...q, work: q.work.filter((w) => w.id !== id) }, out: true }));
 
 // ---------- When will it be ready? ----------
 

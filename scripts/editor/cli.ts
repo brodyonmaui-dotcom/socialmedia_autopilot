@@ -2,7 +2,7 @@
 // files under logs/editor (gitignored). Nothing here can approve, schedule, post or delete: `submit` puts a finished
 // video in Review; `notes` and `rules` keep what was learned. That's all the app's editor API allows.
 //   pnpm -s editor todo                 one line: is there anything to do?
-//   pnpm -s editor state [--json] | clips [--days 60] [--type workout] [--new: nobody looked at them] [--used] [--all] [--skip 150]
+//   pnpm -s editor state [--json] | clips [--days 400] [--type workout] [--new: nobody looked at them] [--used] [--all] [--skip 150]
 //   pnpm -s editor sounds | listen <sound id…> | listen --new           measures a sound once and keeps it in the app
 //   pnpm -s editor add-sounds <file.json>   { "sounds": [{ file, name, use: gym|talk|any, text? }] }: cuts from audio he sent, into Sounds
 //   pnpm -s editor get <id…> | get-sound <id…>
@@ -14,7 +14,7 @@
 //   pnpm -s editor plan <request, redo or edit id> [name]              a plan file to start from: his request, or that edit as it was
 //   pnpm -s editor check|render|submit <plan.json> · status <editId>    plan, render and submit move the bar in Review
 //   pnpm -s editor moments <file.json>  { "takes": [{ clip, moments: [{ from, to, title, why, said }] }] }: parts of a long talk, for him to pick from
-//   pnpm -s editor cant <request id> "why"                             it can't be made; he reads why in Review
+//   pnpm -s editor cant <request or redo id> "why"                     it can't be made; he reads why in Review
 //   pnpm -s editor leave                                               done for now: Review stops saying Claude is at work
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -203,6 +203,8 @@ function sessionName(): string {
   if (!existsSync(f)) writeFileSync(f, randomUUID());
   return readFileSync(f, "utf8").trim();
 }
+/** Older footage counts too: at 60 days a hundred clips he filmed in the fall were never looked at (2026-12-24). */
+const CLIP_DAYS = 400;
 const BUSY = "another editing session is at work on his list. Leave it to that one and stop here.";
 const report = (plan: Plan, stage: "looking" | "cutting" | "checking" | "sending") => progress(plan.redoId || plan.askId ? { id: plan.redoId ?? plan.askId, stage } : { id: "own", stage, name: plan.title || "An idea of its own" });
 
@@ -288,19 +290,23 @@ export async function main(argv: string[]): Promise<void> {
   const { pos, opt } = parseArgs(rest);
   if (cmd === "state") {
     const s = await get<Record<string, any>>("/state");
+    // Reading all of it is where a session starts working; from here on the others stay out.
+    if (!opt.json && !opt.quiet && (await progress({ here: true }))?.body?.busy) return say(`nothing to do: ${BUSY}`);
     return say(opt.json ? JSON.stringify(s, null, 1) : formatState(s));
   }
   if (cmd === "todo") {
-    const [s, c] = await Promise.all([get<Record<string, any>>("/state"), get<{ clips: Array<Record<string, any>> }>("/clips?days=60&limit=1000")]);
-    if (!opt.quiet && (await progress({ here: true }))?.body?.busy) return say(`nothing to do: ${BUSY}`);
-    return say(todoLine(s, c.clips));
+    const [s, c] = await Promise.all([get<Record<string, any>>("/state"), get<{ clips: Array<Record<string, any>> }>(`/clips?days=${CLIP_DAYS}&limit=1000`)]);
+    const line = todoLine(s, c.clips);
+    // Only a question: it doesn't hold the list, so whoever comes next (his "Start now") isn't sent away for a quarter of an hour.
+    if (!opt.quiet && (await progress({ asks: true, nothing: line.startsWith("nothing") }))?.body?.busy) return say(`nothing to do: ${BUSY}`);
+    return say(line);
   }
   if (cmd === "leave") {
     await progress({ left: true });
     return say("ok, the app knows you're done for now");
   }
   if (cmd === "cant") {
-    if (!UUID.test(pos[0] ?? "") || !pos[1]) throw new Error('cant <request id> "why, for him to read"');
+    if (!UUID.test(pos[0] ?? "") || !pos[1]) throw new Error('cant <request or redo id> "why, for him to read"');
     const r = await api<{ errors?: string[] }>("POST", "/progress", { id: pos[0], cant: pos.slice(1).join(" ") });
     if (r.status !== 200) throw new Error((r.body.errors ?? [`The app answered ${r.status}.`]).join("\n- "));
     return say("he sees why in Review");
@@ -366,7 +372,7 @@ export async function main(argv: string[]): Promise<void> {
     return say(`${added} sounds added`);
   }
   if (cmd === "clips") {
-    const p = new URLSearchParams({ days: opt.days ?? "60", ...(opt.type ? { type: opt.type } : {}), ...(opt.used ? { used: "1" } : {}), ...(opt.new ? { new: "1" } : {}), ...(opt.skip ? { skip: opt.skip } : {}), ...(opt.limit ? { limit: opt.limit } : {}) });
+    const p = new URLSearchParams({ days: opt.days ?? String(CLIP_DAYS), ...(opt.type ? { type: opt.type } : {}), ...(opt.used ? { used: "1" } : {}), ...(opt.new ? { new: "1" } : {}), ...(opt.skip ? { skip: opt.skip } : {}), ...(opt.limit ? { limit: opt.limit } : {}) });
     const { clips, total } = await get<{ clips: Array<Record<string, any>>; total?: number }>(`/clips?${p}`);
     // Finished videos and clips set aside aren't footage; what an earlier session saw saves looking again.
     const shown = opt.all ? clips : clips.filter((c) => !c.note || c.note.kind === "footage");
