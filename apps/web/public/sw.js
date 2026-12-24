@@ -68,6 +68,7 @@ function notificationView(data) {
   if (raw.length > 0 && raw.every((k) => k === "missed-slot")) {
     return { title: count === 1 ? "A post missed its time" : `${count} posts missed their time`, body: text || "Open it to see why and move it.", url: DEFAULT_URL };
   }
+  if (raw.length > 0 && raw.every((k) => k === "config")) return { title: "The server needs you", body: text || "Open the app to see what to do.", url: DEFAULT_URL };
   const kinds = raw.map((k) => KIND_LABELS[k]);
   return { title: count === 1 ? "1 new alert" : `${count} new alerts`, body: kinds.length ? kinds.join(" · ") : "Open alerts", url: DEFAULT_URL };
 }

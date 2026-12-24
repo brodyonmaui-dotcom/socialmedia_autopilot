@@ -26,6 +26,30 @@ describe("createYouTubeCommentSource", () => {
     expect(list.comments.map((c) => c.platformCommentId)).toEqual(["UgxThread1", "UgxThread1.reply1"]);
   });
 
+  it("follows nextPageToken back to the last poll, at most 10 pages; the first poll reads one", async () => {
+    const at = (min: number) => new Date(Date.parse("2026-11-12T12:00:00Z") - min * 60_000).toISOString();
+    const r = router([
+      tokenRoute,
+      [
+        (u) => u.includes("/commentThreads?"),
+        (c) => {
+          const from = Number(new URL(c.url).searchParams.get("pageToken") ?? 0);
+          return json({ nextPageToken: String(from + 50), items: Array.from({ length: 50 }, (_, k) => ({ id: `t${from + k}`, snippet: { videoId: "v", topLevelComment: { id: `t${from + k}`, snippet: { textOriginal: "x", publishedAt: at(from + k) } } } })) });
+        },
+      ],
+    ]);
+    const src = createYouTubeCommentSource({ ...cfg, fetch: r.fetch });
+    const pages = () => r.calls.filter((c) => c.url.includes("/commentThreads?")).length;
+    const { comments, cursor } = await src.fetchRecent({ since: at(120) });
+    expect(comments).toHaveLength(121);
+    expect(cursor).toEqual({ since: at(0) });
+    expect(pages()).toBe(3);
+    expect((await src.fetchRecent({ since: at(9000) })).comments).toHaveLength(500);
+    expect(pages()).toBe(13);
+    expect((await src.fetchRecent(undefined)).comments).toHaveLength(50);
+    expect(pages()).toBe(14);
+  });
+
   it("authorId null when authorChannelId is missing", async () => {
     const body = fixture("yt-comment-threads");
     delete body.items[1].snippet.topLevelComment.snippet.authorChannelId;

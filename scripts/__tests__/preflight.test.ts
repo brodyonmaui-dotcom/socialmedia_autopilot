@@ -346,7 +346,7 @@ describe("static: the preflight's SQL is read-only", () => {
   it("restore-test.sh records restore_drill_at on success and keeps its output line", () => {
     const s = readRepo("infra/restore-test.sh")!;
     expect(s).toContain("restore_drill_at");
-    expect(s).toContain('echo "restore ok $key tables=$n"');
+    expect(s).toContain('echo "restore ok $key tables=$n media=$media batch_items=$items"');
     expect(s.indexOf("restore_drill_at")).toBeLessThan(s.indexOf('echo "restore ok'));
   });
 });

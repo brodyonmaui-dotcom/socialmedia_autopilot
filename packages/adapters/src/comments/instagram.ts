@@ -1,4 +1,4 @@
-import { NonRetryableError } from "@autopilot/core";
+import { NonRetryableError, sanitizeError } from "@autopilot/core";
 import type { CommentSource, InboundComment } from "@autopilot/engagement";
 import { assertNoLocationFields, getJson, PlatformRequestError, redactToken, type FetchLike } from "../http.js";
 
@@ -11,6 +11,7 @@ export interface InstagramCommentsConfig {
   fetch?: FetchLike;
   /** How many recent media to scan per poll (default 25, same shape as the outbox findExisting). */
   mediaLimit?: number;
+  log?: (line: string) => void;
 }
 
 interface GraphError {
@@ -34,11 +35,21 @@ interface IgCommentNode {
 }
 interface IgList<T> extends GraphError {
   data?: T[];
+  paging?: { cursors?: { after?: string }; next?: string };
 }
 
 /** Cursor for fetchRecent: the newest comment timestamp seen so far (ISO). */
 export interface InstagramCommentsCursor {
   since?: string;
+  /** Reels whose comments didn't read last time: from when to read them again. */
+  behind?: Record<string, string>;
+}
+
+/** Pages of 50 one poll follows (per reel on Instagram, for the whole channel on YouTube at 1 quota unit each). */
+export const MAX_COMMENT_PAGES = 10;
+/** Is the next page needed? Lists come newest first: yes while this page's oldest comment is still newer than the last poll. The first poll ever reads one page. */
+export function moreSince(oldestOnPage: string | undefined, since: string | undefined): boolean {
+  return since !== undefined && oldestOnPage !== undefined && Date.parse(oldestOnPage) >= Date.parse(since);
 }
 
 // verified 2026-11-12 docs/research.md Instagram "Comment API" (fields; `from` may be absent in Development mode)
@@ -65,6 +76,7 @@ export function createInstagramCommentSource(cfg: InstagramCommentsConfig): Comm
   const base = `https://graph.facebook.com/${cfg.graphVersion ?? "v25.0"}`;
   const auth = { Authorization: `Bearer ${cfg.accessToken}` };
   const mediaLimit = cfg.mediaLimit ?? 25;
+  const log = cfg.log ?? console.log;
 
   const redact = (s: string): string => (cfg.accessToken ? redactToken(s).split(cfg.accessToken).join("***") : redactToken(s));
 
@@ -129,25 +141,42 @@ export function createInstagramCommentSource(cfg: InstagramCommentsConfig): Comm
 
     async fetchRecent(cursor, opts = {}) {
       const since = commentCursorSince(cursor);
-      const sinceMs = since ? Date.parse(since) : -Infinity;
+      const before = (cursor as InstagramCommentsCursor | null | undefined)?.behind ?? {};
       // Same media-list shape as the outbox adapter's findExisting (instagram.ts).
-      const media = await get<IgList<{ id: string }>>("media list", `${cfg.igUserId}/media?fields=id,caption,timestamp&limit=${mediaLimit}`, opts.signal);
+      const media = (await get<IgList<{ id: string }>>("media list", `${cfg.igUserId}/media?fields=id,caption,timestamp&limit=${mediaLimit}`, opts.signal)).body.data ?? [];
       const comments: InboundComment[] = [];
+      const behind: Record<string, string> = {};
+      const errors: unknown[] = [];
       let newest = since;
-      for (const m of media.body.data ?? []) {
-        // verified 2026-11-12 docs/research.md Instagram "Comment API": top-level only, newest first, max 50 per query.
-        const r = await get<IgList<IgCommentNode>>("comments list", `${m.id}/comments?fields=${COMMENT_FIELDS}&limit=50`, opts.signal);
-        for (const top of r.body.data ?? []) {
-          for (const c of flatten(top, m.id, top.replies?.data ?? [])) {
-            const at = Date.parse(c.createdAt);
-            // >= (not >): a comment in the same second as the cursor is kept; the DB unique key dedupes it.
-            if (at < sinceMs) continue;
-            comments.push(c);
-            if (!newest || at > Date.parse(newest)) newest = c.createdAt;
+      for (const m of media) {
+        const from = before[m.id] ?? since;
+        const fromMs = from ? Date.parse(from) : -Infinity;
+        try {
+          let after = "";
+          for (let page = 0; page < MAX_COMMENT_PAGES; page++) {
+            // verified 2026-11-12 docs/research.md Instagram "Comment API": top-level only, newest first, max 50 per query.
+            const r = await get<IgList<IgCommentNode>>("comments list", `${m.id}/comments?fields=${COMMENT_FIELDS}&limit=50${after && `&after=${encodeURIComponent(after)}`}`, opts.signal);
+            for (const top of r.body.data ?? []) {
+              for (const c of flatten(top, m.id, top.replies?.data ?? [])) {
+                const at = Date.parse(c.createdAt);
+                // >= (not >): a comment in the same second as the cursor is kept; the DB unique key dedupes it.
+                if (at < fromMs) continue;
+                comments.push(c);
+                if (!newest || at > Date.parse(newest)) newest = c.createdAt;
+              }
+            }
+            after = (r.body.paging?.next && r.body.paging.cursors?.after) || "";
+            if (!after || !moreSince(r.body.data?.at(-1)?.timestamp, from)) break;
           }
+        } catch (err) {
+          if (opts.signal?.aborted) throw err;
+          errors.push(err);
+          if (from) behind[m.id] = from; // the others move on; this one is read again from here
         }
       }
-      return { comments, cursor: newest ? { since: newest } : {} };
+      if (errors.length && errors.length === media.length) throw errors[0];
+      if (errors.length) log(`[engage] instagram comments: ${errors.length} of ${media.length} reels couldn't be read, trying them again next time (${sanitizeError(errors[0])})`);
+      return { comments, cursor: { ...(newest ? { since: newest } : {}), ...(Object.keys(behind).length ? { behind } : {}) } };
     },
 
     async fetchThread(platformCommentId, opts = {}) {

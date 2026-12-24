@@ -12,7 +12,7 @@ export { createInstagramDmSource, type InstagramDmConfig } from "./dm-instagram.
 
 export interface CommentCredentials {
   instagram?: { accessToken: string; igUserId: string; graphVersion?: string };
-  /** channelId missing (no YT_CHANNEL_ID) → prepareCommentSources resolves it with channels.list?mine=true. */
+  /** channelId missing (no YT_CHANNEL_ID) → looked up with channels.list?mine=true. */
   youtube?: { clientId: string; clientSecret: string; refreshToken: string; channelId?: string; canReply?: boolean; canModerate?: boolean };
   /** Zernio credentials → TikTok comments through Zernio; true → the stub (polls return nothing). */
   tiktok?: { apiKey: string; accountId: string; baseUrl?: string } | true;
@@ -20,32 +20,29 @@ export interface CommentCredentials {
   log?: (line: string) => void;
 }
 
-/** Builds the comment sources whose credentials exist. YouTube without a channel id is skipped (see prepareCommentSources). */
+/** Builds the comment sources whose credentials exist. */
 export function buildCommentSources(creds: CommentCredentials): Map<EngagementPlatform, CommentSource> {
   const out = new Map<EngagementPlatform, CommentSource>();
-  if (creds.instagram) out.set("instagram", createInstagramCommentSource({ ...creds.instagram, fetch: creds.fetch }));
-  const yt = creds.youtube;
-  if (yt?.channelId) out.set("youtube", createYouTubeCommentSource({ ...yt, channelId: yt.channelId, fetch: creds.fetch }));
+  if (creds.instagram) out.set("instagram", createInstagramCommentSource({ ...creds.instagram, fetch: creds.fetch, ...(creds.log ? { log: creds.log } : {}) }));
+  if (creds.youtube) out.set("youtube", createYouTubeCommentSource({ ...creds.youtube, fetch: creds.fetch }));
   if (creds.tiktok === true) out.set("tiktok", createTikTokCommentSource());
   else if (creds.tiktok) out.set("tiktok", createTikTokCommentSource({ ...creds.tiktok, ...(creds.fetch ? { fetch: creds.fetch } : {}), ...(creds.log ? { log: creds.log } : {}) }));
   return out;
 }
 
 /**
- * Like buildCommentSources, but first fills in a missing YouTube channel id from `channels.list?part=id&mine=true`
- * (1 quota unit, existing OAuth refresh, cached for the process). If that fails: one log line, YouTube skipped.
+ * Like buildCommentSources, but first looks up a missing YouTube channel id (`channels.list?part=id&mine=true`, 1 quota
+ * unit, cached for the process), so the log says at the start whether that works. If it fails, the source tries again
+ * at each poll.
  */
 export async function prepareCommentSources(creds: CommentCredentials, log: (line: string) => void = creds.log ?? console.log): Promise<Map<EngagementPlatform, CommentSource>> {
   const yt = creds.youtube;
   if (yt && !yt.channelId) {
     try {
-      const channelId = await resolveYouTubeChannelId({ clientId: yt.clientId, clientSecret: yt.clientSecret, refreshToken: yt.refreshToken, ...(creds.fetch ? { fetch: creds.fetch } : {}) });
+      await resolveYouTubeChannelId({ clientId: yt.clientId, clientSecret: yt.clientSecret, refreshToken: yt.refreshToken, ...(creds.fetch ? { fetch: creds.fetch } : {}) });
       log("[engage] youtube comments: channel id resolved from the OAuth account (set YT_CHANNEL_ID to skip this lookup)");
-      return buildCommentSources({ ...creds, youtube: { ...yt, channelId } });
     } catch (err) {
-      log(`[engage] youtube comments skipped: channel lookup failed (${sanitizeError(err)})`);
-      const { youtube: _skip, ...rest } = creds;
-      return buildCommentSources(rest);
+      log(`[engage] youtube comments: channel lookup failed, trying again at the next poll (${sanitizeError(err)})`);
     }
   }
   return buildCommentSources(creds);

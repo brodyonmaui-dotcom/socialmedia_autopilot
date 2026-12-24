@@ -93,7 +93,7 @@ export interface PlatformAdapter {
 export const ALERT_KINDS = [
   "final-failure", "unknown-outcome", "cap-breach", "duplicate", "token-health",
   "auth", "engagement-kill", "engagement-failure", "engagement-unknown", "engagement-mode",
-  "metrics-health", // F9 analytics ingest (page-only)
+  "metrics-health", // F9 analytics ingest or the server itself: backup late, disk almost full, worker stopped
   "config", // worker misconfiguration, e.g. PUBLIC_MEDIA_BASE (page-only)
   "ready-for-approval", // F15: an editor render landed as draft items (pushed)
   "settings-change", // F15: audit row for a Settings edit (caps, DM drafts); inserted acknowledged, never pushed

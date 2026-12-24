@@ -3,6 +3,7 @@ import { ALERT_KINDS, TIKTOK_REFUSED_LATER, type AlertKind } from "@autopilot/co
 import type { AlertView } from "../queries.js";
 import { previewTitle } from "../queries.js";
 import { describeAlert, handleSummary } from "../view.js";
+import { SERVER_ALERTS } from "@autopilot/engagement/src/push/server-alerts.js";
 
 const NOW = new Date("2099-01-08T18:00:00.000Z");
 const TZ = "UTC";
@@ -28,6 +29,17 @@ const view = (over: Partial<AlertView> = {}): AlertView => ({
 const COMMENT = "c0000000-0000-4000-8000-000000000001";
 
 describe("describeAlert", () => {
+  it("server alerts: a plain title and the whole text of what to do, no Settings link", () => {
+    for (const a of Object.values(SERVER_ALERTS)) {
+      const d = describeAlert(view({ kind: "config", source: "all", message: a.message }), NOW, TZ);
+      expect(d).toEqual({ title: a.title, body: a.message, actions: [] });
+      expect(`${a.title} ${a.message}`).not.toMatch(/—|https?:/);
+    }
+    const base = describeAlert(view({ kind: "config", source: "all", message: "PUBLIC_MEDIA_BASE is not set or is not an absolute https URL. x" }), NOW, TZ);
+    expect(base.title).toBe("Nothing is being posted: the server's video address is wrong");
+    expect(base.body).toMatch(/Correct it there, then deploy again/);
+    expect(describeAlert(view({ kind: "config", message: "Uploads are waiting: x" }), NOW, TZ)).toMatchObject({ title: "A setting needs fixing", actions: [{ href: "/settings" }] });
+  });
   it("describes every alert kind (fails when a new kind has no description)", () => {
     for (const kind of ALERT_KINDS as readonly AlertKind[]) {
       const d = describeAlert(view({ kind }), NOW, TZ);

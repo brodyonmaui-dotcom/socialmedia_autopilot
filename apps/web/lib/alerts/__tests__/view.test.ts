@@ -28,15 +28,16 @@ describe("hero + pulse", () => {
     expect(heroLines(-1)[2]!.text).toBe("0");
   });
   it("urgent beats info; nothing open is blue, never green", () => {
-    expect(pulseFor({ "final-failure": 1, config: 2 })).toEqual({ label: "1 needs you", tone: "danger" });
+    expect(pulseFor({ "final-failure": 1, "drafts-rolled": 2 })).toEqual({ label: "1 needs you", tone: "danger" });
     expect(pulseFor({ "unknown-outcome": 2 })).toEqual({ label: "2 need you", tone: "danger" });
-    expect(pulseFor({ config: 1 })).toEqual({ label: "1 notice open", tone: "warn" });
+    expect(pulseFor({ "drafts-rolled": 1 })).toEqual({ label: "1 notice open", tone: "warn" });
     expect(pulseFor({})).toEqual({ label: "All clear", tone: "accent" });
   });
   it("splits urgent (push set) from info", () => {
     expect(isUrgent("token-health")).toBe(true);
-    expect(isUrgent("config")).toBe(false);
-    expect(splitUrgent({ "final-failure": 2, "token-health": 1, config: 1, "metrics-health": 3 })).toEqual({ urgent: 3, info: 4 });
+    expect(isUrgent("config")).toBe(true); // part of the server stands still
+    expect(isUrgent("drafts-rolled")).toBe(false);
+    expect(splitUrgent({ "final-failure": 2, "token-health": 1, config: 1, "metrics-health": 3 })).toEqual({ urgent: 4, info: 3 });
   });
 });
 

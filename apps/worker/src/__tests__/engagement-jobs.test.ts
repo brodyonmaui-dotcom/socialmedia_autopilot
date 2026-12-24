@@ -372,7 +372,7 @@ describe("register + startup", () => {
 
   it("without ANTHROPIC_API_KEY triage is rules-only: simple praise gets a draft, a question goes to Needs you", async () => {
     const lines: string[] = [];
-    const client = triageClientFromEnv({}, (l) => lines.push(l));
+    const client = triageClientFromEnv({}, undefined, (l) => lines.push(l));
     expect(lines).toEqual(["triage: rules-only drafts (no ANTHROPIC_API_KEY)"]);
     expect(await client.triage(comment("x", "love this"), {})).toMatchObject({ bucket: "simple_positive", model: "rules-only" });
     expect((await client.triage(comment("y", "what program do you run"), {})).bucket).toBe("flag");
@@ -382,7 +382,7 @@ describe("register + startup", () => {
     const store = new JobStore();
     store.settings = normalizeEngagement({ mode: { youtube: "live" } });
     await store.upsertComments([comment("p1", "clean form 🔥"), comment("p2", "how many sets do you do?"), comment("p3", "paid actor, cringe")]);
-    const r = await runEngagementTriageWith(store, triageClientFromEnv({}, quiet), { blocklist: [], now: NOW, log: quiet });
+    const r = await runEngagementTriageWith(store, triageClientFromEnv({}, undefined, quiet), { blocklist: [], now: NOW, log: quiet });
     expect(r).toMatchObject({ triaged: 3, planned: 0, shadow: 1 });
     expect(store.actions).toHaveLength(1);
     expect(store.actions[0]).toMatchObject({ kind: "reply", status: "shadow", platformCommentId: "p1" });

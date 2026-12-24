@@ -2,14 +2,14 @@ import { NonRetryableError } from "@autopilot/core";
 import type { CommentSource, InboundComment } from "@autopilot/engagement";
 import { assertNoLocationFields, getJson, PlatformRequestError, redactToken, type FetchLike } from "../http.js";
 import { refreshAccessToken } from "../youtube.js";
-import { commentCursorSince } from "./instagram.js";
+import { commentCursorSince, MAX_COMMENT_PAGES, moreSince } from "./instagram.js";
 
 export interface YouTubeCommentsConfig {
   clientId: string;
   clientSecret: string;
   refreshToken: string;
-  /** Our channel id: `authorChannelId.value === channelId` marks our own comments. */
-  channelId: string;
+  /** Our channel id: `authorChannelId.value === channelId` marks our own comments. Missing → looked up at the first read, and again at the next one if that fails. */
+  channelId?: string;
   fetch?: FetchLike;
   /** comments.insert needs the youtube.force-ssl scope, which we probably don't have (research.md YouTube "Comments"). Default false. */
   canReply?: boolean;
@@ -103,6 +103,12 @@ export function createYouTubeCommentSource(cfg: YouTubeCommentsConfig): YouTubeC
   const fetchImpl = cfg.fetch ?? ((url, init) => fetch(url, init));
   const canReply = cfg.canReply ?? false;
   const canModerate = cfg.canModerate ?? false;
+  let channelId = cfg.channelId;
+
+  /** Before every read: without it our own replies would look like someone else's (and could be sent twice). */
+  async function ownChannel(signal?: AbortSignal): Promise<string> {
+    return (channelId ??= await resolveYouTubeChannelId({ clientId: cfg.clientId, clientSecret: cfg.clientSecret, refreshToken: cfg.refreshToken, ...(cfg.fetch ? { fetch: cfg.fetch } : {}) }, signal));
+  }
 
   async function token(signal?: AbortSignal): Promise<string> {
     return refreshAccessToken({ clientId: cfg.clientId, clientSecret: cfg.clientSecret, refreshToken: cfg.refreshToken, fetch: fetchImpl }, signal);
@@ -125,7 +131,7 @@ export function createYouTubeCommentSource(cfg: YouTubeCommentsConfig): YouTubeC
     return r.body;
   }
 
-  const isOurs = (c: YtComment): boolean => c.snippet?.authorChannelId?.value === cfg.channelId;
+  const isOurs = (c: YtComment): boolean => channelId !== undefined && c.snippet?.authorChannelId?.value === channelId;
   const own = (cs: YtComment[]) => cs.filter(isOurs).map((c) => ({ platformCommentId: c.id, text: c.snippet?.textOriginal ?? c.snippet?.textDisplay ?? "", createdAt: toIso(c.snippet?.publishedAt) }));
 
   function toInbound(c: YtComment, videoId: string, parentId: string | undefined, ownReplies: InboundComment["ownRepliesInThread"]): InboundComment {
@@ -170,22 +176,29 @@ export function createYouTubeCommentSource(cfg: YouTubeCommentsConfig): YouTubeC
       const since = commentCursorSince(cursor);
       const sinceMs = since ? Date.parse(since) : -Infinity;
       // verified 2026-11-12 docs/research.md YouTube "Comments": commentThreads.list costs 1 unit, readonly scope is enough.
-      const url = `${API}/commentThreads?part=snippet,replies&allThreadsRelatedToChannelId=${encodeURIComponent(cfg.channelId)}&maxResults=50&order=time`;
-      const r = await call<YtList<YtThread>>("commentThreads.list", url, {}, opts.signal);
+      const url = `${API}/commentThreads?part=snippet,replies&allThreadsRelatedToChannelId=${encodeURIComponent(await ownChannel(opts.signal))}&maxResults=50&order=time`;
       const comments: InboundComment[] = [];
       let newest = since;
-      for (const t of r.items ?? []) {
-        for (const c of flattenThread(t, t.replies?.comments ?? [])) {
-          const at = Date.parse(c.createdAt);
-          if (at < sinceMs) continue; // >=: same-second comments are kept; the DB unique key dedupes
-          comments.push(c);
-          if (!newest || at > Date.parse(newest)) newest = c.createdAt;
+      let pageToken = "";
+      for (let page = 0; page < MAX_COMMENT_PAGES; page++) {
+        const r = await call<YtList<YtThread>>("commentThreads.list", `${url}${pageToken && `&pageToken=${encodeURIComponent(pageToken)}`}`, {}, opts.signal);
+        for (const t of r.items ?? []) {
+          for (const c of flattenThread(t, t.replies?.comments ?? [])) {
+            const at = Date.parse(c.createdAt);
+            if (at < sinceMs) continue; // >=: same-second comments are kept; the DB unique key dedupes
+            comments.push(c);
+            if (!newest || at > Date.parse(newest)) newest = c.createdAt;
+          }
         }
+        const oldest = r.items?.at(-1)?.snippet?.topLevelComment?.snippet?.publishedAt;
+        if (!r.nextPageToken || !moreSince(oldest, since)) break;
+        pageToken = r.nextPageToken;
       }
       return { comments, cursor: newest ? { since: newest } : {} };
     },
 
     async fetchThread(platformCommentId, opts = {}) {
+      await ownChannel(opts.signal);
       const threadId = await threadIdOf(platformCommentId, opts.signal);
       if (!threadId) return null;
       const t = await call<YtList<YtThread>>("commentThreads.list", `${API}/commentThreads?part=snippet,replies&id=${encodeURIComponent(threadId)}`, {}, opts.signal);

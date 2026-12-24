@@ -1,9 +1,12 @@
 // Comment triage via Claude (F3). Same SDK pattern as scripts/probes/anthropic.ts:
 // messages.parse + zodOutputFormat, effort low. Any refusal, unparsed output, cut-off or error → "flag"
 // with reply null (never auto-reply on doubt). Never throws. Never logs the key or the full comment.
+// With a db, each call counts in the monthly AI cap the captions and edits share; at the cap the rules-only triage takes over.
 import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
+import { addSpendCents, AI_CAPTION_BUDGET_CENTS, readSpendCents, usageCents, type CaptionDb } from "@autopilot/research";
 import { z } from "zod";
+import { createRulesOnlyTriageClient } from "./triage-rules.js";
 import type { Bucket, InboundComment, TriageClient, TriageContext, TriageResult } from "./types.js";
 
 export interface AnthropicTriageConfig {
@@ -13,6 +16,9 @@ export interface AnthropicTriageConfig {
   client?: Pick<Anthropic, "messages">;
   log?: (line: string) => void;
   timeoutMs?: number;
+  /** Where the shared monthly spend is counted (settings). */
+  db?: CaptionDb;
+  budgetCents?: number;
 }
 
 export const TriageSchema: z.ZodType<{ bucket: Bucket; reply: string | null; confidence: number; reasons: string[] }> = z.object({
@@ -93,8 +99,20 @@ export function createAnthropicTriageClient(cfg: AnthropicTriageConfig): TriageC
     refused,
   });
 
+  const overBudget = async (db: CaptionDb): Promise<boolean> => {
+    try {
+      return (await readSpendCents(db, new Date())) >= (cfg.budgetCents ?? AI_CAPTION_BUDGET_CENTS);
+    } catch {
+      return true; // can't be counted, so it isn't spent
+    }
+  };
+
   return {
     async triage(c, ctx) {
+      if (cfg.db && (await overBudget(cfg.db))) {
+        log("triage: monthly AI budget used up or not readable, rules only");
+        return createRulesOnlyTriageClient().triage(c, ctx);
+      }
       const tag = `triage ${c.platform}:${clip(c.platformCommentId, 40)} "${clip(c.text)}"`;
       const ac = new AbortController();
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -116,6 +134,10 @@ export function createAnthropicTriageClient(cfg: AnthropicTriageConfig): TriageC
           { signal: ac.signal, timeout: timeoutMs },
         );
         const res = await Promise.race([req, timeout]);
+        if (cfg.db) {
+          const cents = usageCents({ inputTokens: res.usage?.input_tokens ?? 0, outputTokens: res.usage?.output_tokens ?? 0 });
+          await addSpendCents(cfg.db, new Date(), cents).catch(() => log("triage: spend not counted (database)"));
+        }
         if (res.stop_reason === "refusal") {
           log(`${tag} → flag (refusal)`);
           return fail("refused", true);

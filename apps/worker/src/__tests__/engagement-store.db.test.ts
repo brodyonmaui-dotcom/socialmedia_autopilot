@@ -150,6 +150,42 @@ describe.skipIf(!url)("PgEngagementStore (db)", () => {
     expect((await store.replyStatusFacts()).youtube!.lastSentAt).not.toBeNull();
   });
 
+  it("due rows per platform, unreadable threads last with since when; a new reason restarts the time, a changed error doesn't", async () => {
+    const c = await pool.connect();
+    try {
+      await c.query("begin");
+      const st = new PgEngagementStore({ query: (sql, params) => c.query(sql, params) });
+      await c.query("update engagement_actions set status = 'cancelled' where status = 'planned'");
+      const min = (n: number) => new Date(now.getTime() + n * 60_000);
+      await st.upsertComments([comment("u1"), comment("u2"), comment("ig", { platform: "instagram" })], now);
+      const add = async (n: string, at: Date) => {
+        const cid = (await c.query("select id from comments where platform_comment_id = $1", [`test-${run}-${n}`])).rows[0].id;
+        return (await c.query(`insert into engagement_actions (comment_id, kind, text, status, not_before, origin, created_at, updated_at) values ($1, 'reply', 'x', 'planned', $2, 'manual', $2, $2) returning id`, [cid, at])).rows[0].id as string;
+      };
+      const u1 = await add("u1", min(-9));
+      const u2 = await add("u2", min(-5));
+      const ig = await add("ig", min(-1));
+      const due = async () => (await st.listDueActions(min(10), 20, "youtube")).map((r) => [r.id, r.unreadableSince]);
+      expect(await due()).toEqual([[u1, null], [u2, null]]);
+      expect((await st.listDueActions(min(10), 1, "instagram")).map((r) => r.id)).toEqual([ig]);
+      await st.markHeld(u1, "YouTube thread couldn't be read: HTTP 500", min(1));
+      await st.markHeld(u1, "YouTube thread couldn't be read: network error", min(2));
+      expect(await due()).toEqual([[u2, null], [u1, min(1).toISOString()]]);
+      await st.markHeld(u1, "Waiting for the reply cap to free up", min(3));
+      expect(await due()).toEqual([[u1, null], [u2, null]]);
+      await st.markHeld(u1, "YouTube thread couldn't be read: HTTP 500", min(4));
+      expect(await due()).toEqual([[u2, null], [u1, min(4).toISOString()]]);
+
+      // A row given up because of its thread was never sent: it doesn't count towards the kill switch.
+      const before = await st.recentOutcomes("youtube", 1);
+      await st.markFailed(u1, "Not sent: the comment thread couldn't be read (HTTP 404)", min(9));
+      expect(await st.recentOutcomes("youtube", 1)).toEqual(before);
+    } finally {
+      await c.query("rollback");
+      c.release();
+    }
+  });
+
   it("recordAlert dedupes on kind + message prefix while unacknowledged", async () => {
     const msg = `test ${run}: reply failed: ${"x".repeat(90)}`;
     const alert = { kind: "engagement-failure" as const, platform: "youtube" as const, actionId: null, message: msg, at: now.toISOString() };
