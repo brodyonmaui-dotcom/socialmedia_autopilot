@@ -9,10 +9,19 @@ Code: `apps/web/lib/uploads/` (rules `validate.ts`, data layer `data.ts`, route 
 
 1. The Upload page asks which picked files are **already in** (same file name + size as an upload that
    finished as done/duplicate) and skips those.
-2. Each new file (mp4/mov/m4v, up to **12 GB**, `MAX_UPLOAD_BYTES` in `packages/core`; up to **200 per batch**) goes **through our server** in 8 MB
-   parts into a private R2 multipart upload at `incoming/<uploadId>.<ext>`. No R2 CORS, no keys in the
-   browser. A failed part is simply sent again.
-3. **Complete** → status `uploaded`, and the web app sends `select pg_notify('media_ingest', <upload id>)`.
+2. **Made smaller on the phone** (`apps/web/lib/library/shrink/`): a long 4K or high-bitrate take becomes 1080p before it is
+   sent, about a quarter of the size or less (footage 10 Mbps at 30 a second, finished videos 14 Mbps and only when they are
+   larger than 1080p). The phone's own video chip does it (WebCodecs through `mediabunny`, in a worker, written to the
+   browser's private disk space, never to memory). The next file is made smaller while the current one goes up.
+   **The original goes instead** when the file is under 60 MB, HDR, not readable by this browser, would hardly shrink, when
+   it would take longer than it saves on this connection, when anything fails, when the copy isn't the whole video (length,
+   shape, sound), or on "Send as is". Rules in `plan.ts`; what the phone can't do never costs an upload.
+3. Each file (mp4/mov/m4v, up to **12 GB**, `MAX_UPLOAD_BYTES` in `packages/core`; up to **200 per batch**) goes **straight to
+   R2** in 16 MB parts, four at a time, over short-lived signed links, into a private multipart upload at
+   `incoming/<uploadId>.<ext>`. A failed part is sent again; one that hasn't moved for 45 s has a dead connection and is
+   sent again on a new one. The page shows the speed and the time left. Only when R2 refuses the browser (no CORS rule) do
+   the parts go through our server, 8 MB at a time.
+4. **Complete** → status `uploaded`, and the web app sends `select pg_notify('media_ingest', <upload id>)`.
    The worker listens on that channel (its own connection, reconnecting with backoff) and **drains**: it takes
    every `uploaded` row one after another until none are left. The once-a-minute tick is the fallback (a missed
    notify, a restart). One drain loop at a time per process; a notify during a drain makes it run once more.
@@ -37,11 +46,17 @@ Code: `apps/web/lib/uploads/` (rules `validate.ts`, data layer `data.ts`, route 
      characters) leave it unlabelled.
    - Same clean bytes as a clip already in the Library → status `duplicate`, pointing at that clip.
    - Touch-up auto-fix (if on) queues the usual default fix for a newly flagged clip.
-4. The raw `incoming/` object is **deleted** right after done/duplicate, and when an upload is cancelled.
+5. The raw `incoming/` object is **deleted** right after done/duplicate, and when an upload is cancelled.
    After a **failure** it's kept 24 h (to look into it), then the worker deletes it. An upload that broke off (page closed or
    reloaded, phone locked) goes on where it stopped when the same file is chosen again: the Upload page names it, and only the
    missing parts are sent. While the page is open it tries again by itself. An upload left
    untouched for 24 h (no part sent, no part link asked for) is closed (`aborted`, "The upload was never finished.") and its parts dropped.
+
+### Picking videos on an iPhone
+Safari converts every video picked from Photos, one after another, **before the page hears of any of them**, and drops the
+whole pick without a word when one fails (WebKit, `WKFileUploadPanel.mm`, read 2026-12-24). The page can't speed that up;
+it says so while it waits, and says what to do when nothing came. Quicker for long videos: in Photos, Share → Save to Files,
+then Choose files → Choose File: that hands over the original at once. HDR originals picked that way go up unshrunk.
 
 ### Long recordings (podcasts, long talking takes)
 - **Disk:** before downloading, the worker wants free temp space of **2.2x the file**. Too little → that upload
@@ -89,4 +104,6 @@ Approve & schedule as usual.
 | Failed "Location details survived the clean-up" | A tag the strip couldn't drop | Export the clip again without location (or screen-record it), re-upload |
 | Failed "Processing was interrupted" | The worker stopped mid-file three times | Check the worker's log, then upload it again |
 | Failed "Processing failed (storage error or a damaged file)" | R2 hiccup or an unreadable file | Upload it again; if it repeats, check the file plays on the laptop |
+| Choose files, tap Add, and nothing shows up for minutes | The iPhone is converting them first (see above) | Wait, or pick one or two at a time, or go through Files |
+| "Making it smaller" is slow or odd | An older phone | Tap **Send as is** on that file |
 | A file shows "already in" but isn't in the Library | It was a duplicate of another clip | Look for the clip it points at |

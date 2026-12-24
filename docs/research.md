@@ -164,3 +164,7 @@ Meta's docs and help sites aren't reachable from the cloud environment; read as 
 - **Second-hand (blogs):** Instagram's head said in September 2026 that repeated trial reels can be recognized and limited; a creator test saw no gain from changing only hook, song or voice, but did from other footage. Hence the app's rule: a new try differs in at least two of opening, song, words, footage.
 - **Not documented:** whether trials are listed in `/media`, and whether insights answer for them. The app asks for each post by its id (`apps/worker/src/jobs/post-numbers.ts`) and gives up after 6 tries per checkpoint. Check the first real trial 24 h after it went out.
 - No source shows that deleting a trial helps the next one. Deleting can't be undone.
+
+### Uploading long videos from an iPhone (2026-12-24)
+- **Read in WebKit's source** (`WKFileUploadPanel.mm`, main): a file input that takes video only opens the photo picker in "compatible" mode. iOS converts each picked video before the page gets its `change` event, one at a time; if one fails the whole pick is cancelled. Files picked through the Files app are handed over as they are.
+- **Read in `mediabunny` 1.66.8** (MPL-2.0, no dependencies): reads and writes MP4/MOV in the browser and drives the device's own encoder (WebCodecs). Safari has video WebCodecs since 16.4. Tried here in Chromium with 4K H.264; **not yet tried on a real iPhone**, hence the fallbacks.

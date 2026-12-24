@@ -23,8 +23,7 @@ import {
   runPool,
   splitParts,
   statusLabel,
-  withRetry,
-} from "../upload-queue.js";
+  withRetry, isApplePhone, pickingText, speedText, UploadRate } from "../upload-queue.js";
 
 const MiB = 1024 * 1024;
 
@@ -249,5 +248,44 @@ describe("style example uploads (F33)", () => {
     expect(uploadClipHref({ status: "processing", mediaId: id })).toBeNull();
     expect(uploadClipHref({ status: "failed", mediaId: id })).toBeNull();
     expect(uploadClipHref({ status: "done", mediaId: "../settings" })).toBeNull();
+  });
+});
+
+describe("speed and time left", () => {
+  it("measures the last seconds, across files, and never counts what storage already held", () => {
+    const r = new UploadRate();
+    r.add("a", 50_000_000, 0);
+    expect(r.bps(1000)).toBeNull();
+    r.add("a", 60_000_000, 5000);
+    r.add("b", 0, 5000);
+    r.add("b", 10_000_000, 10_000);
+    expect(r.bps(10_000)).toBe(2_000_000);
+    expect(r.bps(60_000)).toBeNull();
+  });
+  it("a file that starts over isn't negative speed", () => {
+    const r = new UploadRate();
+    r.add("a", 0, 0);
+    r.add("a", 8_000_000, 4000);
+    r.add("a", 0, 5000);
+    expect(r.bps(5000)).toBe(1_600_000);
+  });
+  it("says it in words", () => {
+    expect(speedText(2_400_000, 432_000_000)).toBe("2.4 MB/s · about 3 min left");
+    expect(speedText(2_400_000, 10_000_000)).toBe("2.4 MB/s · less than a minute left");
+    expect(speedText(300_000, 5_000_000_000)).toBe("0.30 MB/s · about 4.6 h left");
+    expect(speedText(null, 10)).toBe("");
+  });
+});
+
+describe("the phone's own picker", () => {
+  it("knows an iPhone and an iPad that says it's a Mac", () => {
+    expect(isApplePhone({ userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X)" })).toBe(true);
+    expect(isApplePhone({ userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", maxTouchPoints: 5 })).toBe(true);
+    expect(isApplePhone({ userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", maxTouchPoints: 0 })).toBe(false);
+    expect(isApplePhone({ userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" })).toBe(false);
+  });
+  it("counts along", () => {
+    expect(pickingText(3)).toContain("After you tap Add");
+    expect(pickingText(83)).toContain("(1:23)");
   });
 });

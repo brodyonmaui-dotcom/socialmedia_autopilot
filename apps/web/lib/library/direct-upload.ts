@@ -17,6 +17,28 @@ export const SIGN_AHEAD = 8;
 /** A URL with less than this left is signed again before use. */
 export const RESIGN_MARGIN_MS = 2 * 60_000;
 
+/** A part that hasn't moved for this long has a dead connection: it's sent again on a new one. */
+export const STALL_MS = 45_000;
+/** The same, just after the phone slept: what died meanwhile doesn't always say so. */
+export const STALL_AFTER_SLEEP_MS = 12_000;
+/** Longest wait for our own server's answer about a part; finishing a big file takes storage longer. */
+const ASK_MS = 30_000;
+const COMPLETE_MS = 90_000;
+
+/** Tells a dead connection from a slow one. `moved` on every sign of life, `stalled` on every tick. */
+export function stallWatch(now: number): { moved(now: number): void; stalled(now: number): boolean } {
+  let last = now;
+  let looked = now;
+  return {
+    moved: (t) => void (last = t),
+    stalled: (t) => {
+      if (t - looked > 5000) last = Math.max(last, t - (STALL_MS - STALL_AFTER_SLEEP_MS)); // the page itself was asleep
+      looked = t;
+      return t - last >= STALL_MS;
+    },
+  };
+}
+
 /** Why a PUT failed: no HTTP answer the page can read (network / CORS / expired), or an HTTP status. */
 export class PutError extends Error {
   constructor(
@@ -216,7 +238,7 @@ export async function sendDirect<B>(d: DirectDeps<B>, o: SendOptions): Promise<s
  * reached (`stalled`). Nothing while a file is going up.
  */
 export function rowToGoOn<R extends { status: RowStatus; selected: boolean; uploadId?: string; stalled?: boolean }>(rows: readonly R[]): R | undefined {
-  if (rows.some((r) => r.status === "uploading")) return undefined;
+  if (rows.some((r) => r.status === "uploading" || r.status === "shrinking")) return undefined;
   return rows.find((r) => r.status === "paused" && r.uploadId) ?? rows.find((r) => r.status === "waiting" && r.stalled && r.selected);
 }
 
@@ -224,21 +246,35 @@ export function rowToGoOn<R extends { status: RowStatus; selected: boolean; uplo
 export function xhrPut(url: string, body: Blob, onProgress: (loaded: number) => void, track?: Set<XMLHttpRequest>): Promise<void> {
   return new Promise((resolve, reject) => {
     const x = new XMLHttpRequest();
+    const watch = stallWatch(Date.now());
+    let dead = false;
+    const timer = setInterval(() => {
+      if (!watch.stalled(Date.now())) return;
+      dead = true;
+      x.abort();
+    }, 1000);
+    const over = () => {
+      clearInterval(timer);
+      track?.delete(x);
+    };
     track?.add(x);
     x.open("PUT", url);
-    x.upload.onprogress = (e) => onProgress(e.loaded);
+    x.upload.onprogress = (e) => {
+      watch.moved(Date.now());
+      onProgress(e.loaded);
+    };
     x.onload = () => {
-      track?.delete(x);
+      over();
       if (x.status >= 200 && x.status < 300) resolve();
       else reject(new PutError("http", x.status));
     };
     x.onerror = () => {
-      track?.delete(x);
+      over();
       reject(new PutError("network"));
     };
     x.onabort = () => {
-      track?.delete(x);
-      reject(new UploadStopped());
+      over();
+      reject(dead ? new PutError("network") : new UploadStopped());
     };
     x.send(body);
   });
@@ -256,15 +292,15 @@ export function browserDirectDeps(file: Blob, o: { shouldStop: () => boolean; tr
   const base = "/app/media/upload";
   return {
     sign: async (id, parts) =>
-      jsonOrThrow(await fetch(`${base}/${id}/sign`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ parts }), cache: "no-store" })),
-    listParts: async (id) => jsonOrThrow(await fetch(`${base}/${id}/parts`, { cache: "no-store" })),
+      jsonOrThrow(await fetch(`${base}/${id}/sign`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ parts }), cache: "no-store", signal: AbortSignal.timeout(ASK_MS) })),
+    listParts: async (id) => jsonOrThrow(await fetch(`${base}/${id}/parts`, { cache: "no-store", signal: AbortSignal.timeout(ASK_MS) })),
     put: (url, body, onProgress) => xhrPut(url, body, onProgress, o.track),
     // no-cors: any answer counts, even a refusal the page can't read.
     reachable: (url) => fetch(url, { mode: "no-cors", cache: "no-store" }).then(
       () => true,
       () => false,
     ),
-    complete: async (id) => (await jsonOrThrow<{ status: string }>(await fetch(`${base}/${id}/complete`, { method: "POST", cache: "no-store" }))).status,
+    complete: async (id) => (await jsonOrThrow<{ status: string }>(await fetch(`${base}/${id}/complete`, { method: "POST", cache: "no-store", signal: AbortSignal.timeout(COMPLETE_MS) }))).status,
     slice: (start, end) => file.slice(start, end),
     now: () => Date.now(),
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
