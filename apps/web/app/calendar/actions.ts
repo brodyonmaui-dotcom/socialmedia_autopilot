@@ -23,7 +23,8 @@ import { handoffContext } from "../../lib/handoff/store.js";
  * Calendar actions (they replace the batch screen's). Every write is planned by planTransition on a batch
  * freshly loaded with server-side warnings and written by PgBatchStore.apply, as before; nothing here
  * writes batch_items any other way. Each action redirects back to the calendar URL it came from (the
- * `back` field, only /calendar… or Home) with a short ?note= or ?error=.
+ * `back` field, only /calendar… or Home) with a short ?note= or ?error=; the forms he fills in get the error
+ * as the answer instead (runForm).
  */
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -45,25 +46,36 @@ function itemsByBatch(fd: FormData): Map<string, string[]> {
   return out;
 }
 
-/** Do the work, then revalidate and redirect back with the result. redirect() throws, so it stays outside the try. */
-async function run(fd: FormData, drop: string[], fn: () => Promise<string | undefined>): Promise<void> {
-  const back = safeBack(fd.get("back"));
-  let error: string | undefined;
-  let note: string | undefined;
+type Outcome = { note?: string; error?: string };
+
+async function attempt(fn: () => Promise<string | undefined>, conflict: string): Promise<Outcome> {
   try {
-    note = await fn();
+    return { note: await fn() };
   } catch (err) {
     const e = err as Error;
-    if (e instanceof ConflictError) error = "Changed underneath you: reload and try again.";
-    else if (e instanceof UserError) error = e.message;
-    else {
-      console.error(`calendar action failed: ${e.name}`);
-      error = "Something went wrong. Nothing changed.";
-    }
+    if (e instanceof ConflictError) return { error: conflict };
+    if (e instanceof UserError) return { error: e.message };
+    console.error(`calendar action failed: ${e.name}`);
+    return { error: "Something went wrong. Nothing changed." };
   }
+}
+
+function goBack(fd: FormData, drop: string[], r: Outcome): never {
   revalidatePath("/calendar");
   revalidatePath("/", "layout");
-  redirect(withResult(back, { note, error }, error ? [] : drop));
+  redirect(withResult(safeBack(fd.get("back")), r, r.error ? [] : drop));
+}
+
+/** Do the work, then revalidate and redirect back with the result. redirect() throws, so it stays outside the try. */
+async function run(fd: FormData, drop: string[], fn: () => Promise<string | undefined>): Promise<void> {
+  goBack(fd, drop, await attempt(fn, "Changed underneath you: reload and try again."));
+}
+
+/** For the forms he fills in: a refusal is answered to the form instead, so the page and his words stay as they are. */
+async function runForm(fd: FormData, drop: string[], fn: () => Promise<string | undefined>): Promise<{ error: string }> {
+  const r = await attempt(fn, "This post changed a moment ago. What you entered is still here: try again.");
+  if (r.error) return { error: r.error };
+  goBack(fd, drop, r);
 }
 
 async function fresh(batchId: string, now: Date) {
@@ -149,9 +161,9 @@ export async function alreadyPostedAction(fd: FormData): Promise<void> {
  * Edit text. Fields: item ("batchId:itemId", repeated), caption:<itemId>, title:<itemId> (YouTube). The
  * existing edit transition (an approved post goes back to "Needs approval"). All or nothing per week.
  */
-export async function editTextAction(fd: FormData): Promise<void> {
+export async function editTextAction(fd: FormData): Promise<{ error: string }> {
   const session = await requireSession();
-  await run(fd, ["edit"], async () => {
+  return runForm(fd, ["edit"], async () => {
     const groups = itemsByBatch(fd);
     if (groups.size === 0) throw new UserError("Nothing selected.");
     const now = new Date();
@@ -183,9 +195,9 @@ export async function editTextAction(fd: FormData): Promise<void> {
  * Planned as an edit of the time, then re-validated with the new times (caps, past time); a refusal says
  * why and changes nothing.
  */
-export async function moveAction(fd: FormData): Promise<void> {
+export async function moveAction(fd: FormData): Promise<{ error: string }> {
   const session = await requireSession();
-  await run(fd, ["move"], async () => {
+  return runForm(fd, ["move"], async () => {
     const groups = itemsByBatch(fd);
     if (groups.size === 0) throw new UserError("Nothing selected.");
     const date = str(fd, "date").trim();
@@ -210,9 +222,9 @@ export async function moveAction(fd: FormData): Promise<void> {
 }
 
 /** "Tomorrow": the editor slotting (free slots tomorrow in the creator zone), then one edit per item. All or nothing. */
-export async function moveTomorrowAction(fd: FormData): Promise<void> {
+export async function moveTomorrowAction(fd: FormData): Promise<{ error: string }> {
   const session = await requireSession();
-  await run(fd, ["move"], async () => {
+  return runForm(fd, ["move"], async () => {
     const groups = itemsByBatch(fd);
     if (groups.size === 0) throw new UserError("Nothing selected.");
     const tz = handoffContext().timeZone;
@@ -263,9 +275,9 @@ export async function fillTimesAction(fd: FormData): Promise<void> {
  * F11 "Not on the platform → back to draft". Fields: back, batchId, itemId, checked (one per ticked box).
  * The IG automatic check runs here, server-side, every time; a hit refuses. Never approves.
  */
-export async function resetCheckedAction(fd: FormData): Promise<void> {
+export async function resetCheckedAction(fd: FormData): Promise<{ error: string }> {
   const session = await requireSession();
-  await run(fd, ["reset"], async () => {
+  return runForm(fd, ["reset"], async () => {
     const batchId = str(fd, "batchId");
     const itemId = str(fd, "itemId");
     if (!UUID.test(batchId) || !UUID.test(itemId)) throw new UserError("Unknown post.");
@@ -279,9 +291,9 @@ export async function resetCheckedAction(fd: FormData): Promise<void> {
 }
 
 /** F11 "It's there → record it". Fields: back, batchId, itemId, url, platformPostId (optional). */
-export async function recordPublishedAction(fd: FormData): Promise<void> {
+export async function recordPublishedAction(fd: FormData): Promise<{ error: string }> {
   const session = await requireSession();
-  await run(fd, ["reset"], async () => {
+  return runForm(fd, ["reset"], async () => {
     const batchId = str(fd, "batchId");
     const itemId = str(fd, "itemId");
     if (!UUID.test(batchId) || !UUID.test(itemId)) throw new UserError("Unknown post.");

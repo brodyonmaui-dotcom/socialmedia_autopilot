@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
 import { askMomentAction, skipMomentAction } from "../../app/review/ask-actions.js";
 import type { MomentCard } from "../../lib/review/load.js";
+import { NO_ANSWER } from "../../lib/review/view.js";
 import { Badge, Button, InlineNotice, posterSrc } from "../ui/index.js";
 
 /** Parts of a long talk worth their own short, found by Claude. He plays the part and says make it or skip it. */
@@ -35,7 +36,7 @@ function MomentRow({ m }: { m: MomentCard }) {
   const make = () =>
     start(async () => {
       setError(null);
-      const r = await askMomentAction(m.id).catch(() => ({ ok: false as const, error: "Something went wrong. Nothing was sent. Try again." }));
+      const r = await askMomentAction(m.id).catch(() => ({ ok: false as const, error: NO_ANSWER }));
       if (r.ok) router.push(`/review?note=${encodeURIComponent(r.note)}`);
       else setError(r.error);
     });

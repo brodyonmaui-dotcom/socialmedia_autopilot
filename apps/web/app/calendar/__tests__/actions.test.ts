@@ -181,7 +181,7 @@ describe("calendar actions with a session (fake pool)", () => {
     const fd = new FormData();
     fd.set("batchId", BATCH);
     fd.set("itemId", ITEM);
-    await expect(actions.resetCheckedAction(fd)).rejects.toMatchObject({ url: expect.stringContaining("?error=") });
+    expect(await actions.resetCheckedAction(fd)).toEqual({ error: expect.any(String) });
     expect(calls.some((c) => c.sql.trim() === "begin")).toBe(false);
     vi.unstubAllEnvs();
   });
@@ -216,6 +216,23 @@ describe("calendar actions with a session (fake pool)", () => {
     expect(ev.params.slice(1, 4)).toEqual(["edit", "approved", "draft"]);
   });
 
+  it("a refused form gets the reason back and the page isn't touched, so what he typed stays", async () => {
+    auth.requireSession.mockResolvedValue(SESSION);
+    const { pool, calls } = fakePool("published");
+    db.getPool.mockReturnValue(pool);
+    const item = `${BATCH}:${ITEM}`;
+    const { back, ...record } = { back: BACK, batchId: BATCH, itemId: ITEM, url: "https://example.com/x" };
+    for (const r of [
+      await actions.editTextAction(form({ back, item, [`caption:${ITEM}`]: "rewritten" })),
+      await actions.moveAction(form({ back, item, date: "2099-01-08" })),
+      await actions.recordPublishedAction(form({ back, ...record })),
+    ])
+      expect(r).toEqual({ error: expect.stringMatching(/\S/) });
+    expect(writes(calls)).toEqual([]);
+    expect(nav.redirect).not.toHaveBeenCalled();
+    expect(nav.revalidatePath).not.toHaveBeenCalled();
+  });
+
   it("moveAction: an edit of the time; a move into the past is refused and writes nothing", async () => {
     auth.requireSession.mockResolvedValue(SESSION);
     const ok = fakePool("approved");
@@ -226,7 +243,7 @@ describe("calendar actions with a session (fake pool)", () => {
 
     const past = fakePool("approved");
     db.getPool.mockReturnValue(past.pool);
-    await expect(actions.moveAction(form({ back: BACK, item: `${BATCH}:${ITEM}`, date: "2001-01-01" }))).rejects.toMatchObject({ url: expect.stringContaining("error=Can%27t+move+there") });
+    expect(await actions.moveAction(form({ back: BACK, item: `${BATCH}:${ITEM}`, date: "2001-01-01" }))).toEqual({ error: expect.stringContaining("Can't move there") });
     expect(writes(past.calls)).toEqual([]);
   });
 

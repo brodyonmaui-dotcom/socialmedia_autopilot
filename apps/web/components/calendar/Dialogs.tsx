@@ -8,6 +8,7 @@ import { PlayThumb } from "./PlayThumb.js";
 import { judgeChip, type JudgeResult } from "./judge-chip.js";
 import { dayTitle, pastFixLabel, slotText, type ApproveAllView, type Entry } from "../../lib/calendar/model.js";
 import { Button, ButtonLink, Chip, cx, Dialog, EmptyState, FIELD, FOCUS, Icon, InlineNotice, Input, PLATFORM_NAME, PlatformLogo } from "../ui/index.js";
+import { DialogForm, FormDialog } from "./FormDialog.js";
 import { itemField, PostCard, type PostCardLinks } from "./PostCard.js";
 
 const Hidden = ({ back, items }: { back: string; items: string[] }) => (
@@ -45,6 +46,7 @@ export function DayDialog({
   draftsFirst,
   emptyAction,
   pastFix,
+  result,
 }: {
   day: string;
   entries: Entry[];
@@ -55,9 +57,11 @@ export function DayDialog({
   emptyAction?: ReactNode;
   /** F30: this day's past drafts and the `?fixpast=all` confirm. */
   pastFix?: { count: number; href: string };
+  /** What the last action said: at the bottom, so it's in view however far the day is scrolled. */
+  result?: ReactNode;
 }) {
   return (
-    <Dialog open closeHref={closeHref} title={dayTitle(day)} size="lg">
+    <Dialog open closeHref={closeHref} title={dayTitle(day)} size="lg" footer={result}>
       {pastFix ? <PastDraftsNotice count={pastFix.count} href={pastFix.href} className="mb-3" /> : null}
       {entries.length === 0 ? (
         <EmptyState icon="calendar" title="Nothing this day" body="Posts you plan or approve for this day show up here." action={emptyAction} className="py-6" />
@@ -80,21 +84,8 @@ export function EditTextDialog({ entry, closeHref, back }: { entry: Entry; close
   const formId = `edit-${entry.mediaId}`;
   const wasApproved = editable.some((p) => p.status !== "draft");
   return (
-    <Dialog
-      open
-      closeHref={closeHref}
-      title="Edit text"
-      size="lg"
-      footer={
-        <>
-          <Cancel href={closeHref} />
-          <Button type="submit" form={formId} variant="solid">
-            Save
-          </Button>
-        </>
-      }
-    >
-      <form id={formId} action={editTextAction} className="flex flex-col gap-5">
+    <FormDialog closeHref={closeHref} title="Edit text" size="lg" formId={formId} submit="Save">
+      <DialogForm id={formId} action={editTextAction} className="flex flex-col gap-5">
         <Hidden back={back} items={editable.map(itemField)} />
         <p className="text-[14px] text-ds-muted">
           {entry.title}
@@ -130,8 +121,8 @@ export function EditTextDialog({ entry, closeHref, back }: { entry: Entry; close
             ) : null}
           </fieldset>
         ))}
-      </form>
-    </Dialog>
+      </DialogForm>
+    </FormDialog>
   );
 }
 
@@ -159,19 +150,7 @@ export function MoveDialog({
   const items = movable.map(itemField);
   const formId = `move-${entry.mediaId}`;
   return (
-    <Dialog
-      open
-      closeHref={closeHref}
-      title="Move"
-      footer={
-        <>
-          <Cancel href={closeHref} />
-          <Button type="submit" form={formId} variant="solid">
-            Move
-          </Button>
-        </>
-      }
-    >
+    <FormDialog closeHref={closeHref} title="Move" formId={formId} submit="Move">
       <div className="flex flex-col gap-5">
         <p className="text-[14px] text-ds-muted">
           {entry.title}: {movable.map((p) => `${PLATFORM_NAME[p.platform]} ${p.time12 ?? "no time"}`).join(", ")}. The new time is checked against your daily limits; a moved post needs approving again.
@@ -182,7 +161,7 @@ export function MoveDialog({
               const v = nextSlotView(line, timeZone);
               const name = PLATFORM_NAME[line.platform as Platform] ?? line.platform;
               return v.text && v.date && v.time ? (
-                <form key={line.itemId} action={moveAction}>
+                <DialogForm key={line.itemId} action={moveAction}>
                   <Hidden back={back} items={[line.field]} />
                   <input type="hidden" name="date" value={v.date} />
                   <input type="hidden" name="time" value={v.time} />
@@ -190,7 +169,7 @@ export function MoveDialog({
                     <PlatformLogo platform={line.platform as Platform} size={16} />
                     Next open {name} slot: <span className="ds-num">{v.text}</span>
                   </Button>
-                </form>
+                </DialogForm>
               ) : (
                 <p key={line.itemId} className="flex min-h-11 items-center gap-2 text-[14px] text-ds-muted">
                   <PlatformLogo platform={line.platform as Platform} size={16} className="text-ds-text" />
@@ -214,20 +193,20 @@ export function MoveDialog({
               ))
           : null}
         {tomorrow && entry.fromEditor ? (
-          <form action={moveTomorrowAction}>
+          <DialogForm action={moveTomorrowAction}>
             <Hidden back={back} items={items} />
             <Button type="submit" variant="outline" block>
               Tomorrow, at the next free times
             </Button>
-          </form>
+          </DialogForm>
         ) : null}
-        <form id={formId} action={moveAction} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <DialogForm id={formId} action={moveAction} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Hidden back={back} items={items} />
           <Input label="Date" name="date" type="date" required defaultValue={entry.day ?? tomorrow ?? ""} />
           <Input label="Time (optional)" name="time" type="time" helper="Empty keeps each post's own time." />
-        </form>
+        </DialogForm>
       </div>
-    </Dialog>
+    </FormDialog>
   );
 }
 

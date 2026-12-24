@@ -21,7 +21,7 @@ export interface ReviewCard {
   suggestion: string;
   /** YouTube title to start from (the hook, ≤ 100 chars) or "". */
   title: string;
-  /** Next open slot per platform ("Mon, 6:30 PM"); null = none in the next 7 days. */
+  /** Next open slot per platform ("Mon, 6:30 PM"), the same on every card: the one it gets if he approves it next. null = none in the next 7 days. */
   slots: Record<ReviewPlatform, string | null>;
   judge: { label: string; tone: "ok" | "warn" };
   /** "Version A" when another version of the same video waits here too. */
@@ -84,7 +84,13 @@ export async function loadReview(pool: Pool, now: Date, timeZone: string): Promi
   const used = new Set<string>((recent.rows as Array<{ caption: string }>).map((r) => r.caption));
   const todo = items.filter((i) => !i.redo);
   const askedFor = new Map(queue.asks.flatMap((a) => a.editIds.map((e) => [e, a.words] as const)));
+  // Picked once per platform: a pick takes its slot, so picking per card would push the later cards back.
   const picker = todo.length ? await createSlotPicker(pool, now, timeZone) : null;
+  const slots = {} as Record<ReviewPlatform, string | null>;
+  for (const p of REVIEW_PLATFORMS) {
+    const at = picker?.pick(p.id as Platform) ?? null;
+    slots[p.id] = at ? whenText(at, timeZone) : null;
+  }
   const cards: ReviewCard[] = todo.map((item) => {
     const g = captionGroupForClip(item.videoType); // trading / unknown → no suggestion
     const suggestion = item.cloud
@@ -93,11 +99,6 @@ export async function loadReview(pool: Pool, now: Date, timeZone: string): Promi
         ? ""
         : (composeTemplateCaption({ group: g, platform: "instagram", clipContext: item.hook ?? "", template: item.captionTemplate, recentCaptions: used, recentHashtagSets: hashtagSetsOf([...used].slice(-5).reverse()), seed: `review:${item.mediaId}` }) ?? "");
     if (suggestion) used.add(suggestion);
-    const slots = {} as Record<ReviewPlatform, string | null>;
-    for (const p of REVIEW_PLATFORMS) {
-      const at = picker?.pick(p.id as Platform) ?? null;
-      slots[p.id] = at ? whenText(at, timeZone) : null;
-    }
     return { item, suggestion, title: item.cloud ? item.cloud.title : (item.hook ?? "").slice(0, 100), slots, judge: judgeCaption(suggestion), version: versionLabel(item, items), asked: (item.autoEditId && askedFor.get(item.autoEditId)) ?? null };
   });
   return {

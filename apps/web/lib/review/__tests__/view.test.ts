@@ -1,5 +1,6 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { fmtLength, hasBusy, jobChip, jobsSummary, judgeChip, parseApproveInput, pollShouldRefresh, toggleIn, typeName, videoFileName } from "../view.js";
+import { fmtLength, hasBusy, jobChip, jobsSummary, judgeChip, NO_ANSWER, parseApproveInput, pollShouldRefresh, RELOAD_HINT, toggleIn, typeName, videoFileName } from "../view.js";
 
 const fd = (o: Record<string, string[]>) => ({ get: (k: string) => o[k]?.[0] ?? null, getAll: (k: string) => o[k] ?? [] });
 
@@ -61,5 +62,17 @@ describe("platform + form parsing", () => {
     expect(r.platforms).toEqual(["instagram", "tiktok"]);
     expect(r.caption).toHaveLength(2200);
     expect(r.title).toHaveLength(100);
+  });
+});
+
+describe("a tap that got no answer", () => {
+  it("says how to reload, and never that nothing changed", () => {
+    expect(NO_ANSWER).toContain(RELOAD_HINT);
+    expect(NO_ANSWER).not.toMatch(/nothing was/i);
+  });
+  it.each(["ReviewCards", "DiscardSheet", "RedoSheet", "AskForm", "Moments"])("%s uses it", (f) => {
+    const src = readFileSync(new URL(`../../../components/review/${f}.tsx`, import.meta.url), "utf8");
+    expect(src).toMatch(/catch\(\(\) => \(\{ ok: false as const, error: (NO_ANSWER|`[^`]*\$\{RELOAD_HINT\}`) \}\)\)/);
+    expect(src).not.toMatch(/Something went wrong/);
   });
 });

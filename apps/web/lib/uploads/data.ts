@@ -99,9 +99,12 @@ export interface StartInput {
 const BROKEN_OFF = `u.status = 'uploading' and u.s3_upload_id is not null and u.part_size = ${DIRECT_PART_SIZE} and u.updated_at > now() - interval '23 hours'
   and not exists (select 1 from auto_edits a where a.upload_id = u.id)`;
 
-/** Their names, for the hint on the upload page: picking the file again is all it takes. */
+/**
+ * Their names, for the hint on the upload page: picking the file again is all it takes. A running upload only shows a sign
+ * of life each time it asks for the next 8 parts (128 MB), so on a weak signal ten quiet minutes can still be a running one.
+ */
 export async function brokenOffUploads(db: Queryable): Promise<Array<{ name: string; size: number }>> {
-  const { rows } = await db.query(`select u.original_name, u.size_bytes from uploads u where ${BROKEN_OFF} and u.updated_at < now() - interval '30 seconds' order by u.updated_at desc limit 20`);
+  const { rows } = await db.query(`select u.original_name, u.size_bytes from uploads u where ${BROKEN_OFF} and u.updated_at < now() - interval '10 minutes' order by u.updated_at desc limit 20`);
   return (rows as Array<{ original_name: string; size_bytes: string | number }>).map((r) => ({ name: r.original_name, size: Number(r.size_bytes) }));
 }
 

@@ -5,6 +5,7 @@ import { useState, useTransition } from "react";
 import type { FeedbackChipId } from "@autopilot/media/src/auto-edit-store.js";
 import { redoWithFeedbackAction } from "../../app/review/actions.js";
 import { REDO_CHIPS, REDO_PLACEHOLDER, toggleChip } from "../../lib/review/redo.js";
+import { NO_ANSWER } from "../../lib/review/view.js";
 import { Button, ChipButton, InlineNotice, Sheet, Toggle } from "../ui/index.js";
 import { SayBox } from "./SayBox.js";
 
@@ -25,7 +26,7 @@ export function RedoSheet({ mediaId, disabled, className }: { mediaId: string; d
   const submit = () =>
     start(async () => {
       setError(null);
-      const r = await redoWithFeedbackAction(mediaId, { feedback: text, chips, remember }).catch(() => ({ ok: false as const, error: "Something went wrong. Nothing was changed." }));
+      const r = await redoWithFeedbackAction(mediaId, { feedback: text, chips, remember }).catch(() => ({ ok: false as const, error: NO_ANSWER }));
       if (!r.ok) return setError(r.error);
       setOpen(false);
       // The card moves to the waiting group at the top of the page, so that's where the note goes too.

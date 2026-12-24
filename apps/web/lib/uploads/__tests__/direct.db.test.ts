@@ -118,10 +118,12 @@ describe.skipIf(!url)("direct-to-R2 uploads (db, fake R2)", () => {
     const hinted = async () => (await brokenOffUploads(db)).filter((b) => b.name === own).length;
     const before = await hinted();
     await db.query("update uploads set updated_at = now() - interval '5 minutes' where id = $1", [mine.uploadId]);
+    expect(await hinted()).toBe(before); // still running on a weak signal
+    await db.query("update uploads set updated_at = now() - interval '11 minutes' where id = $1", [mine.uploadId]);
     expect(await hinted()).toBe(before + 1);
     await db.query("update uploads set updated_at = now() - interval '23 hours 30 minutes' where id = $1", [mine.uploadId]);
     expect(await hinted()).toBe(before);
-    await db.query("update uploads set updated_at = now() - interval '5 minutes' where id = $1", [mine.uploadId]);
+    await db.query("update uploads set updated_at = now() - interval '11 minutes' where id = $1", [mine.uploadId]);
     await abortUpload(db, storage, mine.uploadId, quiet);
     expect(await hinted()).toBe(before);
   });

@@ -1,6 +1,6 @@
 import { getPool } from "../../lib/db.js";
 import { loadReadyToPost } from "../../lib/library/ready-to-post.js";
-import { EmptyState, InlineNotice } from "../ui/index.js";
+import { InlineNotice } from "../ui/index.js";
 import { ReadyToPostForm } from "./ReadyToPostForm.js";
 
 /**
@@ -27,13 +27,7 @@ export async function ReadyToPost({ now = new Date() }: { now?: Date }) {
         </h2>
         <span className="ds-num text-[15px] text-ds-muted">{clips.length}</span>
       </div>
-      {clips.length === 0 ? (
-        <div className="rounded-ds-lg border border-ds-line bg-ds-card">
-          <EmptyState icon="film" title="Nothing waiting" body="Clips you upload show up here once they're processed, until they're on the calendar." />
-        </div>
-      ) : (
-        <ReadyToPostForm clips={clips} />
-      )}
+      <ReadyToPostForm clips={clips} />
     </section>
   );
 }

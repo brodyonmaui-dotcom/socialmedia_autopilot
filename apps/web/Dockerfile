@@ -21,7 +21,12 @@ COPY packages/analytics packages/analytics
 COPY packages/media packages/media
 COPY apps/web apps/web
 WORKDIR /app/apps/web
-RUN pnpm build
+# Next names each button's server action with a key, a new one every build: after an update, the buttons on a page still open
+# on his phone would fail. This key is made once and kept in Docker's build cache on the server, so there's nothing to set up.
+# (Keeping .next/cache isn't enough: Next doesn't store its key there when it runs in Docker, and drops it after 14 days.)
+RUN --mount=type=cache,id=autopilot-web-action-key,target=/keep \
+  { [ -s /keep/action-key ] || head -c 32 /dev/urandom | base64 > /keep/action-key; } && \
+  NEXT_SERVER_ACTIONS_ENCRYPTION_KEY="$(cat /keep/action-key)" pnpm build
 
 FROM node:22-alpine
 WORKDIR /app

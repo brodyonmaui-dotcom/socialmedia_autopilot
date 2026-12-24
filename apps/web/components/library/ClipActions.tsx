@@ -23,6 +23,12 @@ export function MakeEditSection({ mediaId, ready }: { mediaId: string; ready: bo
   );
 }
 
+/** Raw takes back to where they were: Ready, and from there to not sorted for the ones that were. */
+export async function undoRawTake(ids: string[], unsorted: string[]): Promise<{ ok: boolean }> {
+  const r = await readyAgainAction(ids);
+  return r.ok && unsorted.length ? unfileAction(unsorted) : r;
+}
+
 /** Where the clip belongs, with a way back: Archive, Raw take, Ready. */
 export function ClipFate({ mediaId, lifecycle, role, made = false }: { mediaId: string; lifecycle: string; role: "raw" | "final"; made?: boolean }) {
   const [note, setNote] = useState<Undoable | null>(null);
@@ -45,7 +51,7 @@ export function ClipFate({ mediaId, lifecycle, role, made = false }: { mediaId: 
   const raw = () =>
     run(async () => {
       const r = await rawTakeAction(ids);
-      return r.ok ? { ok: true, note: { text: "Moved to Raw takes.", undo: () => (lifecycle === "ready" ? readyAgainAction(ids) : readyAgainAction(ids).then(async (x) => ({ ok: x.ok && (await unfileAction(ids)).ok }))) } } : r;
+      return r.ok ? { ok: true, note: { text: "Moved to Raw takes.", undo: () => undoRawTake(ids, lifecycle === "ready" ? [] : ids) } } : r;
     });
   const ready = () =>
     run(async () => {

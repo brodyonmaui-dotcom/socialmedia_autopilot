@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import { approveReviewAction, judgeCaptionAction } from "../../app/review/actions.js";
 import type { ReviewCard } from "../../lib/review/load.js";
 import { cardTemplateLines } from "../../lib/review/make.js";
-import { fmtLength, REVIEW_PLATFORMS, toggleIn, typeName, videoFileName, WRITE_CAPTION_NOTE, type ReviewPlatform } from "../../lib/review/view.js";
+import { fmtLength, RELOAD_HINT, REVIEW_PLATFORMS, toggleIn, typeName, videoFileName, WRITE_CAPTION_NOTE, type ReviewPlatform } from "../../lib/review/view.js";
 import { Badge, Chip, ChipButton, ConfirmSheet, Icon, InlineNotice, Input, PlatformLogo, Textarea, Toggle } from "../ui/index.js";
 import { DiscardSheet } from "./DiscardSheet.js";
 import { RedoSheet } from "./RedoSheet.js";
@@ -47,7 +47,7 @@ export function ReviewCardView({ card, first = false, trial }: { card: ReviewCar
       fd.set("title", title);
       if (!trial.note) fd.set("trial", asTrial ? "on" : "off");
       for (const p of platforms) fd.append("platform", p);
-      const r = await approveReviewAction(fd).catch(() => ({ ok: false as const, error: "Something went wrong. Check the calendar before trying again." }));
+      const r = await approveReviewAction(fd).catch(() => ({ ok: false as const, error: `The app didn't answer. Check the calendar before trying again. ${RELOAD_HINT}` }));
       // The card leaves Review with the video, so what happened (also a post left as a draft) goes to the top of the page.
       if (r.ok) router.push(`/review?note=${encodeURIComponent(r.note)}`);
       else setError(r.error);

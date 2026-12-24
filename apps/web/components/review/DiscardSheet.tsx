@@ -5,6 +5,7 @@ import { useState, useTransition } from "react";
 import type { DiscardChipId } from "@autopilot/media/src/feedback.js";
 import { discardReviewAction } from "../../app/review/actions.js";
 import { DISCARD_PLACEHOLDER, DISCARD_REASONS, toggleChip } from "../../lib/review/redo.js";
+import { NO_ANSWER } from "../../lib/review/view.js";
 import { Button, ChipButton, InlineNotice, Sheet } from "../ui/index.js";
 import { SayBox } from "./SayBox.js";
 
@@ -21,7 +22,7 @@ export function DiscardSheet({ mediaId, disabled }: { mediaId: string; disabled?
   const discard = () =>
     start(async () => {
       setError(null);
-      const r = await discardReviewAction(mediaId, { words, chips }).catch(() => ({ ok: false as const, error: "Something went wrong. Nothing was changed. Try again." }));
+      const r = await discardReviewAction(mediaId, { words, chips }).catch(() => ({ ok: false as const, error: NO_ANSWER }));
       if (!r.ok) return setError(r.error);
       setOpen(false);
       router.push(`/review?note=${encodeURIComponent(r.note)}`);

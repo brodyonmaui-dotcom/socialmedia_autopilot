@@ -4,12 +4,12 @@
  * resumes from what R2 already holds (ListParts via the server) after the screen locked, and completes. Network,
  * signing and timers are injected, so the rules are unit-tested (__tests__/direct-upload.test.ts).
  *
- * Falling back: when R2 refuses the browser before ANY direct part of this page session went through (no CORS rule
- * yet), it throws DirectRefused and the caller restarts that file through the server route (8 MiB parts). After one
- * direct part has worked, a network error is treated as a dropped connection or an expired URL (R2 answers an expired
- * URL with a 403 that carries no CORS headers, which the browser reports as a network error): re-sign and retry.
+ * Falling back: when R2 refuses the browser (no CORS rule yet), it throws DirectRefused and the caller restarts that file
+ * through the server route (8 MiB parts). The browser reports a refusal, a weak signal and an expired URL (a 403 without
+ * CORS headers) all as the same network error, so it's re-signed and retried first, and only counts as refused when R2
+ * can be reached and yet not one byte of any direct part got out in this page session. Otherwise it's the connection.
  */
-import { backoffMs, PART_RETRIES, splitParts, type Part } from "./upload-queue.js";
+import { backoffMs, PART_RETRIES, splitParts, type Part, type RowStatus } from "./upload-queue.js";
 
 export const PARTS_IN_FLIGHT = 4;
 /** URLs signed per request (the server allows up to 32). */
@@ -62,6 +62,8 @@ export interface DirectDeps<B> {
   listParts(uploadId: string): Promise<{ partSize: number; parts: Array<{ n: number; size: number }> }>;
   /** PUT the bytes to the presigned URL (no extra headers). Throws PutError. */
   put(url: string, body: B, onProgress: (loaded: number) => void): Promise<void>;
+  /** Does storage answer at all? Never throws. */
+  reachable(url: string): Promise<boolean>;
   /** POST /app/media/upload/<id>/complete → the upload's status. Throws ServerError on a refusal. */
   complete(uploadId: string): Promise<string>;
   slice(start: number, end: number): B;
@@ -72,7 +74,7 @@ export interface DirectDeps<B> {
 }
 
 export interface DirectSession {
-  /** Has any direct part worked in this page session? (Shared across files.) */
+  /** Has storage taken any bytes from this page session? (Shared across files.) */
   succeeded: boolean;
 }
 
@@ -161,9 +163,11 @@ export async function sendDirect<B>(d: DirectDeps<B>, o: SendOptions): Promise<s
         if (!p) return;
         for (let attempt = 0; ; attempt++) {
           if (d.shouldStop()) throw new UploadStopped();
+          let url = "";
           try {
-            const url = await urlFor(p.n, todo);
+            url = await urlFor(p.n, todo);
             await d.put(url, d.slice(p.start, p.end), (b) => {
+              if (b > 0) o.session.succeeded = true; // the browser only sends bytes once storage has allowed it
               loaded.set(p.n, b);
               report();
             });
@@ -177,8 +181,7 @@ export async function sendDirect<B>(d: DirectDeps<B>, o: SendOptions): Promise<s
             if (err instanceof UploadStopped || d.shouldStop()) throw new UploadStopped();
             if (!(err instanceof PutError)) throw err; // a signing refusal: the server's words reach the page
             urls.delete(p.n); // possibly expired: sign again
-            if (err.kind === "network" && !o.session.succeeded && attempt >= 1) throw new DirectRefused();
-            if (attempt >= PART_RETRIES) throw err;
+            if (attempt >= PART_RETRIES) throw err.kind === "network" && !o.session.succeeded && (await d.reachable(url)) ? new DirectRefused() : err;
             await d.sleep(backoffMs(attempt + 1));
           }
         }
@@ -206,6 +209,15 @@ export async function sendDirect<B>(d: DirectDeps<B>, o: SendOptions): Promise<s
     await sendParts(missing);
     return d.complete(o.uploadId);
   }
+}
+
+/**
+ * The queue's row to go on with by itself: the file that broke off, else one that couldn't start because the server wasn't
+ * reached (`stalled`). Nothing while a file is going up.
+ */
+export function rowToGoOn<R extends { status: RowStatus; selected: boolean; uploadId?: string; stalled?: boolean }>(rows: readonly R[]): R | undefined {
+  if (rows.some((r) => r.status === "uploading")) return undefined;
+  return rows.find((r) => r.status === "paused" && r.uploadId) ?? rows.find((r) => r.status === "waiting" && r.stalled && r.selected);
 }
 
 /** The browser's PUT with upload progress (XMLHttpRequest; fetch has none). No headers, so only the CORS preflight. */
@@ -247,6 +259,11 @@ export function browserDirectDeps(file: Blob, o: { shouldStop: () => boolean; tr
       jsonOrThrow(await fetch(`${base}/${id}/sign`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ parts }), cache: "no-store" })),
     listParts: async (id) => jsonOrThrow(await fetch(`${base}/${id}/parts`, { cache: "no-store" })),
     put: (url, body, onProgress) => xhrPut(url, body, onProgress, o.track),
+    // no-cors: any answer counts, even a refusal the page can't read.
+    reachable: (url) => fetch(url, { mode: "no-cors", cache: "no-store" }).then(
+      () => true,
+      () => false,
+    ),
     complete: async (id) => (await jsonOrThrow<{ status: string }>(await fetch(`${base}/${id}/complete`, { method: "POST", cache: "no-store" }))).status,
     slice: (start, end) => file.slice(start, end),
     now: () => Date.now(),
