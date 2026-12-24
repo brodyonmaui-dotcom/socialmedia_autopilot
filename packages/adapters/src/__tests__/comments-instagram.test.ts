@@ -61,6 +61,65 @@ describe("createInstagramCommentSource", () => {
     expect(again.cursor).toEqual({ since: "2026-11-13T00:00:00.000Z" });
   });
 
+  describe("more than one page", () => {
+    const at = (min: number) => new Date(Date.parse("2026-11-12T12:00:00Z") - min * 60_000).toISOString();
+    /** Reel m1 with a comment a minute, newest first, 50 a page. */
+    const paged = (total: number, extra: Route[] = [], reels = ["m1"]) =>
+      router([
+        ...extra,
+        [mediaList, () => json({ data: reels.map((id) => ({ id })) })],
+        [
+          (u, i) => isGet(i) && /\/m\d\/comments\?/.test(u),
+          (c) => {
+            const from = Number(new URL(c.url).searchParams.get("after") ?? 0);
+            const reel = /\/(m\d)\/comments/.exec(c.url)![1]!;
+            const data = Array.from({ length: Math.min(50, total - from) }, (_, k) => ({ id: `${reel}-${from + k}`, text: "x", timestamp: at(from + k), from: { id: "9" } }));
+            const next = from + 50 < total;
+            return json({ data, paging: { cursors: { after: String(from + 50) }, ...(next ? { next: "https://graph.facebook.com/next" } : {}) } });
+          },
+        ],
+      ]);
+    const pages = (r: ReturnType<typeof router>) => r.calls.filter((c) => c.url.includes("/comments?")).length;
+
+    it("follows the pages back to the last poll, and no further", async () => {
+      const r = paged(400);
+      const { comments, cursor } = await createInstagramCommentSource({ ...cfg, fetch: r.fetch }).fetchRecent({ since: at(120) });
+      expect(comments).toHaveLength(121);
+      expect(pages(r)).toBe(3);
+      expect(cursor).toEqual({ since: at(0) });
+    });
+    it("stops at 10 pages; the first poll ever reads one", async () => {
+      const r = paged(5000);
+      expect((await createInstagramCommentSource({ ...cfg, fetch: r.fetch }).fetchRecent({ since: at(9000) })).comments).toHaveLength(500);
+      expect(pages(r)).toBe(10);
+      const first = paged(400);
+      expect((await createInstagramCommentSource({ ...cfg, fetch: first.fetch }).fetchRecent(undefined)).comments).toHaveLength(50);
+      expect(pages(first)).toBe(1);
+    });
+    it("one reel that doesn't read keeps its place; the others come through and move on", async () => {
+      let broken = true;
+      const bad: Route = [(u) => broken && u.includes("/m2/comments?"), () => json({ error: { message: `boom ${TOKEN}`, code: 1 } }, 500)];
+      const r = paged(30, [bad], ["m1", "m2", "m3"]);
+      const lines: string[] = [];
+      const src = createInstagramCommentSource({ ...cfg, fetch: r.fetch, log: (l) => lines.push(l) });
+      const one = await src.fetchRecent({ since: at(10) });
+      expect(new Set(one.comments.map((c) => c.platformMediaId))).toEqual(new Set(["m1", "m3"]));
+      expect(one.cursor).toEqual({ since: at(0), behind: { m2: at(10) } });
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatch(/1 of 3 reels couldn't be read/);
+      expect(lines[0]).not.toContain(TOKEN);
+      expect((await src.fetchRecent(one.cursor)).cursor).toEqual(one.cursor); // still broken: still waiting from there
+      broken = false;
+      const two = await src.fetchRecent(one.cursor);
+      expect(two.comments.filter((c) => c.platformMediaId === "m2")).toHaveLength(11);
+      expect(two.cursor).toEqual({ since: at(0) });
+    });
+    it("no reel reads at all → the poll fails", async () => {
+      const r = paged(30, [[(u) => u.includes("/comments?"), () => json({ error: { message: "boom", code: 1 } }, 500)]], ["m1", "m2"]);
+      await expect(createInstagramCommentSource({ ...cfg, fetch: r.fetch, log: () => {} }).fetchRecent({ since: at(10) })).rejects.toThrow(/boom/);
+    });
+  });
+
   it("fetchRecent and fetchThread never POST", async () => {
     const r = router([
       [(_u, i) => !isGet(i), () => {

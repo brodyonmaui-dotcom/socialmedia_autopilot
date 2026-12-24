@@ -8,6 +8,7 @@ import { startupStatus, writeWorkerStatus, type HeartbeatInfo } from "./jobs/hea
 import { registerTokenHealthJob, tokenHealthConfigFromEnv } from "./jobs/token-health.js";
 import { registerTikTokVerifyJob } from "./jobs/tiktok-verify.js";
 import { registerAlertPushJob } from "./jobs/alert-push.js";
+import { registerServerCheckJob } from "./jobs/server-check.js";
 import { accountStartupLine, analyticsSourcesFromEnv, registerAccountIngestJob } from "./jobs/account-ingest.js";
 import { registerPostNumbersJob } from "./jobs/post-numbers.js";
 import { registerResearchRefreshJob, researchEnvFromEnv, researchStartupLine } from "./jobs/research-refresh.js";
@@ -89,6 +90,8 @@ await registerPostNumbersJob(boss, pool, analyticsCfg);
 await registerResearchRefreshJob(boss, pool, researchEnvFromEnv(process.env)).then(() => console.log(researchStartupLine(researchEnvFromEnv(process.env))));
 // Alert push (F8): private notifications to the creator, so it runs in dry-run too. No VAPID → one log line, not registered.
 await registerAlertPushJob(boss, pool, process.env);
+// Nightly backup too old, disk almost full: one alert each. Read-only apart from its own alerts, so in dry-run too.
+await registerServerCheckJob(boss, pool, process.env);
 
 // Weekly loop (F14): Sunday 18:00 top-up of next week's drafts (empty captions, never approved; paused by settings.auto_drafts)
 // in TZ_CREATOR via pg-boss `tz`. Own tables only, so it runs in dry-run too. No zone → not scheduled.
@@ -138,10 +141,10 @@ await registerIgCatchupJob(boss, {
 
 // Engagement (F3): same run mode as the outbox.
 const commentCreds = commentCredentialsFromEnv(process.env);
-// YouTube without YT_CHANNEL_ID: the channel id is looked up once (channels.list?mine=true); TikTok via Zernio when its keys exist.
+// YouTube without YT_CHANNEL_ID: the channel id is looked up once (channels.list?mine=true), again at the next poll if that fails; TikTok via Zernio when its keys exist.
 const commentSources = await prepareCommentSources(commentCreds);
 const dmSource = commentCreds.instagram ? createInstagramDmSource(commentCreds.instagram) : null;
-const triage = triageClientFromEnv(process.env);
+const triage = triageClientFromEnv(process.env, pool);
 await registerEngagementJobs(boss, pool, {
   sources: commentSources,
   dmSource,

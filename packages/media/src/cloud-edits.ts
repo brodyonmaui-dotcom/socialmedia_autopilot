@@ -10,9 +10,9 @@ import { checkCloudEdit, CLOUD_TEMPLATES, hashtagProblem, isCloudTemplate, isClo
 import { getSoundNotes, soundMisfit, type SoundUse } from "./cloud-sounds.js";
 import { getClipNotes, styleSources, type ClipNote, type StyleSource } from "./cloud-clips.js";
 import { addCloudNote, getCloudNotes, getCloudRules, type CloudNote, type CloudRules } from "./cloud-memory.js";
-import { askOf, getAsk, workDone, type CloudAsk } from "./cloud-queue.js";
+import { askOf, dropWork, getAsk, workDone, type CloudAsk } from "./cloud-queue.js";
 import { earlierTries, madeFrom, remakeProblem } from "./cloud-remake.js";
-import { raiseEditReady } from "./edit-alerts.js";
+import { raiseCantMake, raiseEditReady } from "./edit-alerts.js";
 import type { AutoEditDb } from "./sessions.js";
 
 export { localDay } from "./sessions.js"; // the web may import this file, not sessions.ts itself
@@ -661,8 +661,10 @@ export async function requestCloudRedo(db: AutoEditDb, mediaId: string, fb: { fe
   if (!a || (a.origin !== CLOUD_ORIGIN && a.origin !== CLOUD_REDO_ORIGIN)) return null;
   if (a.lifecycle !== "review") return { ok: false, error: `This video is ${a.lifecycle} now, so it can't be redone.` };
   // Claude's own correction on its way (fixOf) isn't an answer to his words: they count, and that correction is dropped.
-  const open = await db.query(`select id from auto_edits where replaces = $1 and status in ('queued','running') and origin <> '${CLOUD_ORIGIN}' limit 1`, [a.id]);
-  if (open.rows[0]) return { ok: true, id: String(open.rows[0].id), existing: true, remembered: false };
+  const open = await db.query(`select id, feedback_parsed->>'cant' as cant from auto_edits where replaces = $1 and status in ('queued','running') and origin <> '${CLOUD_ORIGIN}' limit 1`, [a.id]);
+  // Claude couldn't make the last one: his new words take its place.
+  if (open.rows[0]?.cant) await endRedos(db, mediaId, "You sent it back again.");
+  else if (open.rows[0]) return { ok: true, id: String(open.rows[0].id), existing: true, remembered: false };
   const text = fb.feedback.trim();
   const ins = await db.query(
     `insert into auto_edits (video_type, source_ids, style, seed, origin, replaces, feedback, feedback_parsed, template, template_options)
@@ -686,6 +688,21 @@ const endRedos = (db: AutoEditDb, mediaId: string, why: string) =>
 /** "Keep this version": the creator takes a waiting Redo back. False = Claude is handing the new one in right now, or it's done. */
 export async function cancelCloudRedo(db: AutoEditDb, mediaId: string): Promise<boolean> {
   return isUuid(mediaId) && (await endRedos(db, mediaId, "You kept this version.")).rows.length > 0;
+}
+
+/** Claude can't make the new version he asked for, and says why. It leaves the sessions' list; he reads the reason in Review and decides. */
+export async function cantRedo(db: AutoEditDb, id: string, why: string, now: Date = new Date()): Promise<boolean> {
+  if (!isUuid(id)) return false;
+  const at = now.toISOString();
+  const { rows } = await db.query(
+    `update auto_edits a set feedback_parsed = coalesce(a.feedback_parsed, '{}'::jsonb) || jsonb_build_object('cant', $2::text, 'cantAt', $3::text)
+      where a.id = $1 and ${REDO_OPEN_SQL} returning (select o.title from auto_edits o where o.id = a.replaces) as title`,
+    [id, why.trim().slice(0, 300), at],
+  );
+  if (!rows[0]) return false;
+  await dropWork(db, id);
+  await raiseCantMake(db, String(rows[0].title ?? ""), at);
+  return true;
 }
 
 /** The creator discarded a video whose Redo was still waiting: nothing left to redo. */
@@ -826,7 +843,7 @@ export async function cloudState(db: AutoEditDb): Promise<CloudState> {
   ).rows[0];
   const redos = await db.query(
     `select a.id, a.template, a.video_type, a.feedback, a.feedback_parsed, a.requested_at, a.error, o.edl, o.caption, o.title, o.note
-       from auto_edits a join auto_edits o on o.id = a.replaces where ${REDO_OPEN_SQL} order by a.requested_at limit 20`,
+       from auto_edits a join auto_edits o on o.id = a.replaces where ${REDO_OPEN_SQL} and a.feedback_parsed->>'cant' is null order by a.requested_at limit 20`,
   );
   const recent = await db.query(`${VIEW_SQL} where a.origin in ('${CLOUD_ORIGIN}','${CLOUD_REDO_ORIGIN}') and a.status <> 'queued' and a.feedback_parsed->>'cancelled' is null order by a.requested_at desc limit 40`);
   const memory = await getCloudRules(db);

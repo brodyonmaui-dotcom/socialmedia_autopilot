@@ -1,7 +1,9 @@
 // Pure view logic for the /alerts page (app/alerts). No DB, no React. Tested in __tests__/view.test.ts.
 // Labels come from queries.ts (read only); this module only arranges them.
 import { KIND_ORDER, kindLabel, sourceLabel, type AlertState } from "./queries.js";
-import { MISSED_REASON_MARK, PUSH_KINDS_DEFAULT, TIKTOK_REFUSED_LATER, localClock12, type AlertKind } from "@autopilot/core";
+import { MISSED_REASON_MARK, TIKTOK_REFUSED_LATER, localClock12, type AlertKind } from "@autopilot/core";
+import { PUSH_KINDS } from "@autopilot/engagement/src/push/core.js";
+import { configAlertTitle, SERVER_ALERTS } from "@autopilot/engagement/src/push/server-alerts.js";
 import { batchRedirect } from "../calendar/model.js";
 import type { AlertView } from "./queries.js";
 
@@ -12,7 +14,7 @@ type Counts = Partial<Record<AlertKind, number>>;
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** "Act soon" kinds (the default push set); the rest are informational. */
-const URGENT: ReadonlySet<AlertKind> = new Set(PUSH_KINDS_DEFAULT);
+const URGENT: ReadonlySet<AlertKind> = new Set(PUSH_KINDS);
 export const isUrgent = (kind: AlertKind) => URGENT.has(kind);
 
 /** "Open in calendar" for a batch-linked alert: the week view of its batch directly (not the old /batches/<id> hop); null when unlinked. */
@@ -230,7 +232,16 @@ export function describeAlert(a: AlertView, _now: Date, timeZone: string, extra:
     case "trial-reels-ready":
       return { title: "Trial reels can be turned on", body: msg, actions: [{ kind: "link", label: "Open Settings", href: "/settings#trial-reels" }] };
     case "config":
-      return { title: "A setting needs fixing", body: msg, actions: [{ kind: "link", label: "Open Settings", href: "/settings" }] };
+      if (a.message.startsWith("PUBLIC_MEDIA_BASE"))
+        return {
+          title: configAlertTitle(a.message),
+          body: "PUBLIC_MEDIA_BASE in the server's .env has to be a full https address. Correct it there, then deploy again.",
+          why: "Without it Instagram and TikTok can't fetch your videos, so posting waits. Nothing was marked failed.",
+          actions: [],
+        };
+      // The ones about the server say what to run; Settings can't help there.
+      if (Object.values(SERVER_ALERTS).some((s) => s.message === a.message)) return { title: configAlertTitle(a.message), body: a.message, actions: [] };
+      return { title: configAlertTitle(a.message), body: msg, actions: [{ kind: "link", label: "Open Settings", href: "/settings" }] };
     case "settings-change":
       return { title: "A setting was changed", body: msg, actions: [{ kind: "link", label: "Open Settings", href: "/settings" }] };
     case "auto-scheduled":

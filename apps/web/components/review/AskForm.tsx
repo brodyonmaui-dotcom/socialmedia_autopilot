@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState, useTransition } from "react";
 import { askForEditAction } from "../../app/review/ask-actions.js";
 import { ASK_PLACEHOLDER, ASK_STYLES, askStyle } from "../../lib/review/asks.js";
+import { NO_ANSWER } from "../../lib/review/view.js";
 import { Button, cx, FOCUS, Icon, InlineNotice, Select } from "../ui/index.js";
 import { SayBox } from "./SayBox.js";
 
@@ -24,7 +25,7 @@ export function AskForm({ clipIds = [], live, autoWords = "", helper, onSent }: 
   const send = () =>
     start(async () => {
       setError(null);
-      const r = await askForEditAction({ style, words, clipIds }).catch(() => ({ ok: false as const, error: "Something went wrong. Nothing was sent. Try again." }));
+      const r = await askForEditAction({ style, words, clipIds }).catch(() => ({ ok: false as const, error: NO_ANSWER }));
       if (!r.ok) return setError(r.error);
       setWords("");
       setStyle("");

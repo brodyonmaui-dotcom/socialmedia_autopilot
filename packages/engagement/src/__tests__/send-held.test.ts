@@ -1,6 +1,7 @@
 // No silent holds: a creator-approved (manual) reply the send tick holds gets its reason on the row, one
 // engagement-failure alert per (platform, reason) per day, one log line per new reason; it stays planned and
 // goes out exactly once when the cause is gone.
+import { NonRetryableError } from "@autopilot/core";
 import { describe, expect, it } from "vitest";
 import { runSendTick, threadErrorClass } from "../send.js";
 import { DEFAULT_ENGAGEMENT } from "../settings.js";
@@ -108,6 +109,93 @@ describe("send tick: held manual replies are never silent", () => {
     expect(r.sent).toBe(1);
     await runSendTick(store, sources, cfg({}, LATER));
     expect(src.calls).toHaveLength(1);
+  });
+
+  it("held replies on one platform never keep another platform's waiting", async () => {
+    const yt = new FakeCommentSource("youtube", { missingThread: "empty", canReply: false });
+    const { store, sources, cfg } = setup("youtube", yt);
+    const ig = new FakeCommentSource("instagram", { missingThread: "empty" });
+    sources.set("instagram", ig);
+    for (let i = 0; i < 25; i++) manual(store, "youtube", `y${i}`);
+    for (let i = 0; i < 25; i++) manual(store, "tiktok", `t${i}`); // no source at all
+    store.addAction({ id: "ig", platform: "instagram", origin: "manual", notBefore: NOW.toISOString(), text: "👍", platformCommentId: "pc-ig" });
+    const r = await runSendTick(store, sources, cfg());
+    expect(r.sent).toBe(1);
+    expect(store.get("ig").status).toBe("sent");
+    expect(store.get("y0").status).toBe("planned");
+  });
+
+  it("20 unreadable threads don't keep a readable one on the same platform waiting", async () => {
+    const src = new FakeCommentSource("tiktok", { missingThread: "empty" });
+    const orig = src.fetchThread.bind(src);
+    src.fetchThread = async (id: string) => {
+      if (id !== "pc-good") throw new Error("HTTP 500 x");
+      return orig(id);
+    };
+    const { store, sources, cfg } = setup("tiktok", src);
+    for (let i = 0; i < 25; i++) manual(store, "tiktok", `b${i}`);
+    store.addAction({ id: "good", platform: "tiktok", origin: "manual", notBefore: NOW.toISOString(), text: "👍", platformCommentId: "pc-good" });
+    await runSendTick(store, sources, cfg());
+    await runSendTick(store, sources, cfg({}, LATER));
+    expect(store.get("good").status).toBe("sent");
+  });
+
+  it("a thread that can never be read: failed at once with a plain reason, one alert, not tried again", async () => {
+    const src = new FakeCommentSource("tiktok", { missingThread: "empty" });
+    let reads = 0;
+    src.fetchThread = async () => {
+      reads++;
+      throw new NonRetryableError("tiktok (zernio) comments.get failed: HTTP 404 post 7311111111111111111 gone");
+    };
+    const { store, sources, cfg } = setup("tiktok", src);
+    manual(store, "tiktok");
+    manual(store, "tiktok", "m2");
+    const r = await runSendTick(store, sources, cfg());
+    expect(r).toMatchObject({ failed: 2, sent: 0, held: [] });
+    expect(store.get("m1")).toMatchObject({ status: "failed", lastError: "Not sent: the comment thread couldn't be read (HTTP 404)" });
+    expect(store.alerts.map((a) => a.message)).toEqual(["TikTok reply not sent: the comment thread couldn't be read (HTTP 404). Answer it in the TikTok app if you still want to."]);
+    await runSendTick(store, sources, cfg({}, NEXT_DAY));
+    expect(reads).toBe(2);
+    expect(store.alerts).toHaveLength(1);
+    expect(src.calls).toEqual([]);
+    expect(KILL_PATTERN.test(store.get("m1").lastError!)).toBe(false);
+  });
+
+  it("a login that ran out only holds the replies: they go out once it works again", async () => {
+    const src = new FakeCommentSource("youtube", { missingThread: "empty" });
+    const read = src.fetchThread.bind(src);
+    let expired = true;
+    src.fetchThread = async (...a) => {
+      if (expired) throw new NonRetryableError("youtube token refresh failed: HTTP 401 invalid_grant");
+      return read(...a);
+    };
+    const { store, sources, cfg } = setup("youtube", src);
+    manual(store, "youtube");
+    expect(await runSendTick(store, sources, cfg())).toMatchObject({ failed: 0, sent: 0 });
+    expect(store.get("m1").status).toBe("planned");
+    expired = false;
+    await runSendTick(store, sources, cfg({}, LATER));
+    expect(store.get("m1").status).toBe("sent");
+  });
+
+  it("a thread unreadable for 2 days: failed; the 2 days start when it stops being readable, not when he approved it", async () => {
+    const src = new FakeCommentSource("youtube", { missingThread: "empty" });
+    let n = 0;
+    src.fetchThread = async () => {
+      throw new Error(n++ % 2 ? "fetch failed" : "HTTP 500 x"); // the reason may change meanwhile
+    };
+    const { store, sources, cfg } = setup("youtube", src);
+    manual(store, "youtube");
+    store.addAction({ id: "a1", platform: "youtube", origin: "auto", notBefore: BEFORE });
+    const settings = { ...SHADOW, mode: { ...SHADOW.mode, youtube: "live" as const } };
+    const h = (x: number) => new Date(NOW.getTime() + x * 3_600_000);
+    await runSendTick(store, sources, cfg({ settings, killEnv: true }));
+    for (const x of [72, 73, 100, 119]) await runSendTick(store, sources, cfg({ settings }, h(x)));
+    expect([store.get("m1").status, store.get("a1").status]).toEqual(["planned", "planned"]);
+    const r = await runSendTick(store, sources, cfg({ settings }, h(120)));
+    expect(r.failed).toBe(2);
+    expect(store.get("m1")).toMatchObject({ status: "failed", lastError: expect.stringMatching(/^Not sent: the comment thread couldn't be read for 2 days \(/) });
+    expect(src.calls).toEqual([]);
   });
 
   it("transient holds (limits) only set the reason text: no alert", async () => {

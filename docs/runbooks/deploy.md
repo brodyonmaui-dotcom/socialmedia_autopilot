@@ -23,5 +23,12 @@ docker compose restart caddy               # [changes state] only if Caddyfile c
 - `docker compose logs --tail 50 worker`: no errors. With `DRY_RUN=true`, the outbox logs dry-run lines and posts nothing.
 - Open the dashboard on the phone; `/library` loads.
 
+## Free disk space (optional)
+Every build leaves the images of the version before it behind. Once the new version runs well:
+```sh
+ssh autopilot "docker image prune -f"   # [changes state] removes only untagged images that no container uses
+```
+Containers, the database and `.env` stay as they are. The app raises an alert when less than 15% of the disk is free.
+
 ## Roll back
 `git log --oneline -5`, then `git checkout <previous sha>` in `/opt/autopilot` and `docker compose up -d --build` **[changes state]**. A migration that already ran is **not** undone by this; see [migrations.md](migrations.md).

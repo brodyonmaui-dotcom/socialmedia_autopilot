@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { checkUploadsAction, markUploadedExampleAction, startUploadAction } from "../../app/library/upload-actions.js";
 import { MAX_UPLOAD_LABEL, type MediaRole, type VideoType } from "@autopilot/core";
-import { browserDirectDeps, DirectRefused, sendDirect, ServerError, UploadStopped, type DirectSession } from "../../lib/library/direct-upload.js";
+import { browserDirectDeps, DirectRefused, rowToGoOn, sendDirect, ServerError, UploadStopped, type DirectSession } from "../../lib/library/direct-upload.js";
 import {
   brokenOffText,
   CHOICES_KEY,
@@ -53,6 +53,8 @@ interface Row {
   selected: boolean;
   /** Part of the current upload round (feeds the overall bar). */
   queued?: boolean;
+  /** Its turn came while the server couldn't be reached: still waiting, tried again by itself. */
+  stalled?: boolean;
   /** The choices this file was started with. */
   videoType?: VideoType | null;
   role?: MediaRole;
@@ -286,7 +288,13 @@ export function Uploader({ brokenOff = [] }: { brokenOff?: ReadonlyArray<{ name:
         // F33: a style example is marked server-side at ingest (never visible as an ordinary clip).
         ...(row.exampleFor ? { exampleFor: row.exampleFor } : {}),
         mode,
-      });
+      }).catch(() => null);
+      if (!start) {
+        // The connection is down: this file and the ones behind it wait for it.
+        if (stoppedRef.current) return patch(row.key, { status: "cancelled" });
+        haltRef.current = true;
+        return patch(row.key, { status: "waiting", stalled: true });
+      }
       if (!start.ok) {
         setMessage(start.error);
         throw new Error(start.error);
@@ -336,7 +344,7 @@ export function Uploader({ brokenOff = [] }: { brokenOff?: ReadonlyArray<{ name:
     const c = choicesRef.current;
     const stamp = (r: Row): Row => (keepChoices ? { ...r, queued: true } : { ...r, queued: true, videoType: c.videoType, role: c.role, topic: c.topic.trim(), exampleFor: c.exampleFor });
     const stamped = queue.map((q) => stamp(rowsRef.current.find((r) => r.key === q.key) ?? q));
-    setRows((rs) => rs.map((r) => (queue.some((q) => q.key === r.key) ? { ...stamp(r), status: "waiting", progress: 0, error: undefined } : r)));
+    setRows((rs) => rs.map((r) => (queue.some((q) => q.key === r.key) ? { ...stamp(r), status: "waiting", progress: 0, error: undefined, stalled: false } : r)));
     await runPool(stamped, concurrencyFor(proxyRef.current), uploadOne, () => stoppedRef.current || haltRef.current);
     setRunning(false);
   };
@@ -357,21 +365,30 @@ export function Uploader({ brokenOff = [] }: { brokenOff?: ReadonlyArray<{ name:
     setPaused(false);
     const res = await finishDirect(r, r.uploadId, r.partSize, true).finally(() => (resuming.current = false));
     if (res === "refused") return patch(key, { status: "failed", error: "Upload failed" });
-    if (res !== "ok") return;
-    const rest = rowsRef.current.filter((x) => x.queued && x.selected && x.status === "waiting");
-    if (rest.length > 0) void run(rest, true);
+    if (res === "ok") void runRest();
   };
 
-  // An upload the connection or a locked screen broke off goes on by itself: at once when the page or the connection is
-  // back, otherwise after a while. It never stands in the way of the files behind it for longer than it has to.
-  const brokenKey = running ? undefined : rows.find((r) => r.status === "paused" && r.uploadId)?.key;
+  /** The files of the round that still wait. */
+  const runRest = async () => {
+    const rest = rowsRef.current.filter((x) => x.queued && x.selected && x.status === "waiting");
+    if (rest.length > 0) await run(rest, true);
+  };
+
+  // An upload the connection or a locked screen broke off, or kept from starting, goes on by itself: at once when the page
+  // or the connection is back, otherwise after a while. It never stands in the way of the files behind it for longer than it has to.
+  const broken = running ? undefined : rowToGoOn(rows);
+  const brokenKey = broken?.key;
+  const stalled = broken?.stalled === true;
   useEffect(() => {
     if (!brokenKey) return;
     const tries = autoTried.current.get(brokenKey) ?? 0;
     const go = () => {
       if (document.visibilityState !== "visible" || pausedRef.current) return;
       autoTried.current.set(brokenKey, (autoTried.current.get(brokenKey) ?? 0) + 1);
-      void resumeRow(brokenKey);
+      if (!stalled) return void resumeRow(brokenKey);
+      if (resuming.current) return;
+      resuming.current = true;
+      void runRest().finally(() => (resuming.current = false));
     };
     const wait = RESUME_AFTER_S[tries];
     const t = wait === undefined ? undefined : setTimeout(go, wait * 1000);
@@ -382,9 +399,9 @@ export function Uploader({ brokenOff = [] }: { brokenOff?: ReadonlyArray<{ name:
       document.removeEventListener("visibilitychange", go);
       window.removeEventListener("online", go);
     };
-    // resumeRow only reads refs and stable setters, so the one from this render stays right.
+    // resumeRow and runRest only read refs and stable setters, so the ones from this render stay right.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [brokenKey]);
+  }, [brokenKey, stalled]);
 
   const togglePause = () => {
     pausedRef.current = !pausedRef.current;
@@ -452,7 +469,7 @@ export function Uploader({ brokenOff = [] }: { brokenOff?: ReadonlyArray<{ name:
 
   // ---- leave warning ------------------------------------------------------------------------------------------
   const uploadingNow = rows.some((r) => r.status === "uploading");
-  const busy = running || uploadingNow || rows.some((r) => r.status === "paused");
+  const busy = running || uploadingNow || stalled || rows.some((r) => r.status === "paused");
 
   // Keep the screen awake while anything uploads (where the browser allows it); take it again when the page returns.
   useEffect(() => {
@@ -541,6 +558,7 @@ export function Uploader({ brokenOff = [] }: { brokenOff?: ReadonlyArray<{ name:
 
       {unfinished ? <InlineNotice>{unfinished}</InlineNotice> : null}
       {message ? <InlineNotice tone="warn">{message}</InlineNotice> : null}
+      {stalled ? <InlineNotice tone="warn">No connection, so the next file is waiting. It goes on by itself when the connection is back.</InlineNotice> : null}
       {proxyNotice ? <InlineNotice>{PROXY_NOTICE}</InlineNotice> : null}
       {ignored > 0 || overLimit > 0 ? (
         <p className="text-[13px] text-ds-muted" role="status">

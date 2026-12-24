@@ -74,6 +74,8 @@ export interface RedoInput {
   /** false = the app's own editor makes it, right away. */
   byClaude: boolean;
   failed: boolean;
+  /** Why Claude can't make it (it stopped trying). */
+  cant: string | null;
   at: string;
   sent: string;
 }
@@ -111,7 +113,7 @@ export function buildClaudeList(o: { asks: readonly OpenAsk[]; redos: readonly R
   const live = sessionLive(q, now);
   const coming = live ? null : startingAt(q, now);
   const next = editorRun(now, timeZone);
-  const redos = o.redos.filter((r) => r.byClaude).sort((a, b) => a.at.localeCompare(b.at));
+  const redos = o.redos.filter((r) => r.byClaude && !r.cant).sort((a, b) => a.at.localeCompare(b.at));
   const can = o.asks.filter((a) => !a.cant);
   const own = live ? q.work.find((w) => w.id === "own") : undefined;
 
@@ -139,7 +141,7 @@ export function buildClaudeList(o: { asks: readonly OpenAsk[]; redos: readonly R
   // What's being made leads the list, whatever was asked first.
   const making = rows.filter((r) => r.share !== null);
   const appMade = o.redos.filter((r) => !r.byClaude).map((r): ListRow => ({ ...redoRow(r), share: null, stage: null, when: "Being made now, a few minutes" }));
-  const cant = o.asks.filter((a) => a.cant).map((a): ListRow => ({ ...askRow(a).row, share: null, stage: null, when: "Couldn't be made" }));
+  const cant = [...o.redos.filter((r) => r.cant).map(redoRow), ...o.asks.filter((a) => a.cant).map((a) => askRow(a).row)].map((row): ListRow => ({ ...row, share: null, stage: null, when: row.kind === "redo" ? "Couldn't be made, it needs you" : "Couldn't be made" }));
   const all = [...making, ...appMade, ...rows.filter((r) => r.share === null), ...cant];
 
   // Late: a run should have started, there was work for it, and nobody has been heard of since.
@@ -162,7 +164,7 @@ export function buildClaudeList(o: { asks: readonly OpenAsk[]; redos: readonly R
 }
 
 function redoRow(r: RedoInput): Omit<ListRow, "share" | "stage" | "when"> {
-  return { id: r.id, kind: "redo", title: r.title, said: r.said, chips: r.chips, thumbId: r.posterUrl ? r.mediaId : null, clips: [], problem: r.failed ? "The last try didn't work. Claude tries again." : null, cant: false, first: false, old: { mediaId: r.mediaId, clipUrl: r.clipUrl, posterUrl: r.posterUrl, byClaude: r.byClaude }, sent: `Sent back ${r.sent}` };
+  return { id: r.id, kind: "redo", title: r.title, said: r.said, chips: r.chips, thumbId: r.posterUrl ? r.mediaId : null, clips: [], problem: r.cant ?? (r.failed ? "The last try didn't work. Claude tries again." : null), cant: !!r.cant, first: false, old: { mediaId: r.mediaId, clipUrl: r.clipUrl, posterUrl: r.posterUrl, byClaude: r.byClaude }, sent: `Sent back ${r.sent}` };
 }
 
 /** After sending a request: where it stands and when it should be there. */

@@ -3,6 +3,7 @@
 // rules. There is deliberately no way here to approve, schedule, publish, change other settings or delete. Deps are
 // injected so the rules are testable.
 import {
+  cantRedo,
   checkCloudHandIn,
   cloudEditStatus,
   cloudPlan,
@@ -20,7 +21,7 @@ import {
 import { getEditorRules, getGymSplit, refileExamples, rulesSentences } from "@autopilot/media/src/auto-edit-store.js";
 import { saveClipNotes } from "@autopilot/media/src/cloud-clips.js";
 import { heardTakes, saveMoments } from "@autopilot/media/src/cloud-moments.js";
-import { cantAsk, noteWork, openAsks, sessionSeen, WORK_STAGES, type WorkStage } from "@autopilot/media/src/cloud-queue.js";
+import { cantAsk, noteWork, openAsks, sessionAsks, sessionSeen, WORK_STAGES, type WorkStage } from "@autopilot/media/src/cloud-queue.js";
 import { asHeard, getHeard, saveHeard } from "@autopilot/media/src/cloud-words.js";
 import { saveHeardSounds } from "@autopilot/media/src/cloud-sounds.js";
 import { changeCloudRules } from "@autopilot/media/src/cloud-memory.js";
@@ -156,8 +157,8 @@ export async function editorClips(d: EditorDeps, url: string): Promise<Response>
 }
 
 /**
- * POST { here } | { left } | { id, stage, name? } | { id, cant }: how the work is going, so Review can say what's being made
- * and when it's ready. Answers `busy` when another session (`by`) is at work: this one should stay out. `cant` = why a request can't be made (he reads it in Review).
+ * POST { here } | { left } | { asks } | { id, stage, name? } | { id, cant }: how the work is going, so Review can say what's being made
+ * and when it's ready. Answers `busy` when another session (`by`) is at work: this one should stay out. `cant` = why a request or a redo can't be made (he reads it in Review).
  */
 export async function editorProgress(d: EditorDeps, req: Request): Promise<Response> {
   const body = await readBody(req);
@@ -166,13 +167,14 @@ export async function editorProgress(d: EditorDeps, req: Request): Promise<Respo
   // Which session is talking: a name it made up for itself.
   const by = typeof body.by === "string" && /^[\w-]{8,64}$/.test(body.by) ? body.by : null;
   let busy = false;
-  if (body.here === true || body.left === true) ({ busy } = await sessionSeen(d.db, { left: body.left === true, by }));
+  if (body.asks === true) ({ busy } = await sessionAsks(d.db, { nothing: body.nothing === true, by }));
+  else if (body.here === true || body.left === true) ({ busy } = await sessionSeen(d.db, { left: body.left === true, by }));
   else if (typeof body.id !== "string" || !body.id || body.id.length > 60) return json(400, { errors: ["id: the request or redo this is about."] });
   else if (typeof body.cant === "string") {
     const why = body.cant.trim();
     const bad = why ? lint(why, "speech") : ["say why, in a sentence or two"];
     if (bad.length) return json(422, { errors: bad });
-    if (!(await cantAsk(d.db, body.id, why))) return json(404, { errors: ["That request isn't on his list any more."] });
+    if (!(await cantAsk(d.db, body.id, why)) && !(await cantRedo(d.db, body.id, why))) return json(404, { errors: ["That isn't on his list any more."] });
   } else if (!(WORK_STAGES as readonly unknown[]).includes(body.stage)) return json(400, { errors: [`stage: ${WORK_STAGES.join(", ")}.`] });
   else {
     const name = typeof body.name === "string" ? body.name.trim().slice(0, 100) : null;

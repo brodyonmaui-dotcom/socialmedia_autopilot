@@ -4,6 +4,7 @@
 import type { Pool } from "pg";
 import { addCalendarDays, localDate, localToUtc, type Platform } from "@autopilot/core";
 import { loadCadence } from "@autopilot/db";
+import { ACCOUNT_LOOKBACK_DAYS, countHiddenPosts } from "@autopilot/analytics";
 import { loadOverview, type PlatformCard } from "../analytics/overview.js";
 import { creatorZone, loadCalendar } from "../calendar/load.js";
 import { loadEngagement } from "../engagement/settings.js";
@@ -42,6 +43,8 @@ export interface PlatformPageData {
   replyStatus: PlatformReplyStatus | null;
   upcoming: UpcomingRow[];
   analytics: PlatformCard | null;
+  /** YouTube: videos of the last 60 days set to private or unlisted (nobody can find them). */
+  hiddenPosts: number;
 }
 
 const iso = (v: unknown) => (v instanceof Date ? v.toISOString() : new Date(String(v)).toISOString());
@@ -78,7 +81,7 @@ export async function loadPlatformPage(pool: Pool, p: Platform, now: Date, env: 
   const { timeZone, source } = creatorZone(env);
   const today = localDate(now, timeZone);
   const kill = (env.ENGAGEMENT_KILL ?? "").trim().toLowerCase();
-  const [cadence, counts, token, engagement, calendar, overview, rawStatus] = await Promise.all([
+  const [cadence, counts, token, engagement, calendar, overview, rawStatus, hiddenPosts] = await Promise.all([
     loadCadence(pool),
     loadTodayCounts(pool, p, today, timeZone),
     loadTokenAlert(pool, p),
@@ -86,6 +89,7 @@ export async function loadPlatformPage(pool: Pool, p: Platform, now: Date, env: 
     loadCalendar(pool, { from: today, to: addCalendarDays(today, UPCOMING_DAYS), now }),
     loadOverview(pool, { days: ANALYTICS_DAYS, timeZone, now }),
     getSetting<unknown>(pool, ENGAGEMENT_STATUS_KEY),
+    p === "youtube" ? countHiddenPosts(pool, { since: new Date(now.getTime() - ACCOUNT_LOOKBACK_DAYS * 86_400_000) }) : 0,
   ]);
   return {
     platform: p,
@@ -100,5 +104,6 @@ export async function loadPlatformPage(pool: Pool, p: Platform, now: Date, env: 
     replyStatus: p === "snapchat" ? null : (parseEngagementStatus(rawStatus)?.platforms[p as EngagementPlatform] ?? null),
     upcoming: upcomingFor(calendar.entries, p, now, today),
     analytics: overview.platforms.find((c) => c.platform === p) ?? null,
+    hiddenPosts,
   };
 }

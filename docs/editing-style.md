@@ -31,7 +31,7 @@ Formats that work are a skeleton: how long, what comes first, how often it chang
 
 ## His signature (the same in every video)
 1. **Start inside the action.** First frame = a rep moving, a pose held, or him already talking. No walking up, no setup, no logo, no black.
-2. **Real sound stays in, but the song leads in the gym.** With a song, about 30% of what you hear is the gym and 70% the song (25 to 40% is the range; at 35% he still called one "a bit too loud"). ✔ `render` measures both and sets the volumes; grunts and dropped plates are held down so they don't jump over it.
+2. **Real sound stays in, but the song leads in the gym.** With a song, about 30% of what you hear is the gym and 70% the song (25 to 40% is the range, down to 5% when he asks for a quiet gym under a chill song; at 35% he still called one "a bit too loud"). ✔ `render` measures both and sets the volumes; grunts and dropped plates are held down so they don't jump over it.
 3. **Real speed.** No speed ramps, no slow motion. ✔ (gym edits and talking; a warning elsewhere)
 4. **Hard cuts only.** No transitions, zooms, shakes, flashes, or cutting on every beat.
 5. **One plain look for words.** Gym: font `clean`, Instagram's own plain letters. Talking: `classic`, the font of the captions he liked. White, soft shadow. A black-on-white pill only for the muscle tag of a split. No outlines, emojis, caps or exclamation marks. ✔
@@ -54,7 +54,7 @@ Formats that work are a skeleton: how long, what comes first, how often it chang
   2. **Muscles you can see**, working, big in the frame, from the first second.
   3. **A song that hits.** Its main part (the hook, the drop) runs under the hardest reps. See Songs.
   The set before it, the walk to it and the rest after it stay out. 7 to 15 s is plenty; longer only when he asks.
-- **Day breakdown:** his own logs are the model: 3 to 4 s of a pose or the best set, then 7 to 9 exercises in the order he trained, 4 to 6 s each, one song, 32 to 55 s in all. Label = exercise, then sets × reps **only if he gave them** (his split, the clip's topic, or he says it). Never guess a rep count or an exercise; leave it off.
+- **Day breakdown:** his own logs are the model: 3 to 4 s of a pose or the best set, then 7 to 9 exercises in the order he trained, 4 to 6 s each, one song, 32 to 55 s in all. Label = exercise, then sets × reps **only if he gave them** (his split, the clip's topic, or he says it). Never guess a rep count or an exercise; leave it off. He likes the labels typed in like a typewriter as each movement starts (asked 2026-12-24): title, "movement 1", then its name.
 - **Split breakdown:** 3 to 6 days from his saved split. Clips from posted videos may come back here.
 - **Talking:** it should feel like he just talked, not like stop, cut, stop, cut (his words after the first one, 2026-12-22: "it was cut too fast").
   - Cut only a silence **over 2 s**, a whole false start, or a detour. A normal pause of about a second stays. ✔ Many good takes need no cut at all.

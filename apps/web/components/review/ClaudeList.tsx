@@ -8,6 +8,7 @@ import type { ClaudeList as ListData, ListRow } from "../../lib/review/asks.js";
 import { Badge, Button, Chip, cx, FOCUS, Icon, InlineNotice, Thumb } from "../ui/index.js";
 import { ProgressBar } from "../ui/ProgressBar.js";
 import { DiscardSheet } from "./DiscardSheet.js";
+import { RedoSheet } from "./RedoSheet.js";
 
 const ONE_LINE = "overflow-hidden text-ellipsis whitespace-nowrap";
 const LOOK_MS = 20_000;
@@ -156,6 +157,7 @@ function Row({ row, n, only }: { row: ListRow; n: number; only: boolean }) {
               </div>
             ) : row.old ? (
               <div className="flex flex-wrap gap-2">
+                {row.cant ? <RedoSheet mediaId={row.old.mediaId} disabled={busy} /> : null}
                 {row.old.byClaude ? (
                   <Button variant="outline" disabled={busy} onClick={() => act(() => keepVersionAction(row.old!.mediaId))}>
                     Keep this version

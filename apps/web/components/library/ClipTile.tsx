@@ -84,7 +84,7 @@ export function ClipTile({ clip, href, timeZone, selectable = false }: { clip: L
             <span className="relative block">
               {thumb}
               <span className="absolute left-1.5 top-1.5 inline-flex size-[22px]">
-                <input type="checkbox" name="pick" value={clip.mediaId} data-lock={calendarLockReason(clip) ?? undefined} aria-label={`Select ${clip.label}`} className={CHOICE_BOX} />
+                <input type="checkbox" name="pick" value={clip.mediaId} data-lock={calendarLockReason(clip) ?? undefined} data-unsorted={clip.lifecycle === "new" ? "1" : undefined} aria-label={`Select ${clip.label}`} className={CHOICE_BOX} />
                 <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" className="pointer-events-none absolute inset-0 m-auto size-4 text-ds-on-invert opacity-0 peer-checked:opacity-100" fill="none" stroke="currentColor" strokeWidth={3}>
                   <path d="M5 12.5 10 17 19 7" />
                 </svg>

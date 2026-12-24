@@ -125,6 +125,14 @@ export default async function CalendarPage({ searchParams }: { searchParams: Sea
   const error = param(sp.error);
   const rescheduledN = param(sp.notice) === "rescheduled" ? Number(param(sp.n)) : NaN;
   const note = Number.isInteger(rescheduledN) && rescheduledN >= 0 ? `Rescheduled ${rescheduledN === 1 ? "1 post" : `${rescheduledN} posts`}` : param(sp.note);
+  // In the day sheet when a day is open: the sheet covers the page.
+  const result = error ? (
+    <InlineNotice tone="danger" live>
+      {error}
+    </InlineNotice>
+  ) : note ? (
+    <InlineNotice live>{note}</InlineNotice>
+  ) : null;
 
   return (
     <AppFrame active="calendar">
@@ -146,13 +154,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Sea
             Times are shown in UTC because your time zone isn&rsquo;t set yet.
           </InlineNotice>
         ) : null}
-        {error ? (
-          <InlineNotice tone="danger" live>
-            {error}
-          </InlineNotice>
-        ) : note ? (
-          <InlineNotice live>{note}</InlineNotice>
-        ) : null}
+        {state.day ? null : result}
         <PostingBanner view={postingView} />
         {state.view === "week" ? <PastDraftsNotice count={viewPast.length} href={calendarHref(state, { fixPast: "all" })} /> : null}
 
@@ -242,6 +244,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Sea
           back={back}
           links={links}
           draftsFirst={state.drafts}
+          result={result}
           pastFix={dayPast.length ? { count: dayPast.length, href: calendarHref(state, { day: state.day, fixPast: "all" }) } : undefined}
           emptyAction={
             <ButtonLink href="/library" variant="outline" size="sm">

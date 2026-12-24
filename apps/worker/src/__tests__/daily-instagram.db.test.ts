@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { addCalendarDays, localToUtc } from "@autopilot/core";
@@ -109,6 +109,26 @@ describe.skipIf(!url)("daily-instagram (db)", () => {
     const none = await runDailyInstagramOnce(db, { timeZone: TZ, now: at17(day(3)), log: quiet, loadLibrary: fixtures });
     expect(none).toMatchObject({ postsInserted: 0, skipped: "enough" });
     await client.query(`delete from settings where key = 'instagram_daily_min'`);
+  });
+
+  it("a new try of a posted reel is drafted as a trial reel only; other clips aren't", async () => {
+    const d = day(8);
+    await client.query("savepoint remake");
+    const mk = async (n: number) =>
+      (
+        await client.query(
+          `insert into media (content_hash, source_path, r2_key, duration_s, width, height, status, captured_at, lifecycle, video_type) values ($1, '/x/' || $1 || '.MOV', $2, 12, 1080, 1920, 'ready', '2109-12-30T12:00:00Z', 'ready', 'workout') returning id`,
+          [`${TAG}-again-${n}`, `library/${TAG}-again-${n}.mp4`],
+        )
+      ).rows[0].id as string;
+    const [retry, plain] = [await mk(1), await mk(2)];
+    await client.query(`insert into auto_edits (video_type, source_ids, style, seed, status, result_media_id, template_info) values ('workout', array[$2::uuid], '{}', 1, 'done', $1, jsonb_build_object('remakeOf', $2::text))`, [retry, randomUUID()]);
+    const lib = async (q: Queryable) => (await loadLibraryClips(q)).filter((r) => r.id === retry || r.id === plain);
+    await runDailyInstagramOnce(db, { timeZone: TZ, now: at17(d), log: quiet, loadLibrary: lib });
+    const trial = new Map((await rowsFor(d)).map((x) => [x.media_id, x.trial]));
+    expect(trial.get(retry)).toEqual({ graduationStrategy: "MANUAL", only: true });
+    expect(trial.get(plain)).toBeNull();
+    await client.query("rollback to savepoint remake");
   });
 
   it("duplicate-clip guard: a clip published on Instagram in the last 14 days is skipped", async () => {

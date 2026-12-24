@@ -8,6 +8,7 @@ import type {
   EngagementStore,
   LimitCounts,
 } from "../types.js";
+import { THREAD_UNREADABLE } from "../send.js";
 
 /** A stored action plus what the pg row would also hold. */
 export interface MemoryActionRow extends EngagementActionRow {
@@ -15,6 +16,7 @@ export interface MemoryActionRow extends EngagementActionRow {
   lastError: string | null;
   platformActionId: string | null;
 }
+const unreadable = (e: string | null) => e?.includes(THREAD_UNREADABLE) === true;
 
 /** A reply sent outside the `actions` array (e.g. history seeded for planner tests). Counts as an auto reply. */
 export interface SentText { platform: EngagementPlatform; authorId: string | null; text: string; sentAt: string }
@@ -99,11 +101,11 @@ export class MemoryEngagementStore implements EngagementStore {
   }
 
   // ---- EngagementStore ----
-  async listDueActions(now: Date, limit = 20): Promise<EngagementActionRow[]> {
+  async listDueActions(now: Date, limit = 20, platform?: EngagementPlatform): Promise<EngagementActionRow[]> {
     const t = now.getTime();
     return this.actions
-      .filter((r) => r.status === "planned" && Date.parse(r.notBefore) <= t && (!r.nextAttemptAt || Date.parse(r.nextAttemptAt) <= t))
-      .sort((x, y) => Date.parse(x.notBefore) - Date.parse(y.notBefore))
+      .filter((r) => (!platform || r.platform === platform) && r.status === "planned" && Date.parse(r.notBefore) <= t && (!r.nextAttemptAt || Date.parse(r.nextAttemptAt) <= t))
+      .sort((x, y) => Number(unreadable(x.lastError)) - Number(unreadable(y.lastError)) || Date.parse(x.notBefore) - Date.parse(y.notBefore))
       .slice(0, limit)
       .map(({ sentAt: _s, lastError: _e, platformActionId: _p, ...row }) => ({ ...row }));
   }
@@ -188,9 +190,11 @@ export class MemoryEngagementStore implements EngagementStore {
   }
   /** Reason on a planned row (status untouched); true when it changed. Counts calls in `heldWrites`. */
   heldWrites = 0;
-  async markHeld(id: string, reason: string, _now: Date): Promise<boolean> {
+  async markHeld(id: string, reason: string, now: Date): Promise<boolean> {
     const r = this.get(id);
     if (r.status !== "planned" || r.lastError === reason) return false;
+    if (!unreadable(reason)) r.unreadableSince = null;
+    else if (!unreadable(r.lastError)) r.unreadableSince = now.toISOString();
     r.lastError = reason;
     this.heldWrites++;
     return true;

@@ -7,7 +7,7 @@
 ```sh
 ssh autopilot "cd /opt/autopilot/infra && ./restore-test.sh"
 ```
-It pulls the newest backup into a throwaway database `restore_drill`, counts the tables, and drops it. **It never touches the live DB.** Expect `restore ok <key> tables=<n>`.
+It pulls the newest backup into a throwaway database `restore_drill`, checks that your clips and posts are in it, and drops it. **It never touches the live DB.** Expect `restore ok <key> tables=<n> media=<n> batch_items=<n>`.
 
 ## Real restore (database lost or corrupted)
 Everything here is **[changes state]**. Stop the posting side first so nothing fires mid-restore.

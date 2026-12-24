@@ -10,6 +10,10 @@ export const REVIEW_PLATFORMS: ReadonlyArray<{ id: ReviewPlatform; label: string
 
 export const TIKTOK_INBOX_NOTE = "Goes to your TikTok inbox to add a sound.";
 export const WRITE_CAPTION_NOTE = "Write a caption. Nothing is suggested for this type of video.";
+/** What helps when a tap keeps failing (the app was updated since this page opened). Says how: the Home Screen app has no reload button. */
+export const RELOAD_HINT = "If it keeps happening, reload the app: close it and open it again.";
+/** A tap that got no answer. It may still have reached the server, so this never says that nothing changed. */
+export const NO_ANSWER = `The app didn't answer, so this may not have gone through. Try again. ${RELOAD_HINT}`;
 /** Polling cadence for queued/running edits. */
 export const POLL_MS = 4000;
 

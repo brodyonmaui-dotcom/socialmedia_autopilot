@@ -5,6 +5,7 @@
 import {
   DEFAULT_RETRY_POLICY,
   PublishTimeoutError,
+  NonRetryableError,
   classifyFailure,
   decideAfterAttempt,
   type Decision,
@@ -24,7 +25,14 @@ import type {
   SendTickResult,
 } from "./types.js";
 
+/** Per platform, so rows that can't go out on one never keep another's waiting. */
 const DUE_BATCH = 20;
+const PLATFORMS = Object.keys(REPLY_PLATFORM_NAME) as EngagementPlatform[];
+
+/** In every reason about a thread that didn't read; the store times how long a row has waited because of it by this text. */
+export const THREAD_UNREADABLE = "thread couldn't be read";
+/** A reply that waited this long for its thread is given up. */
+export const THREAD_UNREADABLE_MAX_H = 48;
 
 /** Run `fn` with an AbortSignal; reject with PublishTimeoutError (classified "timeout") after `ms`. */
 function withTimeout<T>(fn: (signal: AbortSignal) => Promise<T>, ms: number): Promise<T> {
@@ -117,7 +125,8 @@ export function heldReason(a: EngagementActionRow, reason: SendGateReason, detai
 /**
  * One send tick. Rows the gate holds (dry-run, mode, killed, too-early, limit, no-capability) keep
  * status `planned` and are counted in `skipped`; a held manual row also gets the reason on the row
- * (`markHeld`) and, unless transient, one daily engagement-failure alert (see `hold`). Timeouts become `unknown` and are never retried.
+ * (`markHeld`) and, unless transient, one daily engagement-failure alert (see `hold`). A thread that can never be
+ * read, or hasn't been for THREAD_UNREADABLE_MAX_H, fails the row. Timeouts become `unknown` and are never retried.
  * A lost claim is logged and not counted (no SendGateReason fits; another worker owns the row).
  */
 export async function runSendTick(
@@ -150,8 +159,11 @@ export async function runSendTick(
     result.held.push({ platform: a.platform, actionId: a.id, origin: a.origin, reason: text, transient });
     const fresh = store.markHeld ? await store.markHeld(a.id, text, now) : true;
     if (fresh) log(`[engage] waiting ${a.platform} ${a.kind} ${a.id}: ${text}`);
-    if (transient) return;
-    const alert: EngagementAlert = { kind: "engagement-failure", platform: a.platform, actionId: null, message: `${REPLY_PLATFORM_NAME[a.platform]} reply waiting: ${text}`, at: now.toISOString() };
+    if (!transient) await raiseDaily(a.platform, `${REPLY_PLATFORM_NAME[a.platform]} reply waiting: ${text}`);
+  };
+  /** Same platform and words at most once a day, however many rows it's about. */
+  const raiseDaily = async (platform: EngagementPlatform, message: string): Promise<void> => {
+    const alert: EngagementAlert = { kind: "engagement-failure", platform, actionId: null, message, at: now.toISOString() };
     const isNew = store.recordDailyAlert ? await store.recordDailyAlert(alert, now) : await store.recordAlert(alert);
     if (!isNew) return;
     result.alerts.push(alert);
@@ -171,7 +183,10 @@ export async function runSendTick(
     }
   }
 
-  const due = await store.listDueActions(now, DUE_BATCH);
+  // Oldest first, but a thread that didn't read last time waits for the others: each try can take a while.
+  const due = (await Promise.all(PLATFORMS.map((p) => store.listDueActions(now, DUE_BATCH, p))))
+    .flat()
+    .sort((x, y) => Number(!!x.unreadableSince) - Number(!!y.unreadableSince) || Date.parse(x.notBefore) - Date.parse(y.notBefore));
   result.considered = due.length;
 
   for (const a of due) {
@@ -209,9 +224,26 @@ export async function runSendTick(
       try {
         thread = await withTimeout((signal) => source.fetchThread(a.platformCommentId, { signal }), policy.lookupTimeoutMs);
       } catch (err) {
+        const name = REPLY_PLATFORM_NAME[a.platform];
+        const cls = threadErrorClass(err);
+        const tooLong = !!a.unreadableSince && now.getTime() - Date.parse(a.unreadableSince) >= THREAD_UNREADABLE_MAX_H * 3_600_000;
+        // Only a comment that is gone for good fails at once: a login that ran out comes back, and a failed reply can't be approved again.
+        const gone = err instanceof NonRetryableError && /^HTTP (404|410)$/.test(cls);
+        if (gone || tooLong) {
+          const why = `the comment ${THREAD_UNREADABLE}${tooLong ? " for 2 days" : ""} (${cls})`;
+          await store.markFailed(a.id, `Not sent: ${why}`, now);
+          result.failed++;
+          log(`[engage] FAILED ${a.platform} ${a.id}: ${why}; nothing sent`);
+          if (a.origin === "manual") await raiseDaily(a.platform, `${name} reply not sent: ${why}. Answer it in the ${name} app if you still want to.`);
+          continue;
+        }
         // The lookup sends nothing, so leaving the row planned and looking again next tick is safe.
-        if (a.origin === "manual") await hold(a, `${REPLY_PLATFORM_NAME[a.platform]} thread couldn't be read: ${threadErrorClass(err)}`, false);
-        else log(`[engage] hold ${a.platform} ${a.id}: thread check failed (${errMessage(err)}); will look again`);
+        const text = `${name} ${THREAD_UNREADABLE}: ${cls}`;
+        if (a.origin === "manual") await hold(a, text, false);
+        else {
+          await store.markHeld?.(a.id, text, now); // starts the 2 days
+          log(`[engage] hold ${a.platform} ${a.id}: thread check failed (${errMessage(err)}); will look again`);
+        }
         continue;
       }
       if (!thread) {
@@ -230,7 +262,7 @@ export async function runSendTick(
         // Someone (the human) already answered in this thread: automation steps back. Manual actions are
         // the human, so they are not paused by their own earlier replies.
         // The row is cancelled (not left planned): a planned row would be re-read every tick and, once 20
-        // pile up, starve the due list.
+        // pile up, starve the platform's due list.
         if (a.origin === "auto" && thread.ownRepliesInThread.length > 0) {
           await store.markCancelled(a.id, "creator replied first", now);
           result.cancelled++;

@@ -88,6 +88,15 @@ export async function upsertAccountSnapshot(pool: QueryPool, platform: Platform,
 
 // ---------------------------------------------------------------- readers (report + web)
 
+/** A video nobody can see yet (or at all) isn't a post: its 0 views said "this doesn't work" about whole groups of videos (2026-12-24). */
+export const NOT_PUBLIC_SQL = (a: string) => `(${a}.platform = 'youtube' and coalesce(${a}.kind, '') in ('unlisted', 'private', 'scheduled'))`;
+
+/** YouTube videos on the channel that were set to private or unlisted: easy to miss, and nobody can watch them. Scheduled ones aren't counted. */
+export async function countHiddenPosts(pool: QueryPool, opts: { since: Date }): Promise<number> {
+  const { rows } = await pool.query(`select count(*)::int as n from account_posts where platform = 'youtube' and kind in ('unlisted', 'private') and published_at >= $1`, [opts.since.toISOString()]);
+  return Number(rows[0]?.n ?? 0);
+}
+
 /**
  * Account posts published at or after `since` (and before `until`, if given) with their latest snapshot
  * that has a views number (else the latest one), plus the matched clip's pillar/duration.
@@ -105,6 +114,7 @@ export async function loadAccountPosts(pool: QueryPool, opts: { since: Date; unt
           order by (x.views is null), x.captured_at desc limit 1
        ) s on true
       where ap.published_at >= $1 and ($2::timestamptz is null or ap.published_at < $2) and ($3::text is null or ap.platform = $3)
+        and not ${NOT_PUBLIC_SQL("ap")}
       order by ap.published_at, ap.id`,
     [opts.since.toISOString(), opts.until?.toISOString() ?? null, opts.platform ?? null],
   );

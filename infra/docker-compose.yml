@@ -1,9 +1,16 @@
 # One stack on the VPS: Caddy (HTTPS) → web + worker (M1), Postgres, nightly backup.
 name: autopilot
+
+# Without a limit Docker keeps every log line, on the same disk as the database.
+x-logging: &logging
+  driver: json-file
+  options: { max-size: 10m, max-file: "3" }
+
 services:
   caddy:
     image: caddy:2.10-alpine
     restart: unless-stopped
+    logging: *logging
     ports: ["80:80", "443:443", "443:443/udp"]  # udp = HTTP/3: Caddy already offers it, and phones reconnect faster with it
     environment:
       DOMAIN: ${DOMAIN}
@@ -21,6 +28,7 @@ services:
       context: ..
       dockerfile: apps/web/Dockerfile
     restart: unless-stopped
+    logging: *logging
     env_file: ../.env
     depends_on: { db: { condition: service_healthy } }
 
@@ -31,6 +39,7 @@ services:
       context: ..
       dockerfile: apps/speech/Dockerfile
     restart: unless-stopped
+    logging: *logging
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]
@@ -42,6 +51,7 @@ services:
       context: ..
       dockerfile: apps/worker/Dockerfile
     restart: unless-stopped
+    logging: *logging
     cpu_shares: 256  # video work takes every spare core, but the app and dictation go first (they have the default 1024)
     env_file: ../.env
     depends_on: { db: { condition: service_healthy } }
@@ -49,6 +59,7 @@ services:
   db:
     image: postgres:17-alpine
     restart: unless-stopped
+    logging: *logging
     environment:
       POSTGRES_USER: autopilot
       POSTGRES_DB: autopilot
@@ -64,6 +75,7 @@ services:
   backup:
     image: postgres:17-alpine
     restart: unless-stopped
+    logging: *logging
     depends_on: { db: { condition: service_healthy } }
     env_file: ../.env
     environment:

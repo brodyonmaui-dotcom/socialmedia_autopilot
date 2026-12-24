@@ -3,7 +3,7 @@
  * the session script runs them before rendering and the server runs the same ones again on hand-in, so an edit that
  * breaks a rule can't reach Review. Taste stays in the style guide; only what a machine can check lives here.
  */
-import { captionLines, EDL_CAPTIONS, EDL_LIMITS, outputDuration, textLayout, type Edl, type EdlText } from "./edl.js";
+import { captionLines, EDL_CAPTIONS, EDL_LIMITS, outputDuration, textLayout, typedBy, type Edl, type EdlText } from "./edl.js";
 
 /** "montage" = a trading edit: him at the screens and the charts, cut to a sound (a quote, then the drop), nobody talking. */
 export const CLOUD_TEMPLATES = ["gym-edit", "day-breakdown", "split-breakdown", "talking", "montage"] as const;
@@ -24,8 +24,8 @@ export const CLOUD_LOOK = {
   maxVoiceBed: 0.15,
 } as const;
 
-/** Gym videos with a song: how much of what you hear is the gym. His words: "about 30%"; at 35% he called one a bit too loud. */
-export const GYM_SOUND = { share: 0.3, min: 0.25, max: 0.4 } as const;
+/** Gym videos with a song: how much of what you hear is the gym. His words: "about 30%"; at 35% he called one a bit too loud. Down to askedMin when he wants the song alone up front. */
+export const GYM_SOUND = { share: 0.3, min: 0.25, max: 0.4, askedMin: 0.05 } as const;
 /**
  * The two volumes that give that share, from how loud each really is (LUFS). A volume is only a factor: a quiet song at
  * 0.7 still lost to a loud gym at 0.3, which is what he heard in the first two. The louder one stays at 1.
@@ -175,7 +175,8 @@ export function checkCloudEdit(p: CloudEditPlan, durations: ReadonlyMap<string, 
   if (covered > COVER.shareMax * total) warnings.push(`Something else is on screen for ${Math.round((covered / total) * 100)}% of the video. Let him be seen, at least at the start and the end.`);
   else if (covers[0] && covers[0].startS < 1) warnings.push("It doesn't open on him. His own ones do.");
   if (p.template === "split-breakdown" && new Set(edl.clips.map((c) => c.mediaId)).size < 4) errors.push("A split breakdown needs at least 4 different clips.");
-  if (p.template === "day-breakdown" && new Set(edl.clips.map((c) => c.mediaId)).size < 3) errors.push("A day breakdown needs at least 3 different clips.");
+  // His own finished log is one file with the whole day in it; he may ask for words or another song on that.
+  if (p.template === "day-breakdown" && !o.asked && new Set(edl.clips.map((c) => c.mediaId)).size < 3) errors.push("A day breakdown needs at least 3 different clips.");
 
   // Words on screen: one look, readable, inside the safe area, never on top of each other.
   const maxTexts = (o.asked && f.asked?.texts) || f.maxTexts;
@@ -204,6 +205,7 @@ export function checkCloudEdit(p: CloudEditPlan, durations: ReadonlyMap<string, 
     const need = readTimeS(t.text);
     // A running tally line or a split's header may flash by; everything else must be readable once.
     if (p.template !== "split-breakdown" && t.endS - t.startS < need - 0.05) errors.push(`Text ${short(t.text)} is up ${s1(t.endS - t.startS)}; it needs ${s1(need)} to read.`);
+    if (t.endS - typedBy(t) < 0.8 && t.reveal) errors.push(`Text ${short(t.text)} is still being typed at ${s1(typedBy(t))} and gone at ${s1(t.endS)}. Leave it standing at least 0.8 s.`);
     const b = box(t);
     if (b.top < EDL_LIMITS.topMargin - 0.005 || b.bottom > 1 - EDL_LIMITS.bottomMargin + 0.05) errors.push(`Text ${short(t.text)} sits under the app's buttons. Keep all of it between ${EDL_LIMITS.topMargin} and 0.83 of the height.`);
     else if (gym && b.bottom > CLOUD_LOOK.gymTextBottom) errors.push(`Text ${short(t.text)} hangs at waist height. In gym videos all words stay in the upper half (it ends at ${Math.round(b.bottom * 100) / 100}).`);

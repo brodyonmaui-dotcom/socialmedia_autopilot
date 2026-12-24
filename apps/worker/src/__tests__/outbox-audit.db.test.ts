@@ -77,12 +77,18 @@ describe.skipIf(!url)("PgOutboxStore audit fixes (db)", () => {
     await pool.query("update alerts set acknowledged_at = now() where kind = 'cap-breach' and batch_item_id = $1", [a]);
   });
 
-  it("other kinds keep do-nothing dedupe even when acknowledged with a new message", async () => {
+  it("failed or unknown a second time: reopens and pushes again once he handled the first; an open one isn't raised twice", async () => {
     const store = new PgOutboxStore(pool, "https://m", () => {});
-    const u = (message: string) => ({ kind: "unknown-outcome" as const, platform: "instagram" as const, postId: b, idempotencyKey: "k", message, at: "2099-05-05T16:00:00Z" });
-    expect(await store.recordAlert(u("first"))).toBe(true);
-    await pool.query("update alerts set acknowledged_at = now() where kind = 'unknown-outcome' and batch_item_id = $1", [b]);
-    expect(await store.recordAlert(u("second"))).toBe(false);
+    for (const kind of ["final-failure", "unknown-outcome"] as const) {
+      const alert = (message: string, when: string) => ({ kind, platform: "instagram" as const, postId: b, idempotencyKey: "k", message, at: when });
+      const state = async () => (await pool.query("select message, created_at, acknowledged_at, pushed_at from alerts where kind = $1 and batch_item_id = $2", [kind, b])).rows;
+      expect(await store.recordAlert(alert("first", "2099-05-05T16:00:00Z"))).toBe(true);
+      expect(await store.recordAlert(alert("second", "2099-05-05T16:01:00Z"))).toBe(false); // still open: left alone
+      expect(await state()).toMatchObject([{ message: "first" }]);
+      await pool.query("update alerts set acknowledged_at = now(), pushed_at = now() where kind = $1 and batch_item_id = $2", [kind, b]);
+      expect(await store.recordAlert(alert("first", "2099-05-05T18:00:00Z"))).toBe(true); // the same words, but it failed again
+      expect(await state()).toEqual([{ message: "first", created_at: new Date("2099-05-05T18:00:00Z"), acknowledged_at: null, pushed_at: null }]);
+    }
   });
 
   it("knownPlatformPostIds: the other row's id near the post, never its own", async () => {
@@ -96,8 +102,11 @@ describe.skipIf(!url)("PgOutboxStore audit fixes (db)", () => {
 
   it("claim writes the Settings default trial onto a row without its own", async () => {
     const store = new PgOutboxStore(pool, "https://m", () => {});
-    await pool.query("update batch_items set status = 'approved', trial = null where id = $1", [b]);
-    (store as unknown as { defaultTrial: Map<string, string> }).defaultTrial.set(b, "MANUAL");
+    const approvedAt = "2099-05-04T10:00:00.123456Z";
+    await pool.query("update batch_items set status = 'approved', trial = null, approved_at = $2 where id = $1", [b, approvedAt]);
+    const listed = store as unknown as { defaultTrial: Map<string, string>; approvedAt: Map<string, string> }; // what listDue would have filled
+    listed.defaultTrial.set(b, "MANUAL");
+    listed.approvedAt.set(b, approvedAt);
     expect(await store.claim(b, new Date("2099-05-05T15:00:00Z"))).toBe(true);
     const row = (await pool.query("select status, trial from batch_items where id = $1", [b])).rows[0];
     expect(row).toMatchObject({ status: "publishing", trial: { graduationStrategy: "MANUAL" } });

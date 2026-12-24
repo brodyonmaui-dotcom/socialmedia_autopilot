@@ -51,11 +51,11 @@ export function blocklistFromEnv(env: Record<string, string | undefined> = proce
 /**
  * ANTHROPIC_API_KEY → Claude triage; otherwise rules-only drafting (F20 B): short simple praise gets a pool
  * draft (always stored as 'shadow', sent only on the creator's Approve), everything else goes to Needs you.
- * Never logs the key.
+ * With `db` the calls count in the shared monthly AI cap. Never logs the key.
  */
-export function triageClientFromEnv(env: Record<string, string | undefined> = process.env, log: (line: string) => void = console.log): TriageClient {
+export function triageClientFromEnv(env: Record<string, string | undefined> = process.env, db?: OutboxPool, log: (line: string) => void = console.log): TriageClient {
   const apiKey = env.ANTHROPIC_API_KEY?.trim();
-  if (apiKey) return createAnthropicTriageClient({ apiKey, ...(env.ANTHROPIC_MODEL ? { model: env.ANTHROPIC_MODEL } : {}), log });
+  if (apiKey) return createAnthropicTriageClient({ apiKey, ...(env.ANTHROPIC_MODEL ? { model: env.ANTHROPIC_MODEL } : {}), ...(db ? { db } : {}), log });
   log("triage: rules-only drafts (no ANTHROPIC_API_KEY)");
   return createRulesOnlyTriageClient();
 }

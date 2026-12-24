@@ -1,6 +1,6 @@
 import { NonRetryableError, type FindExistingOptions, type OutboxPost, type PlatformAdapter, type PublishOptions, type PublishResult } from "@autopilot/core";
 import { assertNoLocationFields, countHashtags, getJson, PlatformRequestError, UploadAmbiguousError, type FetchLike } from "./http.js";
-import { normaliseCaption } from "./instagram.js";
+import { beforePublish, normaliseCaption } from "./instagram.js";
 
 export interface YouTubeAdapterConfig {
   clientId: string;
@@ -80,7 +80,7 @@ export function createYouTubeAdapter(cfg: YouTubeAdapterConfig): PlatformAdapter
       const title = youtubeTitle(post);
       if (title.length > 100) throw new NonRetryableError("youtube: title longer than 100 characters");
 
-      const access = await refreshAccessToken(cfg, signal);
+      const access = await beforePublish("youtube token refresh", signal, () => refreshAccessToken(cfg, signal));
       const auth = { Authorization: `Bearer ${access}` };
 
       const meta = {
@@ -88,19 +88,21 @@ export function createYouTubeAdapter(cfg: YouTubeAdapterConfig): PlatformAdapter
         status: { privacyStatus: "private", selfDeclaredMadeForKids: false, publishAt: post.scheduledFor },
       };
       assertNoLocationFields("youtube", meta);
-      const init = await fetchImpl("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status", {
-        method: "POST",
-        headers: { ...auth, "Content-Type": "application/json", "X-Upload-Content-Type": "video/*" },
-        body: JSON.stringify(meta),
-        ...(signal ? { signal } : {}),
-      });
+      const init = await beforePublish("youtube upload start", signal, () =>
+        fetchImpl("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status", {
+          method: "POST",
+          headers: { ...auth, "Content-Type": "application/json", "X-Upload-Content-Type": "video/*" },
+          body: JSON.stringify(meta),
+          ...(signal ? { signal } : {}),
+        }),
+      );
       const location = init.headers.get("location");
       if (!location) {
-        const text = await init.text();
+        const text = await beforePublish("youtube upload start", signal, () => init.text());
         throw new PlatformRequestError("youtube", init.status, text, `youtube upload init failed: HTTP ${init.status} ${text.slice(0, 200)}`);
       }
 
-      const source = await fetchImpl(post.mediaUrl, signal ? { signal } : {});
+      const source = await beforePublish("youtube: fetching our own file", signal, () => fetchImpl(post.mediaUrl, signal ? { signal } : {}));
       if (!source.ok || !source.body) throw new Error(`could not fetch media for upload: HTTP ${source.status}`);
       const contentLength = source.headers.get("content-length");
 

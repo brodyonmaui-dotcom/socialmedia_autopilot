@@ -51,6 +51,42 @@ describe("createAnthropicTriageClient", () => {
     expect(r.confidence).toBe(1);
   });
 
+  describe("the shared monthly AI cap", () => {
+    const month = `ai_caption_spend_${new Date().toISOString().slice(0, 7)}`;
+    function spendDb(start: number) {
+      const spent = new Map([[month, start]]);
+      return {
+        spent,
+        async query(sql: string, params: unknown[] = []) {
+          const key = String(params[0]);
+          if (sql.startsWith("select")) return { rows: [{ value: spent.get(key) }] };
+          spent.set(key, (spent.get(key) ?? 0) + Number(params[1]));
+          return { rows: [] };
+        },
+      };
+    }
+    const answer = () => ({ stop_reason: "end_turn", parsed_output: { bucket: "flag", reply: null, confidence: 1, reasons: [] }, usage: { input_tokens: 100_000, output_tokens: 20_000 } });
+
+    it("counts every call, a refused one too", async () => {
+      const db = spendDb(1);
+      const { client } = fakeClient(answer);
+      await createAnthropicTriageClient({ apiKey: "k", client, db }).triage(comment("x"), {});
+      expect(db.spent.get(month)).toBeCloseTo(3); // 1 + 1 cent in + 1 cent out
+      const refused = fakeClient(() => ({ ...answer(), stop_reason: "refusal", parsed_output: null }));
+      await createAnthropicTriageClient({ apiKey: "k", client: refused.client, db }).triage(comment("x"), {});
+      expect(db.spent.get(month)).toBeCloseTo(5);
+    });
+    it("at the cap, or when it can't be read: no call, the rules-only answer", async () => {
+      const { client, calls } = fakeClient(answer);
+      const down = { query: async () => Promise.reject(new Error("db down")) };
+      for (const db of [spendDb(500), down]) {
+        const r = await createAnthropicTriageClient({ apiKey: "k", client, db }).triage(comment("love this"), {});
+        expect(r).toMatchObject({ bucket: "simple_positive", model: "rules-only" }); // the job stores those as drafts, never sent by themselves
+      }
+      expect(calls).toHaveLength(0);
+    });
+  });
+
   it("refusal → flag, refused:true", async () => {
     const { client } = fakeClient(ok(null, "refusal"));
     const r = await createAnthropicTriageClient({ apiKey: "k", client }).triage(comment("x"), {});

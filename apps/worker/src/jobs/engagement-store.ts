@@ -5,6 +5,7 @@
 import {
   ENGAGEMENT_STATUS_KEY,
   normalizeEngagement,
+  THREAD_UNREADABLE,
   type EngagementStatus,
   type ActionKind,
   type ActionStatus,
@@ -104,6 +105,7 @@ interface ActionDbRow {
   next_attempt_at: string | Date | null;
   origin: "auto" | "manual";
   created_at: string | Date;
+  unreadable_since?: string | Date | null;
 }
 
 function toActionRow(r: ActionDbRow): EngagementActionRow {
@@ -122,11 +124,14 @@ function toActionRow(r: ActionDbRow): EngagementActionRow {
     nextAttemptAt: iso(r.next_attempt_at),
     origin: r.origin,
     createdAt: iso(r.created_at)!,
+    unreadableSince: iso(r.unreadable_since),
   };
 }
 
 /** sent rows carry sent_at; a row still "sending" is timed by its claim (updated_at). */
 const SENT_AT = "coalesce(a.sent_at, a.updated_at)";
+/** Its thread didn't read (send.ts writes the reason). A planned row's updated_at then says since when, see markHeld. */
+const unreadable = (col: string) => `coalesce(position('${THREAD_UNREADABLE.replace(/'/g, "''")}' in ${col}) > 0, false)`;
 const FROM_ACTIONS = "from engagement_actions a join comments c on c.id = a.comment_id";
 
 export class PgEngagementStore implements EngagementJobStore, InboxJobStore, StalePollStore {
@@ -148,14 +153,16 @@ export class PgEngagementStore implements EngagementJobStore, InboxJobStore, Sta
   }
 
   // ---- send tick ----
-  async listDueActions(now: Date, limit = 20): Promise<EngagementActionRow[]> {
+  async listDueActions(now: Date, limit = 20, platform?: EngagementPlatform): Promise<EngagementActionRow[]> {
     const { rows } = await this.pool.query(
       `select a.id, a.comment_id, c.platform, c.platform_comment_id, c.author_id, a.kind, a.text, a.idempotency_key, a.status,
-              a.not_before, a.attempts, a.next_attempt_at, a.origin, a.created_at
+              a.not_before, a.attempts, a.next_attempt_at, a.origin, a.created_at,
+              case when ${unreadable("a.last_error")} then a.updated_at end as unreadable_since
          ${FROM_ACTIONS}
         where a.status = 'planned' and a.not_before <= $1 and (a.next_attempt_at is null or a.next_attempt_at <= $1)
-        order by a.not_before limit $2`,
-      [now, limit],
+          and ($3::text is null or c.platform = $3)
+        order by ${unreadable("a.last_error")}, a.not_before limit $2`,
+      [now, limit, platform ?? null],
     );
     return (rows as ActionDbRow[]).map(toActionRow);
   }
@@ -241,11 +248,12 @@ export class PgEngagementStore implements EngagementJobStore, InboxJobStore, Sta
     };
   }
 
-  /** Newest first: actions that left 'sending' (or were decided without a send, e.g. "comment gone"). */
+  /** Newest first: actions that left 'sending' (or were decided without a send, e.g. "comment gone"). A thread that couldn't be read says nothing about sending. */
   async recentOutcomes(platform: EngagementPlatform, n: number): Promise<Array<{ ok: boolean; error?: string }>> {
     const { rows } = await this.pool.query(
       `select a.status, a.last_error ${FROM_ACTIONS}
         where c.platform = $1 and (a.status in ('sent','failed','unknown') or (a.status = 'planned' and a.attempts > 0))
+          and not ${unreadable("a.last_error")}
         order by a.updated_at desc limit $2`,
       [platform, n],
     );
@@ -266,12 +274,15 @@ export class PgEngagementStore implements EngagementJobStore, InboxJobStore, Sta
     return rows.length === 1;
   }
 
-  /** Reason on a held planned row (status, attempts and updated_at untouched). True when the reason is new for the row. */
+  /**
+   * Reason on a held planned row (status and attempts untouched). True when the reason is new for the row.
+   * updated_at moves only when its thread stops being readable: from then the row's 2 days count.
+   */
   async markHeld(id: string, reason: string, now: Date): Promise<boolean> {
-    void now;
     const { rows } = await this.pool.query(
-      `update engagement_actions set last_error = $2 where id = $1 and status = 'planned' and last_error is distinct from $2 returning id`,
-      [id, reason],
+      `update engagement_actions set last_error = $2, updated_at = case when ${unreadable("$2::text")} and not ${unreadable("last_error")} then $3 else updated_at end
+        where id = $1 and status = 'planned' and last_error is distinct from $2 returning id`,
+      [id, reason, now],
     );
     return rows.length === 1;
   }

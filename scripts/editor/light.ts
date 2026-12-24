@@ -88,7 +88,7 @@ export function gymLook(hist: ArrayLike<number>, wish?: LightWish): { filter: st
 export function lightProblem(l: Light): string | null {
   const n = `average ${Math.round(l.avg)}, highlights ${Math.round(l.high)}`;
   if (!Number.isFinite(l.avg)) return null;
-  if (l.avg > GYM_LIGHT.avg[1]) return `too bright (${n}): he sent back everything from 70 up. "light": "darker" in the plan.`;
+  if (l.avg > GYM_LIGHT.avg[1]) return `too bright (${n}): he sent back everything from 70 up. "light": "darker" in the plan. White clothes close up count as bright: is the background dark in the frames, or did he see this very light before and say nothing about it? Then leave it.`;
   if (l.high < GYM_LIGHT.high) return `his muscles don't show (${n}, highlights belong above ${GYM_LIGHT.high}). "light": "brighter", or another clip: dark sleeves in a dark corner can't be saved.`;
   if (l.avg < GYM_LIGHT.avg[0]) return `too dark (${n}): that looked cheap to him. "light": "brighter", or another clip.`;
   return null;

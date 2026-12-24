@@ -311,9 +311,10 @@ async function draftLocked(
       duplicates++;
       continue;
     }
+    // A new try of a reel he already posted goes out as a trial reel or not at all, as in Review and the Library.
     const ins = await db.query(
       `insert into batch_items (batch_id, media_id, platform, caption, title, scheduled_for, status, origin, ingest_key, trial, created_at, updated_at)
-       values ($1, $2, $3, '', $4, $5::timestamptz, 'draft', 'weekly', $6, null, $7, $7)
+       values ($1, $2, $3, '', $4, $5::timestamptz, 'draft', 'weekly', $6, case when $3 = 'instagram' and exists (select 1 from auto_edits x where x.result_media_id = $2::uuid and x.template_info->>'remakeOf' is not null) then '{"graduationStrategy":"MANUAL","only":true}'::jsonb end, $7, $7)
        on conflict (ingest_key) where ingest_key is not null do nothing
        returning id`,
       [batchId, a.key, a.platform, a.platform === "youtube" ? "" : null, a.scheduledFor, weeklyIngestKey(weekStart, a.key, a.platform), now],

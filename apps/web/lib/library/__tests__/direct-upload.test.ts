@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { DirectRefused, PARTS_IN_FLIGHT, PutError, sendDirect, ServerError, SIGN_AHEAD, UploadStopped, type DirectDeps, type DirectSession } from "../direct-upload.js";
+import { DirectRefused, PARTS_IN_FLIGHT, PutError, rowToGoOn, sendDirect, ServerError, SIGN_AHEAD, UploadStopped, type DirectDeps, type DirectSession } from "../direct-upload.js";
 
 /** A fake R2 + server: parts land in `held`; URLs carry the part number and an expiry checked against the fake clock. */
-function fake(o: { size: number; partSize: number; ttlS?: number } & Partial<{ failPut: (n: number, call: number) => PutError | null; held: Map<number, number>; stop: () => boolean }>) {
+function fake(o: { size: number; partSize: number; ttlS?: number } & Partial<{ failPut: (n: number, call: number) => PutError | null; held: Map<number, number>; stop: () => boolean; reachable: boolean }>) {
   let clock = 1_000_000;
   const held = o.held ?? new Map<number, number>();
   const calls = { sign: [] as number[][], put: [] as number[], complete: 0, list: 0 };
@@ -35,6 +35,7 @@ function fake(o: { size: number; partSize: number; ttlS?: number } & Partial<{ f
       onProgress((body.end - body.start) / 2);
       held.set(n, body.end - body.start);
     },
+    reachable: async () => o.reachable ?? true,
     async complete() {
       calls.complete++;
       const count = Math.ceil(o.size / o.partSize);
@@ -108,6 +109,23 @@ describe("sendDirect (direct-to-R2 engine)", () => {
     expect(f.calls.complete).toBe(0);
   });
 
+  it("a weak signal on the very first part is a pause, not a refusal: the storage isn't reached, or some bytes went out", async () => {
+    const off = fake({ size: 30, partSize: 10, reachable: false, failPut: () => new PutError("network") });
+    await expect(sendDirect(off.d, { uploadId: "u", size: 30, partSize: 10, session: session() })).rejects.toBeInstanceOf(PutError);
+
+    const weak = fake({ size: 30, partSize: 10 });
+    weak.d.put = async (_url, _body, onProgress) => {
+      onProgress(3);
+      throw new PutError("network");
+    };
+    await expect(sendDirect(weak.d, { uploadId: "u", size: 30, partSize: 10, session: session() })).rejects.toBeInstanceOf(PutError);
+  });
+
+  it("a first part that fails twice and then gets through goes on directly", async () => {
+    const f = fake({ size: 30, partSize: 10, failPut: (_n, call) => (call <= 2 ? new PutError("network") : null) });
+    expect(await sendDirect(f.d, { uploadId: "u", size: 30, partSize: 10, session: session() })).toBe("uploaded");
+  });
+
   it("after a direct part worked, a network error is a dropped connection: re-sign and retry", async () => {
     const f = fake({ size: 30, partSize: 10, failPut: (n, call) => (n === 2 && call <= 2 ? new PutError("network") : null) });
     expect(await sendDirect(f.d, { uploadId: "u", size: 30, partSize: 10, session: session(true) })).toBe("uploaded");
@@ -179,5 +197,19 @@ describe("sendDirect (direct-to-R2 engine)", () => {
     };
     await expect(sendDirect(f.d, { uploadId: "u", size: 50, partSize: 10, session: session(true) })).rejects.toBeInstanceOf(UploadStopped);
     expect(f.calls.complete).toBe(0);
+  });
+});
+
+describe("rowToGoOn (what the queue picks up by itself)", () => {
+  const row = (status: "waiting" | "paused" | "uploading" | "failed", o: { uploadId?: string; stalled?: boolean; selected?: boolean } = {}) => ({ status, selected: true, ...o });
+  it("a file that couldn't start for lack of a connection goes on by itself, after one that broke off halfway", () => {
+    const stalled = row("waiting", { stalled: true });
+    const paused = row("paused", { uploadId: "u" });
+    expect(rowToGoOn([row("failed"), stalled, row("waiting")])).toBe(stalled);
+    expect(rowToGoOn([stalled, paused])).toBe(paused);
+  });
+  it("nothing he hasn't started or has unticked, and nothing next to a file that's going up", () => {
+    expect(rowToGoOn([row("waiting"), row("waiting", { stalled: true, selected: false })])).toBeUndefined();
+    expect(rowToGoOn([row("uploading", { uploadId: "a" }), row("waiting", { stalled: true })])).toBeUndefined();
   });
 });

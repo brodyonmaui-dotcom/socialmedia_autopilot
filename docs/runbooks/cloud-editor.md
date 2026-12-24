@@ -59,7 +59,7 @@ One session ("EDITOR") with one scheduled task. Each run asks `pnpm -s editor to
 Without this, a request waits for the next full run: half an hour on average, over night until the morning. The edit itself takes a few minutes. With it, the app starts a session as soon as he asks for a video, sends one back or taps **Start now** in Review. Code: `packages/media/src/editor-start.ts`; official API: <https://platform.claude.com/docs/en/api/claude-code/routines-fire> (marked experimental there; if it stops working, the hourly runs go on as before).
 
 1. A second scheduled task **without a schedule**, in the editor's own environment, a new session per run. Prompt: "Editing run, started from the app. Follow `.claude/skills/edit-videos/SKILL.md` from start to end: `git pull origin main`, `pnpm install`, then `pnpm -s editor todo`. Nothing to do: one line and stop. Only hand videos in to Review: never approve, schedule, post, delete, change settings, commit or push."
-2. On claude.ai/code → Scheduled tasks → that task → Edit → add the trigger **API** → Generate token. It's shown once and can start this one task, nothing else.
+2. Sign in at <https://claude.ai/login> first, with the account the task belongs to (signed out, the link ends on the pricing page). Then <https://claude.ai/code/scheduled> → that task → the menu next to its title → **Edit** → under Trigger the **+** → **API** → **Generate token**. No repository has to be picked. The token is shown once and can start this one task, nothing else.
 3. On the server. It asks for the task's id and the token (typed in, so neither is kept in a history):
    ```powershell
    ssh -t autopilot '/opt/autopilot/infra/editor-start.sh'

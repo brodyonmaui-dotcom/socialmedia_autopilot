@@ -48,6 +48,42 @@ describe("createYouTubeAdapter", () => {
     expect(classifyFailure(quota)).toBe("timeout");
   });
 
+  describe("network errors", () => {
+    const drop = () => { throw new TypeError("fetch failed: https://upload.example/session123?token=SECRET"); };
+    const ok: Route[] = [
+      [isToken, () => json(fixture("yt-token"))],
+      [isInit, () => new Response("", { status: 200, headers: { location: "https://upload.example/session123" } })],
+      [isMedia, () => new Response("bytes", { status: 200 })],
+      [isSession, () => json(fixture("yt-upload-ok"))],
+    ];
+    const run = (failing: Route, signal?: AbortSignal) => {
+      const r = router([failing, ...ok]);
+      return createYouTubeAdapter({ ...cfg, fetch: r.fetch }).publish(post, { signal }).then(() => { throw new Error("expected a failure"); }, (err: Error) => ({ err, calls: r.calls }));
+    };
+
+    it("before the file is sent (sign-in, upload start, our own file): retried, no PUT, no address in the message", async () => {
+      for (const step of [isToken, isInit, isMedia]) {
+        const { err, calls } = await run([step, drop]);
+        expect(classifyFailure(err)).toBe("rejected");
+        expect(err.cause).toBeInstanceOf(TypeError);
+        expect(err.message).toMatch(/nothing was posted/);
+        expect(err.message).not.toMatch(/https?:|SECRET/);
+        expect(calls.some((c) => c.method === "PUT")).toBe(false);
+      }
+    });
+
+    it("during the PUT the outcome stays unknown, and so does the outbox's own deadline at any step", async () => {
+      const put = (await run([isSession, drop])).err;
+      expect(put).toBeInstanceOf(TypeError);
+      expect(classifyFailure(put)).toBe("timeout");
+      for (const step of [isToken, isInit, isMedia]) {
+        const ctl = new AbortController();
+        const { err } = await run([step, () => { ctl.abort(); throw new TypeError("terminated"); }], ctl.signal);
+        expect(classifyFailure(err)).toBe("timeout");
+      }
+    });
+  });
+
   // F7 A4: once bytes may have landed the outcome is unknown; the engine never resends a timeout-class error.
   describe("errors after the upload PUT started → unknown (F7 A4)", () => {
     const withSession = (respond: () => Response | Promise<Response>) =>

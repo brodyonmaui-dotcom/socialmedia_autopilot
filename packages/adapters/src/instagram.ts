@@ -1,4 +1,4 @@
-import { NonRetryableError, type FindExistingOptions, type OutboxPost, type PlatformAdapter, type PublishOptions, type PublishResult } from "@autopilot/core";
+import { classifyFailure, NonRetryableError, type FindExistingOptions, type OutboxPost, type PlatformAdapter, type PublishOptions, type PublishResult } from "@autopilot/core";
 import { assertNoLocationFields, countHashtags, getJson, PlatformRequestError, UploadAmbiguousError, type FetchLike, type JsonResult } from "./http.js";
 
 export interface InstagramAdapterConfig {
@@ -55,6 +55,21 @@ function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 /**
+ * For the calls that come before anything can be published: a dropped connection there posted nothing, so it becomes a
+ * plain Error the outbox tries again. The outbox's own deadline (abort, timeout) goes through as is and stays "unknown".
+ * The message leaves the original one out (it can name an address); the original is the cause.
+ */
+export async function beforePublish<T>(step: string, signal: AbortSignal | undefined, run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (err) {
+    const name = (err as { name?: string } | undefined)?.name;
+    if (signal?.aborted || name === "AbortError" || name === "TimeoutError" || classifyFailure(err) !== "timeout") throw err;
+    throw new Error(`${step}: the connection dropped; nothing was posted`, { cause: err });
+  }
+}
+
+/**
  * Instagram Reels via the Graph API (Facebook Login), the "direct, server-fires" route:
  *   1. POST /{ig-user-id}/media  (media_type=REELS, video_url, caption, share_to_feed, thumb_offset?, trial_params?)
  *   2. GET  /{container-id}?fields=status_code  until FINISHED (poll ~1/min, ≤4 min)
@@ -76,7 +91,9 @@ export function createInstagramAdapter(cfg: InstagramAdapterConfig): PlatformAda
 
   async function createContainer(fields: Record<string, string>, signal?: AbortSignal) {
     assertNoLocationFields("instagram", fields);
-    return getJson<ContainerStatus>(fetchImpl, `${base}/${cfg.igUserId}/media`, { method: "POST", headers: auth, body: new URLSearchParams(fields) }, signal);
+    return beforePublish("instagram container", signal, () =>
+      getJson<ContainerStatus>(fetchImpl, `${base}/${cfg.igUserId}/media`, { method: "POST", headers: auth, body: new URLSearchParams(fields) }, signal),
+    );
   }
 
   /** A refused cover ("invalid parameter") must never cost the post. Nothing exists yet, so asking again without it is safe. */
@@ -126,7 +143,9 @@ export function createInstagramAdapter(cfg: InstagramAdapterConfig): PlatformAda
       let status: ContainerStatus["status_code"] = "IN_PROGRESS";
       for (let i = 0; i <= maxPolls && status === "IN_PROGRESS"; i++) {
         if (i > 0) await sleep(pollIntervalMs, signal);
-        const s = await getJson<ContainerStatus>(fetchImpl, `${base}/${container}?fields=status_code,status`, { headers: auth }, signal);
+        const s = await beforePublish("instagram container status", signal, () =>
+          getJson<ContainerStatus>(fetchImpl, `${base}/${container}?fields=status_code,status`, { headers: auth }, signal),
+        );
         status = s.body.status_code ?? (s.body.error ? "ERROR" : "IN_PROGRESS");
         if (status === "ERROR" || status === "EXPIRED") throw new Error(`instagram container ${container} ${status}: ${s.body.status ?? s.body.error?.message ?? ""}`);
       }

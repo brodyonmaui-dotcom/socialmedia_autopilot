@@ -77,6 +77,8 @@ interface Row {
   platform_post_id: string | null;
   platform_post_url: string | null;
   updated_at: string | Date;
+  /** As text: a JS Date would drop the microseconds, and claim compares it exactly. */
+  approved_at?: string | null;
   r2_key: string | null;
   /** 0019 lifecycle of the clip (absent in fakes / before the migration). */
   role?: string | null;
@@ -90,7 +92,7 @@ interface Row {
 const iso = (v: string | Date | null | undefined): string | undefined => (v == null ? undefined : new Date(v).toISOString());
 
 const SELECT = `select bi.id, bi.idempotency_key, bi.media_id, bi.platform, bi.caption, bi.title, bi.trial, bi.scheduled_for, bi.status,
-  bi.attempts, bi.next_attempt_at, bi.last_error, bi.platform_post_id, bi.platform_post_url, bi.updated_at, m.r2_key,
+  bi.attempts, bi.next_attempt_at, bi.last_error, bi.platform_post_id, bi.platform_post_url, bi.updated_at, bi.approved_at::text as approved_at, m.r2_key,
   m.role, m.lifecycle, m.example_for,
   (select (e.params->>'coverS')::numeric from media_edits e
     where e.result_media_id = m.id and jsonb_typeof(e.params) = 'object' and e.params->>'coverS' ~ '^[0-9]+(\\.[0-9]+)?$'
@@ -100,7 +102,8 @@ const SELECT = `select bi.id, bi.idempotency_key, bi.media_id, bi.platform, bi.c
 /**
  * OutboxStore over batch_items. Rules the SQL enforces:
  *  - listDue() only returns items with approved_at set whose batch has status 'approved';
- *  - claim() is a conditional update (status in approved/queued), so two ticks can't both fire a row;
+ *  - claim() is a conditional update (status in approved/queued), so two ticks can't both fire a row, and only
+ *    under the approval listDue read: a post changed and approved again meanwhile waits for the next tick;
  *  - every status write bumps updated_at, which is how a crashed "publishing" row gets noticed;
  *  - alerts are unique per (kind, item), so recordAlert() reports whether the alert is new;
  *  - (F7 A11) an item whose media has no r2_key (no clean file) is never fired: listDue excludes it in
@@ -155,6 +158,12 @@ export class PgOutboxStore implements OutboxStore {
   /** F20-F: post ids that got the Settings default trial this tick; markPublished records it so analytics sees a trial. */
   private readonly defaultTrial = new Map<string, "MANUAL">();
 
+  /**
+   * approved_at of the due posts, as listDue read it. Editing, moving and rescheduling all rewrite it, so an unchanged
+   * stamp means the caption and time in hand are still the ones he approved. Refilled by listDue.
+   */
+  private readonly approvedAt = new Map<string, string>();
+
   async listDue(now: Date): Promise<OutboxPost[]> {
     const dflt = await igTrialDefault(this.pool).catch(() => null); // read per tick, not at startup; a read failure = plain reels
     const { rows } = await this.pool.query(
@@ -165,6 +174,8 @@ export class PgOutboxStore implements OutboxStore {
        order by bi.scheduled_for asc`,
       [now.toISOString()],
     );
+    this.approvedAt.clear();
+    for (const r of rows as Row[]) if (r.approved_at) this.approvedAt.set(r.id, r.approved_at);
     const posts = (rows as Row[]).map((r) => this.toDuePost(r)).filter((p): p is OutboxPost => p !== null);
     // Lifecycle (0019), belt and braces: the database never lets a pending post exist for a posted / used / archived
     // clip or a raw take, so this only fires after a hand edit; duplicateHold then holds the post with an alert.
@@ -202,8 +213,9 @@ export class PgOutboxStore implements OutboxStore {
     const { rows } = await this.pool.query(
       `update batch_items set status = 'publishing', next_attempt_at = null, updated_at = $2,
          trial = case when trial is null and $3::jsonb is not null then $3::jsonb else trial end
-       where id = $1 and status in ('approved', 'queued') returning id`,
-      [postId, now.toISOString(), dflt ? JSON.stringify({ graduationStrategy: dflt }) : null],
+       where id = $1 and status in ('approved', 'queued') and approved_at = $4::timestamptz returning id`,
+      // No stamp = null, which equals nothing: refused.
+      [postId, now.toISOString(), dflt ? JSON.stringify({ graduationStrategy: dflt }) : null, this.approvedAt.get(postId) ?? null],
     );
     return rows.length === 1;
   }
@@ -286,7 +298,7 @@ export class PgOutboxStore implements OutboxStore {
   async recordAlert(alert: OutboxAlert): Promise<boolean> {
     // Audit #2: a missed-slot alert carries the missed time in its message (up to the ")"; the reason after it may change). After a manual Move, a NEW miss (different
     // message) reopens the acknowledged row so the creator hears about it; the same miss, once acknowledged, stays
-    // closed; an open one is left alone. Other kinds keep one alert per (kind, item). Never a DELETE.
+    // closed; an open one is left alone. Never a DELETE.
     const onConflict =
       alert.kind === "missed-slot"
         ? `on conflict (kind, batch_item_id) do update set acknowledged_at = null, acknowledged_session = null, message = excluded.message,
@@ -297,7 +309,10 @@ export class PgOutboxStore implements OutboxStore {
             `on conflict (kind, batch_item_id) do update set acknowledged_at = null, acknowledged_session = null, message = excluded.message,
              created_at = excluded.created_at, pushed_at = null
            where alerts.acknowledged_at is not null and alerts.message like '%(settled: the post changed)'`
-          : `on conflict (kind, batch_item_id) do nothing`;
+          : // final-failure / unknown-outcome: raised once per failed send, so after he handled one, another is news.
+            `on conflict (kind, batch_item_id) do update set acknowledged_at = null, acknowledged_session = null, message = excluded.message,
+             created_at = excluded.created_at, pushed_at = null
+           where alerts.acknowledged_at is not null`;
     const { rows } = await this.pool.query(
       `insert into alerts (kind, batch_item_id, platform, message, created_at) values ($1, $2, $3, $4, $5)
        ${onConflict} returning id`,

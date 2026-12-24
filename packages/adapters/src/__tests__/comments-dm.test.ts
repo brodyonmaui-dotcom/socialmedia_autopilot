@@ -78,7 +78,6 @@ describe("prepareCommentSources: YouTube without YT_CHANNEL_ID", () => {
     const lines: string[] = [];
     const creds = { ...commentCredentialsFromEnv(env), fetch: r.fetch };
     expect(creds.youtube?.channelId).toBeUndefined();
-    expect(buildCommentSources(creds).has("youtube")).toBe(false); // the sync builder can't resolve
     const sources = await prepareCommentSources(creds, (l) => lines.push(l));
     expect(sources.has("youtube")).toBe(true);
     await sources.get("youtube")!.fetchRecent(undefined);
@@ -88,24 +87,35 @@ describe("prepareCommentSources: YouTube without YT_CHANNEL_ID", () => {
     expect(r.calls.filter((c) => c.url.includes("/channels?"))).toHaveLength(1); // cached
   });
 
-  it("lookup fails → one log line, YouTube skipped, the others still built; no secrets in the line", async () => {
+  it("the lookup fails at the start: one log line without secrets, and the next poll tries again", async () => {
     clearYouTubeChannelIdCache();
-    const r = router([[(u) => u === "https://oauth2.googleapis.com/token", () => json(fixture("yt-invalid-grant"), 400)]]);
+    let up = false;
+    const threads: Route = [(u) => u.includes("/commentThreads?"), () => json(fixture("yt-comment-threads"))];
+    const r = router([[token[0], (c) => { if (!up) throw new Error("fetch failed"); return token[1](c); }], [channels[0], () => json({ items: [{ id: "UCours" }] })], threads]);
     const lines: string[] = [];
     const sources = await prepareCommentSources({ ...commentCredentialsFromEnv({ ...env, META_ACCESS_TOKEN: "t", IG_USER_ID: "1784" }), fetch: r.fetch }, (l) => lines.push(l));
-    expect([...sources.keys()].sort()).toEqual(["instagram", "tiktok"]);
+    expect([...sources.keys()].sort()).toEqual(["instagram", "tiktok", "youtube"]);
     expect(lines).toHaveLength(1);
-    expect(lines[0]).toMatch(/^\[engage\] youtube comments skipped: channel lookup failed \(/);
+    expect(lines[0]).toMatch(/^\[engage\] youtube comments: channel lookup failed, trying again at the next poll \(/);
     expect(lines[0]).not.toContain("rtok-prep");
+    const yt = sources.get("youtube")!;
+    await expect(yt.fetchRecent(undefined)).rejects.toThrow();
+    // Our own reply can't be told apart yet, so the check before a send must fail too, not say "nobody answered".
+    await expect(yt.fetchThread("UgxThread1")).rejects.toThrow();
+    up = true;
+    const { comments } = await yt.fetchRecent(undefined);
+    expect(comments.find((c) => c.platformCommentId === "UgxThread1.reply1")!.isOwn).toBe(true);
+    await yt.fetchRecent(undefined);
+    expect(r.calls.filter((c) => c.url.includes("/channels?"))).toHaveLength(1);
   });
 
-  it("no channel on the account → skipped", async () => {
+  it("no channel on the account → the poll says so", async () => {
     clearYouTubeChannelIdCache();
     const r = router([token, [(u) => u.includes("/channels?"), () => json({ items: [] })]]);
     const lines: string[] = [];
     const sources = await prepareCommentSources({ ...commentCredentialsFromEnv(env), fetch: r.fetch }, (l) => lines.push(l));
-    expect(sources.has("youtube")).toBe(false);
     expect(lines[0]).toContain("no channel");
+    await expect(sources.get("youtube")!.fetchRecent(undefined)).rejects.toThrow(/no channel/);
   });
 
   it("YT_CHANNEL_ID set → no lookup at all", async () => {

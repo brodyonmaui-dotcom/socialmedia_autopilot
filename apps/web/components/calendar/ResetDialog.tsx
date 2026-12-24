@@ -6,6 +6,8 @@ import { igCheckAction, recordPublishedAction, resetCheckedAction } from "../../
 import { autoCheckText, canConfirmReset, keyTailLabel, recordConfirmText, verifyLabel, type AutoCheckState, type AutoCheckView } from "../../lib/batches/card-view.js";
 import { isResettablePlatform, RESET_CHECKLIST } from "../../lib/batches/reset.js";
 import { Button, ButtonLink, Checkbox, Chip, Dialog, Input, PLATFORM_NAME, PlatformLogo } from "../ui/index.js";
+import { FooterError } from "./FormDialog.js";
+import { useKeptForm } from "./kept-form.js";
 
 type Mode = "main" | "confirm";
 
@@ -54,7 +56,7 @@ export function ResetDialog(p: ResetDialogProps) {
   const [ticked, setTicked] = useState<string[]>([]);
   const [url, setUrl] = useState("");
   const [postId, setPostId] = useState("");
-  const [sent, setSent] = useState(false);
+  const { error, busy: sent, send } = useKeptForm();
   const [runs, setRuns] = useState(0);
   const recordId = useId();
   const resetId = useId();
@@ -109,6 +111,7 @@ export function ResetDialog(p: ResetDialogProps) {
             <Button type="submit" form={recordId} variant="solid" disabled={!p.canRecord || url.trim() === "" || sent}>
               {sent ? "Working…" : "Yes, record it"}
             </Button>
+            <FooterError>{error}</FooterError>
           </>
         ) : (
           <>
@@ -123,6 +126,7 @@ export function ResetDialog(p: ResetDialogProps) {
             <Button variant="solid" onClick={() => setMode("confirm")} disabled={!p.canRecord}>
               It&apos;s published, record it
             </Button>
+            <FooterError>{error}</FooterError>
           </>
         )
       }
@@ -144,7 +148,7 @@ export function ResetDialog(p: ResetDialogProps) {
         </div>
 
         {confirming ? (
-          <form id={recordId} action={recordPublishedAction} onSubmit={() => setSent(true)} className="flex flex-col gap-4">
+          <form id={recordId} onSubmit={send(recordPublishedAction)} className="flex flex-col gap-4">
             {hidden}
             <p className="text-[15px] text-ds-text">{recordConfirmText({ platform: name, title: p.title, scheduled: p.scheduled })}</p>
             <Input
@@ -170,7 +174,7 @@ export function ResetDialog(p: ResetDialogProps) {
             {resetAllowed ? (
               <details className="rounded-ds-sm border border-ds-line p-3">
                 <summary className="cursor-pointer text-[14px] font-semibold text-ds-text">Not posted — send it again</summary>
-                <form id={resetId} action={resetCheckedAction} onSubmit={() => setSent(true)} className="mt-3 flex flex-col gap-3">
+                <form id={resetId} onSubmit={send(resetCheckedAction)} className="mt-3 flex flex-col gap-3">
                   {hidden}
                   <fieldset>
                     <legend className="mb-1 text-[14px] text-ds-muted">Only if you looked and it isn&apos;t there. Tick what you checked:</legend>

@@ -36,6 +36,16 @@ describe("checkCloudEdit", () => {
     expect(asked.warnings.join()).toMatch(/pops up at 5 s/);
     expect(checkCloudEdit({ ...long, edl: edl({ clips: [{ mediaId: id(1), inS: 0, outS: 70, speed: 1 }] }) }, undefined, { asked: true }).errors.join()).toMatch(/7 to 60 s/);
   });
+  it("one finished log is enough for a day breakdown when he asks, never on our own", () => {
+    const log = day({ clips: [0, 6, 12, 18].map((n) => ({ mediaId: id(1), inS: n, outS: n + 6, speed: 1 as const })) });
+    expect(errs(log)).toMatch(/3 different clips/);
+    expect(checkCloudEdit(log, undefined, { asked: true }).errors).toEqual([]);
+  });
+  it("a typed text has to stand a moment once it's all there", () => {
+    const typed = (endS: number) => errs(day({ texts: [text("Push day", 0, 3), text("incline triceps extensions", 6.2, endS, { y: 0.36, reveal: "type" })] }));
+    expect(typed(8.2)).toMatch(/still being typed at 7\.7/);
+    expect(typed(11)).toBe("");
+  });
   it("a joke in two parts he asked for: the second line comes with the cut; without his asking it stays one text", () => {
     const joke = (second: number): CloudEditPlan => ({
       template: "gym-edit",

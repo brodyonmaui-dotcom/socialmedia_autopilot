@@ -18,7 +18,10 @@ import {
   type PushLast,
   type PushSender,
 } from "../jobs/alert-push-core.js";
+import { PUSH_KINDS } from "@autopilot/engagement/src/push/core.js";
+import { SERVER_ALERTS } from "@autopilot/engagement/src/push/server-alerts.js";
 import { registerAlertPushJob } from "../jobs/alert-push.js";
+import { MEDIA_BASE_INVALID_MESSAGE } from "../jobs/outbox.js";
 import { QUEUES } from "../queue.js";
 
 const NOW = new Date("2026-11-13T12:00:00.000Z");
@@ -117,12 +120,13 @@ function sender(status: number | ((n: number) => number | Error) = 201) {
 const cfg = (over: Partial<ReturnType<typeof alertPushConfigFromEnv>> = {}) => ({ ...alertPushConfigFromEnv(VAPID), ...over });
 
 describe("effective push kinds", () => {
-  it("defaults to PUSH_KINDS_DEFAULT; metrics-health is never pushed by default", () => {
-    expect(effectivePushKinds(undefined)).toEqual(PUSH_KINDS_DEFAULT);
-    expect(effectivePushKinds(null)).toEqual(PUSH_KINDS_DEFAULT);
-    expect(effectivePushKinds({})).toEqual(PUSH_KINDS_DEFAULT);
-    expect(effectivePushKinds({ kinds: "auth" })).toEqual(PUSH_KINDS_DEFAULT);
-    expect(PUSH_KINDS_DEFAULT).not.toContain("metrics-health");
+  it("defaults to PUSH_KINDS (core's list plus 'config'); metrics-health is never pushed by default", () => {
+    expect(effectivePushKinds(undefined)).toEqual(PUSH_KINDS);
+    expect(effectivePushKinds(null)).toEqual(PUSH_KINDS);
+    expect(effectivePushKinds({})).toEqual(PUSH_KINDS);
+    expect(effectivePushKinds({ kinds: "auth" })).toEqual(PUSH_KINDS);
+    expect(PUSH_KINDS).toEqual([...PUSH_KINDS_DEFAULT, "config"]);
+    expect(PUSH_KINDS).not.toContain("metrics-health");
     expect(alertPushConfigFromEnv(VAPID).kinds).not.toContain("metrics-health");
   });
 
@@ -251,7 +255,7 @@ describe("runAlertPushOnce", () => {
     expect(pushed.ok).toEqual(NOW);
     for (const id of ["metrics", "page-only", "old", "acked"]) expect(pushed[id], id).toBeNull();
     const [kinds, since] = m.claimCalls[0]! as [AlertKind[], Date];
-    expect(kinds).toEqual(PUSH_KINDS_DEFAULT);
+    expect(kinds).toEqual(PUSH_KINDS);
     expect(since.getTime()).toBe(NOW.getTime() - 24 * 3_600_000);
   });
 
@@ -350,7 +354,7 @@ describe("job registration", () => {
 
   it("by default exactly the approved kinds are pushable; every other declared kind is page-only", () => {
     const pushable = ALERT_KINDS.filter((k) => isPushable({ kind: k, created_at: NOW, pushed_at: null, acknowledged_at: null }, cfg(), NOW));
-    expect(new Set(pushable)).toEqual(new Set(["engagement-kill", "unknown-outcome", "final-failure", "token-health", "auth", "ready-for-approval", "reply-ready", "auto-scheduled", "batch-ready", "trial-reels-ready", "duplicate-held", "review-waiting", "missed-slot", "edit-ready"]));
+    expect(new Set(pushable)).toEqual(new Set(["engagement-kill", "unknown-outcome", "final-failure", "token-health", "auth", "ready-for-approval", "reply-ready", "auto-scheduled", "batch-ready", "trial-reels-ready", "duplicate-held", "review-waiting", "missed-slot", "edit-ready", "config"]));
     expect(ALERT_KINDS).toContain("drafts-rolled"); // F30: declared, page-only (an hourly job must not buzz the phone)
     // 2026-12-08: the review nudge pushes, but only once a day and mid-morning (review-nudge.ts), never from the 03:30 top-up.
   });
@@ -387,6 +391,16 @@ describe("edit-ready and missed-slot payloads (2026-12-22)", () => {
     const m = (platform: "instagram" | "tiktok", why: string) => ({ kind: "missed-slot" as const, platform, message: `post missed its time (${platform}, 8:59 AM 2099-01-01): ${why}` });
     expect(buildPayload([m("instagram", "the server was off."), m("instagram", "the server was off."), m("tiktok", "not connected.")])).toMatchObject({ count: 3, url: "/app/alerts", body: "Instagram: the server was off. TikTok: not connected." });
     expect(buildPayload([{ kind: "missed-slot", platform: "tiktok", message: "post missed its time (tiktok, 1); move it in the calendar" }]).body).toBeUndefined();
+  });
+});
+
+describe("config payload", () => {
+  it("carries the fixed title of what's wrong, never the message", () => {
+    const c = (message: string) => ({ kind: "config" as const, platform: "all" as const, message });
+    expect(buildPayload([c(SERVER_ALERTS.workerDown.message)])).toEqual({ count: 1, kinds: ["config"], sources: ["all"], url: "/app/alerts", body: "The worker has stopped, so nothing is being posted" });
+    expect(buildPayload([c(MEDIA_BASE_INVALID_MESSAGE)]).body).toBe("Nothing is being posted: the server's video address is wrong");
+    expect(buildPayload([c("Uploads are waiting: x")]).body).toBe("A setting needs fixing");
+    expect(buildPayload([c(SERVER_ALERTS.disk.message), { kind: "auth", platform: "web" }]).body).toBeUndefined();
   });
 });
 

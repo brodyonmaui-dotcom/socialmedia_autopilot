@@ -28,11 +28,13 @@ export async function loadWarningContext(i: BatchContextInput): Promise<WarningC
     }
   }
 
+  const now = i.now ?? new Date();
+  // No end date: a post can be moved to any later day, and the daily limit has to count what's already planned there.
   const { rows } = await i.pool.query(
     `select platform, scheduled_for from batch_items
       where batch_id <> $1 and scheduled_for is not null and status not in ('failed', 'rejected')
-        and scheduled_for between ($2::date - interval '2 days') and ($2::date + interval '9 days')`,
-    [i.batchId, i.weekStart],
+        and scheduled_for >= least($2::date, $3::timestamptz) - interval '2 days'`,
+    [i.batchId, i.weekStart, now],
   );
   const existing = rows.map((r) => ({
     platform: r.platform as Platform,
@@ -48,5 +50,5 @@ export async function loadWarningContext(i: BatchContextInput): Promise<WarningC
   );
   const recentPosts = recent.rows.map((r) => ({ id: String(r.id), platform: r.platform as Platform, caption: String(r.caption) }));
 
-  return { now: i.now ?? new Date(), cadence, timeZone, timeZoneSource, existing, blocklist: blocklistFromEnv(env), recentPosts };
+  return { now, cadence, timeZone, timeZoneSource, existing, blocklist: blocklistFromEnv(env), recentPosts };
 }

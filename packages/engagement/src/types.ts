@@ -110,6 +110,8 @@ export interface EngagementActionRow {
   nextAttemptAt: string | null;
   origin: ActionOrigin;
   createdAt: string;
+  /** Since when its thread couldn't be read (null = it reads, or wasn't tried). */
+  unreadableSince?: string | null;
 }
 
 export interface LimitCounts {
@@ -129,7 +131,7 @@ export interface EngagementAlertSink { send(alert: EngagementAlert): Promise<voi
 
 /** Store surface used by the send tick (pg in the worker, in-memory fake in tests). */
 export interface EngagementStore extends ActionHistory {
-  listDueActions(now: Date, limit?: number): Promise<EngagementActionRow[]>; // status planned, not_before <= now, backoff due
+  listDueActions(now: Date, limit?: number, platform?: EngagementPlatform): Promise<EngagementActionRow[]>; // status planned, not_before <= now, backoff due; unreadable threads last
   claimAction(id: string, now: Date): Promise<boolean>; // planned → sending, conditional
   markSent(id: string, platformActionId: string | null, now: Date): Promise<void>;
   markRetry(id: string, nextAttemptAt: Date, error: string, now: Date): Promise<void>; // sending → planned, attempts+1

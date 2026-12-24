@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { studioFonts, runEdl, makeCoverPoster } from "../edl-run.js";
-import { EDL_LIMITS, TEXT_COLORS, edlArgs, edlLoudnessArgs, escapeDrawtext, outputDuration, parseEdl, textLayout, wrapText, type Edl, type EdlText } from "../edl.js";
+import { EDL_LIMITS, EDL_TYPING, TEXT_COLORS, edlArgs, edlLoudnessArgs, escapeDrawtext, outputDuration, parseEdl, textLayout, typedBy, wrapText, type Edl, type EdlText } from "../edl.js";
 import { runChecked } from "../exec.js";
 import { FixError } from "../fix.js";
 import { probe, probeLocationTagKeys } from "../probe.js";
@@ -234,6 +234,36 @@ describe("EDL text v2", () => {
     const l = textLayout({ ...T, y: 0.5 });
     expect(g1({ y: 0.5 })).toContain(`y=${Math.round(0.5 * 1920 - l.lineH / 2)}:`);
     expect(g1({ font: undefined } as never)).toContain("fontfile=\\'/P\\'");
+  });
+});
+
+describe("typed text", () => {
+  const typed = (over: Partial<EdlText> = {}) => g1({ text: "leg day", startS: 0, endS: 3, font: "clean", y: 0.3, reveal: "type", ...over });
+  const steps = (g: string) => [...g.matchAll(/text=\\'([^']*?)\\':.*?x=(\d+):y=([^:]+):enable='gte\(t,([\d.]+)\)\*lt\(t,([\d.]+)\)'/g)].map((m) => ({ text: m[1], x: m[2], y: m[3], from: Number(m[4]), to: Number(m[5]) }));
+  it("parse keeps it, and knows no other way in", () => {
+    expect(ok(base({ texts: [{ ...T, reveal: "type" }] })).texts[0]!.reveal).toBe("type");
+    expect(bad(base({ texts: [{ ...T, reveal: "fly" }] }))).toMatch(/only way in/);
+  });
+  it("a letter at a time, one after the other without a gap, and the whole text stays to the end", () => {
+    const s = steps(typed());
+    expect(s.map((x) => x.text)).toEqual(["l", "le", "leg", "leg d", "leg da", "leg day"]);
+    expect(s[0]!.from).toBe(0);
+    for (let i = 1; i < s.length; i++) expect(s[i]!.from).toBe(s[i - 1]!.to);
+    expect(s.at(-1)!.to).toBe(3);
+    expect(typedBy({ text: "leg day", startS: 0, reveal: "type" })).toBeCloseTo(6 / EDL_TYPING.perS, 3);
+  });
+  it("nothing slides: every letter count starts at the same spot, on the same baseline", () => {
+    const s = steps(typed());
+    expect(new Set(s.map((x) => x.x)).size).toBe(1);
+    expect(new Set(s.map((x) => x.y)).size).toBe(1);
+    expect(s[0]!.y).toMatch(/-ascent$/);
+  });
+  it("the second line starts once the first is typed", () => {
+    const s = steps(typed({ text: "one\ntwo" }));
+    expect(s.map((x) => x.text)).toEqual(["o", "on", "one", "t", "tw", "two"]);
+    expect(s[2]!.to).toBe(3);
+    expect(s[3]!.from).toBeCloseTo(3 / EDL_TYPING.perS, 2);
+    expect(s[3]!.y).not.toBe(s[0]!.y);
   });
 });
 

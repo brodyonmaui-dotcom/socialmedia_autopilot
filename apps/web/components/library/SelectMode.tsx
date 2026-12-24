@@ -4,11 +4,13 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, useTransition, type ReactNode } from "react";
 import { addToCalendarForm, moveFolderForm } from "../../app/library/form-actions.js";
 import { markExampleAction, previewAddToCalendarAction, unmarkExampleAction } from "../../app/library/actions.js";
-import { archiveClipsAction, rawTakeAction, readyAgainAction, unarchiveClipsAction } from "../../app/library/clip-actions.js";
+import { archiveClipsAction, rawTakeAction, unarchiveClipsAction } from "../../app/library/clip-actions.js";
 import type { AddPlan } from "../../lib/library/add-to-calendar.js";
 import { APP_FOLDERS, calendarLockNote, FOLDER_HELP } from "../../lib/library/screen.js";
 import { EXAMPLE_PROMISE, EXAMPLE_TARGETS, markedNote, unmarkedNote } from "../../lib/styles/examples.js";
 import { PLATFORM_NAME } from "../../lib/platforms/view.js";
+import { NO_ANSWER } from "../../lib/review/view.js";
+import { undoRawTake } from "./ClipActions.js";
 import { SetTypeButton, TypeNote, type TypeApplied } from "./SetTypeButton.js";
 import { Button, Checkbox, cx, Dialog, Input, InlineNotice, Menu, Select } from "../ui/index.js";
 import { AskForm } from "../review/AskForm.js";
@@ -66,8 +68,9 @@ export function SelectShell({ children, folders, canMove, back, doneHref, exampl
     });
   const rawTake = () =>
     moveTicked(async () => {
+      const unsorted = new Set(root.current ? pickBoxes(root.current).filter((b) => b.dataset.unsorted).map((b) => b.value) : []);
       const r = await rawTakeAction(ids);
-      return r.ok ? { text: `Moved ${count(r.ids.length)} to Raw takes.`, undo: () => readyAgainAction(r.ids) } : { text: r.error };
+      return r.ok ? { text: `Moved ${count(r.ids.length)} to Raw takes.`, undo: () => undoRawTake(r.ids, r.ids.filter((id) => unsorted.has(id))) } : { text: r.error };
     });
 
   return (
@@ -121,7 +124,7 @@ export function SelectShell({ children, folders, canMove, back, doneHref, exampl
                 disabled={ids.length === 0 || unmarking}
                 onClick={() =>
                   unmark(async () => {
-                    const r = await unmarkExampleAction(ids);
+                    const r = await unmarkExampleAction(ids).catch(() => ({ ok: false as const, reason: NO_ANSWER }));
                     setExNote(r.ok ? unmarkedNote(r.unmarked) : r.reason);
                   })
                 }
@@ -250,7 +253,7 @@ function ExampleDialog({ open, onClose, ids, onDone }: { open: boolean; onClose:
           e.preventDefault();
           start(async () => {
             setError(null);
-            const r = await markExampleAction(ids, target);
+            const r = await markExampleAction(ids, target).catch(() => ({ ok: false as const, reason: NO_ANSWER }));
             if (r.ok) onDone(markedNote(r.marked, target));
             else setError(r.reason);
           });
@@ -294,7 +297,7 @@ function AddDialog({ open, onClose, ids, back }: { open: boolean; onClose: () =>
       return;
     }
     start(async () => {
-      const r = await previewAddToCalendarAction(ids, platforms);
+      const r = await previewAddToCalendarAction(ids, platforms).catch(() => ({ ok: false as const }));
       setError(!r.ok);
       setPlan(r.ok ? r.plan : null);
     });
