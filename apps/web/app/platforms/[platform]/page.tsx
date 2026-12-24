@@ -308,6 +308,11 @@ export default async function PlatformPage({ params, searchParams }: { params: P
             TikTok may be limiting your account. Run Account check in the TikTok app: {ACCOUNT_CHECK_PATH}.
           </InlineNotice>
         ) : null}
+        {d.hiddenPosts ? (
+          <InlineNotice tone="warn" className="mb-3 lg:mb-4">
+            {d.hiddenPosts === 1 ? "1 YouTube video from the last 60 days is" : `${d.hiddenPosts} YouTube videos from the last 60 days are`} set to private or unlisted, so nobody can find {d.hiddenPosts === 1 ? "it" : "them"}. If that&apos;s not what you want, set {d.hiddenPosts === 1 ? "it" : "them"} to Public in YouTube Studio.
+          </InlineNotice>
+        ) : null}
         <Tiles d={d} />
         <div className="mt-3 grid grid-cols-1 gap-3 lg:mt-4 lg:grid-cols-12 lg:gap-4">
           {platform === "instagram" ? <InstagramPosts tab={parsePostsTab(sp.posts)} upcoming={d.upcoming} now={now} today={d.today} timeZone={d.timeZone} className="lg:col-span-8" /> : <UpcomingCard d={d} className="lg:col-span-8" />}

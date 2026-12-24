@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { FetchLike } from "../sources.js";
 import { fetchInstagramAccount, parseInstagramMedia, parseInsights } from "../sources/instagram-account.js";
-import { fetchYouTubeAccount, parseIsoDuration, parseYouTubeChannel } from "../sources/youtube-account.js";
+import { fetchYouTubeAccount, youTubeVisibility, parseIsoDuration, parseYouTubeChannel } from "../sources/youtube-account.js";
 import { stripMentions } from "../sources/common.js";
 
 const fx = (name: string): unknown => JSON.parse(readFileSync(new URL(`./fixtures/account/${name}`, import.meta.url), "utf8"));
@@ -146,8 +146,16 @@ describe("youtube account source", () => {
       metrics: { views: 2410, likes: 131, comments: 12, shares: null, saves: null, reach: null, avgWatchS: null },
     });
     expect(r.posts[1]!.metrics?.likes).toBeNull();
-    expect(calls.find((u) => u.includes("/videos?"))).toContain("part=snippet,statistics,contentDetails&id=vidAAAAAAA2,vidAAAAAAA3");
+    expect(calls.find((u) => u.includes("/videos?"))).toContain("part=snippet,statistics,contentDetails,status&id=vidAAAAAAA2,vidAAAAAAA3");
     expect(calls.some((u) => /thumbnails|recordingDetails/.test(u))).toBe(false);
+  });
+
+  it("says who can see each video, so private and scheduled ones never count as posts that flopped", () => {
+    expect(youTubeVisibility({ privacyStatus: "public" })).toBe("public");
+    expect(youTubeVisibility({ privacyStatus: "private" })).toBe("private");
+    expect(youTubeVisibility({ privacyStatus: "private", publishAt: "2026-12-01T09:00:00Z" })).toBe("scheduled");
+    expect(youTubeVisibility({ privacyStatus: "unlisted" })).toBe("unlisted");
+    expect(youTubeVisibility(undefined)).toBeNull();
   });
 
   it("quotaExceeded ends the run cleanly", async () => {

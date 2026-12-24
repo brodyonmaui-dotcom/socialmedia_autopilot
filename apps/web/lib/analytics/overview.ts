@@ -294,7 +294,7 @@ export function buildOverview(data: AccountData, opts: OverviewOptions): Overvie
       return { date, instagram: v("instagram"), youtube: v("youtube"), tiktok: v("tiktok"), snapchat: v("snapchat") };
     }),
     topPosts: topPosts(cur),
-    findings: selectFindings(buildFindings(findingPosts, { timeZone: opts.timeZone })),
+    findings: selectFindings(buildFindings(findingPosts, { timeZone: opts.timeZone, now: opts.now })),
     findingsDays: FINDINGS_DAYS,
     platforms: ALL_PLATFORMS.map((p) => platformCard(p, data, range, gains, opts.timeZone)),
     hasData: data.posts.length > 0,

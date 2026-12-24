@@ -15,11 +15,15 @@ export const FINDING_MIN_N = 5;
 /** Ratios at or beyond these count as a real difference; in between the finding says "about the same". */
 export const FINDING_UP = 1.25;
 export const FINDING_DOWN = 0.8;
+/** A post this young hasn't had its views yet; it says nothing about what works. */
+export const FINDING_SETTLED_DAYS = 2;
+/** Below this many views a ratio is noise ("48×" was 144 views against 3): the numbers themselves are said, and they rank lower. */
+export const FINDING_FEW_VIEWS = 100;
 export const FINDINGS_MAX = 8;
 export const FINDINGS_INSUFFICIENT_MAX = 3;
 
 export type FindingDimension = "platform" | "pillar" | "hook" | "duration" | "hour";
-export type AccountPillar = "gym" | "trading" | "other";
+export type AccountPillar = "gym" | "trading" | "meal" | "other";
 
 export interface Finding {
   key: string;
@@ -50,19 +54,23 @@ const NAME: Record<Platform, string> = { instagram: "Instagram", youtube: "YouTu
 const GYM_RE = /(#?\b(gym|gymbro|workout|lift(s|ing)?|squats?|deadlifts?|bench|hypertrophy|deload|reps?|sets?|lats|biceps|triceps|glutes|cardio|bulk(ing)?|cut(ting)?|protein|pr)\b|\b(pull|push|leg|back|chest|arm|shoulder) day\b)/iu;
 const TRADING_RE = /(#?\b(trad(e|es|ed|ing|er)|daytrad\w*|p\/l|pnl|stocks?|options|futures|forex|crypto|charts?|candles?|liquidity|scalp(ing)?|breakout|entry|stop ?loss|nfa)\b|not financial advice|\b\d+:\d+\s?r\b)/iu;
 
+/** Food is what a meal video is about, also when the caption mentions lifting ("Full day of eating while balancing college and lifting"). */
+const MEAL_RE = /(#?\b(meals?|meal ?prep\w*|(day|days) of eating|what i eat|breakfast|lunch|dinner|oatmeal|recipes?|cooking|groceries)\b)/iu;
+
 export function classifyPillar(text: string | null | undefined): AccountPillar {
   const t = text ?? "";
   const gym = GYM_RE.test(t);
   const trading = TRADING_RE.test(t);
+  if (MEAL_RE.test(t) && !trading) return "meal";
   if (gym && !trading) return "gym";
   if (trading && !gym) return "trading";
   return "other";
 }
 
-/** The pillar a post counts under: the matched clip's pillar, else the caption rule. */
+/** The pillar a post counts under: the matched clip's pillar, else the caption rule. (Older clips were filed "gym" by guess, so a meal caption wins over that.) */
 export function pillarOf(p: Pick<AccountPostRecord, "pillar" | "caption" | "title">): string {
-  if (p.pillar) return p.pillar;
-  return classifyPillar([p.title, p.caption].filter(Boolean).join("\n"));
+  const byWords = classifyPillar([p.title, p.caption].filter(Boolean).join("\n"));
+  return p.pillar && !(p.pillar === "gym" && byWords === "meal") ? p.pillar : byWords;
 }
 
 export function accountEngagementRate(m: AccountMetrics | null): number | null {
@@ -108,6 +116,10 @@ export function groupLabel(dimension: FindingDimension, group: string): string {
   }
 }
 
+const few = (f: Pick<Finding, "medianViews" | "restMedianViews">) => Math.min(f.medianViews ?? 0, f.restMedianViews ?? 0) < FINDING_FEW_VIEWS;
+/** How far apart two medians are, with small numbers held back: 144 against 3 isn't 48 times as good. */
+const spread = (a: number | null, b: number | null) => ((a ?? 0) + FINDING_FEW_VIEWS) / ((b ?? 0) + FINDING_FEW_VIEWS);
+const whole = (n: number | null) => Math.round(n ?? 0).toLocaleString("en-US");
 const fmtRatio = (x: number) => `${x.toFixed(1)}×`;
 
 function sentence(f: Omit<Finding, "text">): string {
@@ -116,6 +128,7 @@ function sentence(f: Omit<Finding, "text">): string {
   const cap = (s: string) => (prefix ? s : s[0]!.toUpperCase() + s.slice(1));
   const vs = f.dimension === "platform" ? " of the other platforms" : "";
   if (f.status === "insufficient") return `${prefix}${cap(subject)}: not enough posts yet (n = ${f.n} vs ${f.restN}, need ${f.minN} each).`;
+  if (few(f)) return `${prefix}${cap(subject)}: the middle one got ${whole(f.medianViews)} ${whole(f.medianViews) === "1" ? "view" : "views"}, the others ${whole(f.restMedianViews)} (n = ${f.n} vs ${f.restN}).`;
   const r = f.viewsRatio!;
   const n = `(n = ${f.n} vs ${f.restN})`;
   if (f.direction === "same") return `${prefix}${cap(subject)} got about the same median views${vs} (${fmtRatio(r)}, n = ${f.n} vs ${f.restN}).`;
@@ -131,13 +144,14 @@ function compare(platform: Platform, dimension: FindingDimension, group: string,
   const me = median(ers(xs));
   const rme = median(ers(rest));
   const viewsRatio = mv !== null && rmv ? mv / rmv : null;
-  const direction = status !== "ok" || viewsRatio === null ? null : viewsRatio >= FINDING_UP ? "up" : viewsRatio <= FINDING_DOWN ? "down" : "same";
+  const apart = few({ medianViews: mv, restMedianViews: rmv }) ? spread(mv, rmv) : viewsRatio;
+  const direction = status !== "ok" || apart === null ? null : apart >= FINDING_UP ? "up" : apart <= FINDING_DOWN ? "down" : "same";
   const base: Omit<Finding, "text"> = {
     key: `${platform}:${dimension}:${group}`,
     platform,
     dimension,
     group,
-    status: status === "ok" && viewsRatio === null ? "insufficient" : status,
+    status,
     n: xs.length,
     restN: rest.length,
     minN: FINDING_MIN_N,
@@ -156,6 +170,8 @@ function compare(platform: Platform, dimension: FindingDimension, group: string,
 export interface FindingsOptions {
   /** The creator's zone (TZ_CREATOR) for posting-hour buckets. Never printed. */
   timeZone: string;
+  /** Posts younger than FINDING_SETTLED_DAYS at this moment are left out. */
+  now?: Date;
   /** Limit to one platform (the platform page); "by platform" is skipped then. */
   platform?: Platform;
 }
@@ -165,7 +181,8 @@ export interface FindingsOptions {
  * count. "other" pillar/hook and unknown duration are not groups of their own (they stay in the rest).
  */
 export function buildFindings(posts: AccountPostRecord[], opts: FindingsOptions): Finding[] {
-  const withViews = posts.filter((p) => p.metrics?.views != null && (!opts.platform || p.platform === opts.platform));
+  const settled = (opts.now ?? new Date()).getTime() - FINDING_SETTLED_DAYS * 86_400_000;
+  const withViews = posts.filter((p) => p.metrics?.views != null && Date.parse(p.publishedAt) <= settled && (!opts.platform || p.platform === opts.platform));
   const platforms = [...new Set(withViews.map((p) => p.platform))].sort();
   const out: Finding[] = [];
 
@@ -201,7 +218,7 @@ export function buildFindings(posts: AccountPostRecord[], opts: FindingsOptions)
  * so the UI can say "not enough posts yet".
  */
 export function selectFindings(findings: Finding[], max = FINDINGS_MAX): Finding[] {
-  const strength = (f: Finding) => Math.abs(Math.log(f.viewsRatio ?? 1));
+  const strength = (f: Finding) => Math.abs(Math.log(spread(f.medianViews, f.restMedianViews)));
   const ok = findings.filter((f) => f.status === "ok");
   const notable = ok.filter((f) => f.direction !== "same").sort((a, b) => strength(b) - strength(a) || b.n - a.n || a.key.localeCompare(b.key));
   const same = ok.filter((f) => f.direction === "same").sort((a, b) => b.n - a.n || a.key.localeCompare(b.key));

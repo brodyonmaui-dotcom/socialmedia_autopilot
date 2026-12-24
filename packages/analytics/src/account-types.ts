@@ -21,6 +21,7 @@ export const EMPTY_ACCOUNT_METRICS: AccountMetrics = { views: null, likes: null,
 export interface FetchedAccountPost {
   platformPostId: string;
   permalink: string;
+  /** Instagram: reels / feed. YouTube: who can see it (public / unlisted / private / scheduled). */
   kind: string | null;
   caption: string | null;
   title: string | null;

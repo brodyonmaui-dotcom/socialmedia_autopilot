@@ -36,16 +36,38 @@ describe("pillar keyword rule", () => {
     expect(classifyPillar("Welp, I was the liquidity today")).toBe("trading");
     expect(classifyPillar("Sunday reset, coffee and a walk")).toBe("other");
     expect(classifyPillar("Gym first, then trading the open")).toBe("other"); // both → unsure → other
+    expect(classifyPillar("Full day of eating while balancing college and lifting")).toBe("meal"); // food, though it says lifting
+    expect(classifyPillar("Weekly Meal Prep")).toBe("meal");
     expect(classifyPillar(null)).toBe("other");
     expect(classifyPillar("Shorts compilation")).toBe("other"); // "short" is not a trading word
   });
   it("matched posts keep their clip's pillar", () => {
     expect(pillarOf({ pillar: "meal", caption: "Leg day", title: null })).toBe("meal");
+    expect(pillarOf({ pillar: "gym", caption: "Another day of eating, two meal preps", title: null })).toBe("meal"); // filed "gym" by guess
     expect(pillarOf({ pillar: null, caption: "Leg day", title: null })).toBe("gym");
   });
 });
 
 describe("findings", () => {
+  it("few views: the numbers themselves, never '48×' (144 against 3 views isn't 48 times as good), and they rank lower", () => {
+    const posts = [...many(6, { platform: "youtube", durationS: 40, views: 144 }), ...many(8, { platform: "youtube", durationS: 90, views: 3 }), ...many(6, { durationS: 10, views: 2700 }), ...many(8, { durationS: 40, views: 900 })];
+    const fs = buildFindings(posts, { timeZone: TZ });
+    expect(fs.find((x) => x.key === "youtube:duration:30–60s")).toMatchObject({ status: "ok", direction: "up", text: "YouTube: 30–60 s clips: the middle one got 144 views, the others 3 (n = 6 vs 8)." });
+    expect(selectFindings(fs.filter((f) => f.dimension === "duration"))[0]!.key).toMatch(/^instagram:duration/);
+    expect(fs.find((x) => x.key === "youtube:duration:>60s")!.direction).toBe("down");
+  });
+
+  it("nobody watched the others at all: still said, with the 0", () => {
+    const posts = [...many(5, { platform: "youtube", durationS: 40, views: 200 }), ...many(5, { platform: "youtube", durationS: 90, views: 0 })];
+    expect(buildFindings(posts, { timeZone: TZ }).find((x) => x.key === "youtube:duration:30–60s")!.text).toBe("YouTube: 30–60 s clips: the middle one got 200 views, the others 0 (n = 5 vs 5).");
+  });
+
+  it("a post from today says nothing yet", () => {
+    const now = new Date("2026-11-10T12:00:00Z");
+    const posts = [...many(6, { durationS: 10, views: 360 }), ...many(8, { durationS: 40, views: 200 }), ...many(9, { durationS: 10, views: 0, publishedAt: "2026-11-10T08:00:00Z" })];
+    expect(buildFindings(posts, { timeZone: TZ, now }).find((x) => x.key === "instagram:duration:<15s")).toMatchObject({ n: 6, medianViews: 360 });
+  });
+
   it("duration: short clips vs the rest, with n and a plain sentence", () => {
     const posts = [...many(6, { durationS: 10, views: 360 }), ...many(8, { durationS: 40, views: 200 })];
     const f = buildFindings(posts, { timeZone: TZ }).find((x) => x.key === "instagram:duration:<15s")!;

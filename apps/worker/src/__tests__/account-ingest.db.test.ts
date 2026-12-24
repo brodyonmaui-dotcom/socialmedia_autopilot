@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import pg from "pg";
-import { fetchInstagramAccount, fetchYouTubeAccount, loadAccountPosts, type FetchLike } from "@autopilot/analytics";
+import { countHiddenPosts, fetchInstagramAccount, fetchYouTubeAccount, loadAccountPosts, type FetchLike } from "@autopilot/analytics";
 import { runAccountIngestOnce, type AccountPlatform } from "../jobs/account-ingest.js";
 import type { AccountFetcher } from "@autopilot/analytics";
 
@@ -92,6 +92,17 @@ describe.skipIf(!url)("account ingest (db)", () => {
       { platform: "instagram", d: "2026-11-16", followers: "142", total_views: null, posts_count: 61 },
       { platform: "youtube", d: "2026-11-16", followers: "312", total_views: "48210", posts_count: 57 },
     ]);
+  });
+
+  it("a YouTube video nobody can see isn't a post: no 0-view flops in what Claude learns, and the app can say how many there are", async () => {
+    const since = new Date("2026-09-01T00:00:00Z");
+    const seen = async () => (await loadAccountPosts(client, { since })).filter((p) => p.platform === "youtube").length;
+    const before = await seen();
+    for (const kind of ["private", "unlisted", "scheduled", "public"])
+      await client.query(`insert into account_posts (platform, platform_post_id, permalink, kind, title, published_at) values ('youtube', $1, 'https://www.youtube.com/watch?v=x', $2, 'Seen or not', '2026-11-12T12:00:00Z')`, [`vis-${kind}`, kind]);
+    expect(await seen()).toBe(before + 1);
+    expect(await countHiddenPosts(client, { since })).toBe(2);
+    await client.query("delete from account_posts where platform_post_id like 'vis-%'");
   });
 
   it("running twice inserts no duplicates and skips the account call once today's row exists", async () => {

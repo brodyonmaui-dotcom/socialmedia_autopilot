@@ -7,7 +7,7 @@ import { ACCOUNT_LOOKBACK_DAYS } from "./instagram-account.js";
 /**
  * YouTube account analytics (Data API v3, read-only GETs, OAuth Bearer from the worker's token refresh).
  * Path per docs/research.md (2026-11-14): channels?mine=true → contentDetails.relatedPlaylists.uploads →
- * playlistItems (contentDetails.videoId / videoPublishedAt) → videos?part=snippet,statistics,contentDetails.
+ * playlistItems (contentDetails.videoId / videoPublishedAt) → videos?part=snippet,statistics,contentDetails,status.
  * statistics counts are strings (probe 2026-11-14). Never requests thumbnails or recordingDetails (location).
  *
  * Quota (list = 1 unit, research.md): 1 (channels) + 1 per playlist page of 50 + 1 per videos page of 50.
@@ -58,6 +58,15 @@ export function parseYouTubeChannel(body: unknown): { uploads: string | null; ac
   };
 }
 
+/** What `kind` holds for a YouTube post: who can see it. Only "public" ones count as posts (see NOT_PUBLIC_SQL). */
+export type YouTubeVisibility = "public" | "unlisted" | "private" | "scheduled";
+export function youTubeVisibility(status: unknown): YouTubeVisibility | null {
+  if (!isObj(status)) return null;
+  const v = status.privacyStatus;
+  if (v === "private") return isoOrNull(status.publishAt) ? "scheduled" : "private";
+  return v === "public" || v === "unlisted" ? v : null;
+}
+
 /** A videos.list item → post. `publishedAt` override = the playlist item's videoPublishedAt (go-public time). */
 export function parseYouTubeVideo(item: unknown, publishedAtOverride?: string | null): FetchedAccountPost | null {
   if (!isObj(item) || typeof item.id !== "string" || !/^[\w-]{6,20}$/.test(item.id)) return null;
@@ -69,7 +78,7 @@ export function parseYouTubeVideo(item: unknown, publishedAtOverride?: string | 
   return {
     platformPostId: item.id,
     permalink: `https://www.youtube.com/watch?v=${item.id}`,
-    kind: null,
+    kind: youTubeVisibility(item.status),
     title: cleanText(sn.title, 200),
     caption: cleanText(sn.description, 2200),
     publishedAt,
@@ -80,7 +89,7 @@ export function parseYouTubeVideo(item: unknown, publishedAtOverride?: string | 
 
 /**
  * Reads channel totals + uploads within `lookbackDays`. Playlist items without `videoPublishedAt` (not
- * public yet: private/scheduled) are skipped. Paging stops when a page is entirely older than the cutoff
+ * public yet) are skipped; some private and scheduled uploads carry one all the same, so each video's status is read too. Paging stops when a page is entirely older than the cutoff
  * (newest-first ordering is assumed, not verified), on the last page, or at the request cap.
  */
 export async function fetchYouTubeAccount(cfg: YouTubeAccountConfig, opts: { now: Date; includeAccount: boolean }): Promise<AccountFetchResult> {
@@ -118,7 +127,7 @@ export async function fetchYouTubeAccount(cfg: YouTubeAccountConfig, opts: { now
 
     for (let i = 0; i < ids.length; i += PAGE_SIZE) {
       const chunk = ids.slice(i, i + PAGE_SIZE);
-      const r = await http.get(`${base}/videos?part=snippet,statistics,contentDetails&id=${chunk.map((c) => c.id).join(",")}&maxResults=${PAGE_SIZE}`);
+      const r = await http.get(`${base}/videos?part=snippet,statistics,contentDetails,status&id=${chunk.map((c) => c.id).join(",")}&maxResults=${PAGE_SIZE}`);
       check(r.status, r.body);
       const items = isObj(r.body) && Array.isArray(r.body.items) ? r.body.items : [];
       for (const c of chunk) {

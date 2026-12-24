@@ -96,7 +96,7 @@ describe("overview builder", () => {
   });
 
   it("findings cover 60 days of posts, and return 'insufficient' with n when there are too few", () => {
-    const posts = Array.from({ length: 3 }, () => post({ durationS: 10 }));
+    const posts = Array.from({ length: 3 }, () => post({ durationS: 10, publishedAt: "2026-11-10T18:00:00Z" }));
     const o = buildOverview({ posts, snapshots: [], daily: [] }, { days: 7, timeZone: TZ, now: NOW });
     expect(o.findingsDays).toBe(60);
     expect(o.findings.length).toBeGreaterThan(0);

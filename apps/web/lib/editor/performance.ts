@@ -1,5 +1,5 @@
 /** What worked on the creator's own accounts, short enough for an editing session to read every time. Own posts only. */
-import { accountEngagementRate, buildFindings, hookText, loadAccountPosts, median, selectFindings, type AccountPostRecord } from "@autopilot/analytics";
+import { accountEngagementRate, buildFindings, FINDING_SETTLED_DAYS, hookText, loadAccountPosts, median, selectFindings, type AccountPostRecord } from "@autopilot/analytics";
 import type { Queryable } from "../uploads/data.js";
 
 export const PERFORMANCE_DAYS = 180;
@@ -35,11 +35,13 @@ const r1 = (n: number) => Math.round(n * 10) / 10;
 export type SkipRates = ReadonlyMap<string, number>;
 const skipped = (p: AccountPostRecord, skips: SkipRates) => (p.batchItemId ? (skips.get(p.batchItemId) ?? null) : null);
 
-export function performanceView(posts: AccountPostRecord[], opts: { days: number; timeZone?: string; skips?: SkipRates }): PerformanceView {
+export function performanceView(posts: AccountPostRecord[], opts: { days: number; timeZone?: string; skips?: SkipRates; now?: Date }): PerformanceView {
   const seen = posts.filter((p) => p.metrics?.views != null);
+  const settled = (opts.now ?? new Date()).getTime() - FINDING_SETTLED_DAYS * 86_400_000;
   const platforms = [...new Set(seen.map((p) => p.platform))].sort().map((platform) => {
     const mine = seen.filter((p) => p.platform === platform);
-    const mid = median(mine.map((p) => p.metrics!.views!)) ?? 0;
+    const done = mine.filter((p) => Date.parse(p.publishedAt) <= settled);
+    const mid = median((done.length ? done : mine).map((p) => p.metrics!.views!)) ?? 0;
     const best = [...mine]
       .sort((a, b) => b.metrics!.views! - a.metrics!.views!)
       .slice(0, BEST)
@@ -61,7 +63,7 @@ export function performanceView(posts: AccountPostRecord[], opts: { days: number
       });
     return { platform, posts: mine.length, medianViews: Math.round(mid), best };
   });
-  const findings = selectFindings(buildFindings(posts, { timeZone: opts.timeZone ?? "UTC" }), FINDINGS)
+  const findings = selectFindings(buildFindings(posts, { timeZone: opts.timeZone ?? "UTC", now: opts.now }), FINDINGS)
     .filter((f) => f.status === "ok")
     .map((f) => f.text);
   return { days: opts.days, platforms, findings };
@@ -74,7 +76,7 @@ export async function loadPerformance(db: Queryable, opts: { timeZone?: string; 
     ? await db.query(`select distinct on (batch_item_id) batch_item_id, metrics->>'skipRate' as skip from post_metrics where batch_item_id = any($1::uuid[]) and jsonb_typeof(metrics->'skipRate') = 'number' order by batch_item_id, captured_at desc`, [items])
     : { rows: [] };
   const skips = new Map((rows as Array<{ batch_item_id: string; skip: string }>).map((r) => [r.batch_item_id, Math.round(Number(r.skip))]));
-  return { view: performanceView(posts, { days: PERFORMANCE_DAYS, timeZone: opts.timeZone, skips }), posts, skips };
+  return { view: performanceView(posts, { days: PERFORMANCE_DAYS, timeZone: opts.timeZone, skips, now: opts.now }), posts, skips };
 }
 
 export interface VideoResult {
