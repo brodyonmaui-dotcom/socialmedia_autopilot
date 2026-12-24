@@ -45,7 +45,13 @@ export interface EdlText {
   align?: "left" | "center" | "right";
   /** Font id (F32). Missing = classic. */
   font?: FontId;
+  /** "type" = typed letter by letter from startS (EDL_TYPING), like a typewriter. Missing = there at once. */
+  reveal?: "type";
 }
+/** Letters per second of a typed text: quick enough to be done well before the shot is over. */
+export const EDL_TYPING = { perS: 16 } as const;
+/** When a typed text is all there (startS for one that isn't typed). */
+export const typedBy = (t: Pick<EdlText, "text" | "startS" | "reveal">): number => (t.reveal === "type" ? Math.round((t.startS + [...t.text.replace(/\s/g, "")].length / EDL_TYPING.perS) * 1000) / 1000 : t.startS);
 /**
  * Average glyph width of each font relative to classic (Poppins = 1), so the shared wrap/shrink rules keep the
  * browser preview close to the render. Rough on purpose: the preview and ffmpeg shape text on their own.
@@ -258,6 +264,10 @@ export function parseEdl(raw: unknown): { ok: true; edl: Edl } | { ok: false; er
     if (t.align != null) {
       if (!(EDL_TEXT_ALIGNS as readonly unknown[]).includes(t.align)) return no(`Text ${n}: pick left, center or right.`);
       out.align = t.align as EdlText["align"];
+    }
+    if (t.reveal != null) {
+      if (t.reveal !== "type") return no(`Text ${n}: "type" is the only way in.`);
+      out.reveal = "type";
     }
     texts.push(out);
   }
@@ -497,6 +507,28 @@ export function textLayout(t: EdlText): TextLayout {
   };
 }
 
+/**
+ * A typed text: one drawtext per letter count, each up until the next letter comes. Every line starts where it will
+ * stand when it's finished, so nothing slides while it's typed; a line's letters share one baseline (`ascent`).
+ */
+function typed(t: EdlText, L: TextLayout, draw: (part: string, line: number, x: number, enable: string) => string): string[] {
+  const out: string[] = [];
+  let n = 0;
+  L.lines.forEach((line, k) => {
+    const wide = textWidth(L.font, line, L.px);
+    const at = L.x * EDL_LIMITS.width - (L.align === "center" ? wide / 2 : L.align === "right" ? wide : 0);
+    const x = Math.round(Math.max(0, Math.min(EDL_LIMITS.width - wide, at)));
+    const chars = [...line];
+    const steps = chars.flatMap((c, i) => (c === " " ? [] : [i + 1]));
+    steps.forEach((upTo, i) => {
+      const from = r3(t.startS + n++ / EDL_TYPING.perS);
+      const to = i === steps.length - 1 ? t.endS : Math.min(t.endS, r3(t.startS + n / EDL_TYPING.perS));
+      if (from < to) out.push(draw(chars.slice(0, upTo).join(""), k, x, `enable='gte(t,${f(from)})*lt(t,${f(to)})'`));
+    });
+  });
+  return out;
+}
+
 /** One drawtext per wrapped line, positioned from `textLayout`. */
 function drawtexts(t: EdlText, fontPath: string): string[] {
   const W = EDL_LIMITS.width;
@@ -514,10 +546,11 @@ function drawtexts(t: EdlText, fontPath: string): string[] {
         : L.bg === "outline"
           ? `borderw=${Math.max(2, Math.round(L.px * 0.07))}:bordercolor=${L.color.toUpperCase() === "#000000" ? "white" : "black"}`
           : "";
-  const when = `enable='between(t,${f(t.startS)},${f(t.endS)})'`;
-  const one = (line: string, k: number, extra: string, color: string) =>
+  const always = `enable='between(t,${f(t.startS)},${f(t.endS)})'`;
+  const one = (line: string, k: number, extra: string, color: string, x = `'max(0,min(w-text_w,${xe}))'`, y = String(Math.round(top + k * L.lineH)), when = always) =>
     `drawtext=fontfile=${escapeDrawtext(fontPath)}:expansion=none:text=${escapeDrawtext(line)}` +
-    `:fontcolor=${color}:fontsize=${L.px}:${extra ? `${extra}:` : ""}x='max(0,min(w-text_w,${xe}))':y=${Math.round(top + k * L.lineH)}:${when}`;
+    `:fontcolor=${color}:fontsize=${L.px}:${extra ? `${extra}:` : ""}x=${x}:y=${y}:${when}`;
+  if (t.reveal === "type") return typed(t, L, (part, k, x, when) => one(part, k, look, L.color, String(x), `${Math.round(top + k * L.lineH + L.px)}-ascent`, when));
   // neon: a soft glow pass first (wide border + shadow in the text colour at low alpha), then the text on top.
   const glow =
     L.font === "neon"
@@ -529,6 +562,14 @@ function drawtexts(t: EdlText, fontPath: string): string[] {
 /** Advance widths of Poppins Bold (the classic font), thousandths of the size, for characters 32 to 126. */
 // prettier-ignore
 const POPPINS_BOLD = [212,392,411,904,658,870,798,221,477,477,534,628,287,580,282,453,652,376,571,605,677,650,637,535,648,615,284,347,551,696,541,538,1080,737,659,762,727,541,547,762,731,295,578,697,477,918,752,786,624,788,652,615,591,705,730,1052,715,671,596,510,802,510,709,780,291,679,679,605,679,616,360,679,674,295,294,618,295,1059,674,637,679,679,428,558,406,674,626,866,588,632,496,499,291,499,636];
+/** Advance widths of Inter SemiBold (the clean font), same scale. */
+// prettier-ignore
+const INTER_SEMIBOLD = [232,256,466,623,642,928,641,279,332,332,519,652,254,445,254,357,643,390,594,618,649,597,614,547,612,614,254,259,652,652,652,551,997,701,646,728,703,600,576,737,722,256,559,676,553,891,729,752,629,753,646,642,634,711,697,990,689,683,633,332,357,332,460,468,293,548,595,553,595,562,358,596,582,239,239,543,239,876,581,579,595,595,365,515,350,582,550,806,536,551,521,429,336,429,652];
+/** About how wide a line is drawn (exact for the two fonts Claude uses, close enough to center the others). */
+const textWidth = (font: FontId, text: string, px: number) => {
+  const table = font === "clean" ? INTER_SEMIBOLD : POPPINS_BOLD;
+  return ([...text].reduce((n, ch) => n + (table[ch.codePointAt(0)! - 32] ?? 640), 0) * px * (font === "clean" ? 1 : EDL_FONT_WIDTH[font])) / 1000;
+};
 const captionWidth = (text: string, px: number) => ([...text].reduce((n, ch) => n + (POPPINS_BOLD[ch.codePointAt(0)! - 32] ?? 640), 0) * px) / 1000;
 
 export interface CaptionLine {

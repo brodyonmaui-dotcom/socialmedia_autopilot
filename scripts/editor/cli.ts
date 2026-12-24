@@ -67,7 +67,7 @@ export interface Plan {
   gamma?: Record<string, number>;
   /** Gym videos get the look he likes by themselves (gymLook); this moves it one step. A `gamma` or a `grade` by hand turns it off. */
   light?: LightWish;
-  /** Gym videos with a song: how much of the sound is the gym, 0.25 to 0.4 (GYM_SOUND). `render` works out the volumes. */
+  /** Gym videos with a song: how much of the sound is the gym, 0.25 to 0.4, from 0.05 when he asks for a quiet gym (GYM_SOUND). `render` works out the volumes. */
   gymShare?: number;
   /** Wide footage: where the speaker is, 0 (left) to 1 (right). One number, or one per cut (null = the middle). */
   focus?: number | Array<number | null>;
@@ -260,7 +260,8 @@ async function localReport(plan: Plan, edl: Edl) {
   for (const id of new Set([...edl.clips, ...(edl.covers ?? [])].map((c) => c.mediaId))) durations.set(id, (await openClip(id)).info.durationS);
   const r = checkCloudEdit({ template: plan.template, videoType: plan.videoType, edl }, durations, { asked: !!(plan.redoId || plan.askId) });
   if (Array.isArray(plan.focus) && plan.focus.length !== edl.clips.length) r.errors.push(`focus needs one value per cut: ${edl.clips.length}, not ${plan.focus.length}.`);
-  if (plan.gymShare != null && !(plan.gymShare >= GYM_SOUND.min && plan.gymShare <= GYM_SOUND.max)) r.errors.push(`gymShare goes from ${GYM_SOUND.min} to ${GYM_SOUND.max}.`);
+  const quiet = plan.redoId || plan.askId ? GYM_SOUND.askedMin : GYM_SOUND.min;
+  if (plan.gymShare != null && !(plan.gymShare >= quiet && plan.gymShare <= GYM_SOUND.max)) r.errors.push(`gymShare goes from ${quiet} to ${GYM_SOUND.max}.`);
   if (edl.captions && plan.captionsFor !== cutsOf(edl)) r.errors.push("The cuts changed after the captions were made. Run: editor captions <plan>.");
   const tags = hashtagProblem(plan.caption ?? "");
   if (tags) r.errors.push(`Caption: ${tags}.`);
