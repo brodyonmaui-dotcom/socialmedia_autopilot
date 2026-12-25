@@ -17,6 +17,7 @@ export const isUuid = (s: unknown): s is string => typeof s === "string" && UUID
 const HIDDEN = `(
   exists (select 1 from media_fixes hf where hf.fixed_media_id = m.id and hf.status in ('queued','running','done','discarded','failed'))
   or exists (select 1 from media_fixes hk where hk.media_id = m.id and hk.status = 'kept')
+  or (m.lifecycle = 'archived' and m.r2_key is null and ${NOT_EXAMPLE_SQL("m")})
 )`;
 
 // ---------- Library ----------

@@ -61,7 +61,9 @@ export async function checkUploads(db: Queryable, files: Array<{ name: string; s
       `select distinct on (u.original_name, u.size_bytes) u.original_name, u.size_bytes::text as size, u.media_id
          from uploads u
          join unnest($1::text[], $2::bigint[]) as q(name, size) on q.name = u.original_name and q.size = u.size_bytes
+         left join media m on m.id = u.media_id
         where u.status in ('done','duplicate')
+          and (m.id is null or m.lifecycle <> 'archived' or m.r2_key is not null)
         order by u.original_name, u.size_bytes, u.finished_at desc nulls last`,
       [valid.map((f) => f.base), valid.map((f) => f.size)],
     );

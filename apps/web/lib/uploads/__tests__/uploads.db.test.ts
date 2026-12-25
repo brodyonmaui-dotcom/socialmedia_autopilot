@@ -160,6 +160,9 @@ describe.skipIf(!url)("uploads data layer + routes (db, fake storage)", () => {
       { name: `failed-${run}.mp4`, size: 333, already: false },
       { name: `new-${run}.mp4`, size: 1, already: false },
     ]);
+    // Archived and its video removed from the app: it can go up again.
+    await db.query("update media set lifecycle = 'archived', r2_key = null where id = $1", [m]);
+    expect(await checkUploads(db, [{ name: `done-${run}.mp4`, size: 111 }])).toEqual([{ name: `done-${run}.mp4`, size: 111, already: false }]);
     await expect(checkUploads(db, Array.from({ length: 201 }, () => ({ name: "a.mp4", size: 1 })))).rejects.toThrow(/200/);
   });
 

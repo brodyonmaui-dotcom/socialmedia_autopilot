@@ -35,7 +35,7 @@ export function isClipLockedError(err: unknown): boolean {
 export const CLIP_LOCKED_MESSAGE = "That clip is already posted, archived, a raw take or a style example, so it can't go on the calendar.";
 
 /** Pending / went-out facts per clip, from its calendar items (same predicates as media_lifecycle_sync). */
-export const CLIP_FACTS_SQL = `select m.id, m.role, m.lifecycle,
+export const CLIP_FACTS_SQL = `select m.id, m.role, m.lifecycle, (m.lifecycle = 'archived' and m.r2_key is null and ${NOT_EXAMPLE_SQL("m")}) as removed,
        exists (select 1 from batch_items bi where bi.media_id = m.id and bi.status in ('draft','approved','queued','publishing','unknown','failed')) as pending,
        exists (select 1 from batch_items bi where bi.media_id = m.id and (bi.status = 'published' or (bi.status = 'rejected' and
          (select e.detail->>'reason' from batch_item_events e where e.batch_item_id = bi.id and e.kind = 'reject' order by e.at desc, e.id desc limit 1) = 'already-posted'))) as went_out
@@ -48,7 +48,7 @@ export async function loadClipFacts(db: Queryable, mediaIds: readonly string[]):
   for (const r of rows as Array<Record<string, unknown>>) {
     const role = isMediaRole(r.role) ? r.role : "final";
     const lifecycle = isLifecycle(r.lifecycle) ? r.lifecycle : "new";
-    out.set(String(r.id), { role, lifecycle, pending: r.pending === true, wentOut: r.went_out === true });
+    out.set(String(r.id), { role, lifecycle, pending: r.pending === true, wentOut: r.went_out === true, ...(r.removed === true ? { removed: true } : {}) });
   }
   return out;
 }
@@ -78,7 +78,7 @@ export async function applyCreatorLifecycle(db: Queryable, mediaIds: readonly st
     }
     if (r.changed) {
       const upd = await db.query(
-        `update media set lifecycle = $2, lifecycle_at = $4, updated_at = $4 where id = $1 and lifecycle = $3
+        `update media set lifecycle = $2, lifecycle_at = $4, updated_at = $4 where id = $1 and lifecycle = $3 and ($3 <> 'archived' or r2_key is not null or example_for is not null)
             and not exists (select 1 from batch_items bi where bi.media_id = media.id and bi.status in ('draft','approved','queued','publishing','unknown','failed'))
           returning id`,
         [mediaId, r.lifecycle, f.lifecycle, now.toISOString()],

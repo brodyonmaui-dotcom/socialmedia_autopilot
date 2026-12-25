@@ -12,8 +12,20 @@ Every clip in the library now knows two things the app used to guess:
 | `ready` | You said it's good to post (shows in **Ready to post**) | you: Approve, or File away → Ready to post |
 | `scheduled` | It has a post on the calendar that isn't finished (draft, approved, queued, publishing, failed, unknown) | the calendar |
 | `posted` | Its posts went out and nothing is pending (or you filed it as **Posted already**) | the outbox; an "Already posted on …" reject; you |
-| `archived` | Kept, out of the way | you: File away → Archive |
+| `archived` | Out of the way; its file leaves storage after 7 days (see below) | you: File away → Archive |
 | `used` | A raw take whose edit was posted (the cloud editor may still cut talking shorts from its unused parts) | the outbox |
+
+## Archived videos leave storage
+
+Code: `packages/media/src/archive-clean.ts`, worker job `archive-clean` (daily), button on Library → Archived.
+
+- **Remove them now** (after its own question) deletes the files of every archived video. That tap is also the standing yes:
+  from then on the worker does the same 7 days after something is archived. Before the first tap nothing is ever deleted.
+  Off again: `update settings set value = 'false' where key = 'library_auto_remove';`
+- Only the file goes. The row stays with `r2_key` null (hash, fingerprint, poster, numbers), hidden in the Library, so repeats
+  are still recognised. It can't be brought back; uploading the same file again gives the same clip its file back.
+- **Never removed:** style examples, clips with a pending post, clips on Claude's list, and the footage of an edit that is
+  being made, in Review, ready or scheduled.
 
 ## The rules (enforced by the database, not just the pages)
 - **Nothing can put a posted, used or archived clip, or a raw take, on the calendar.** A trigger on `batch_items` refuses it for every path (add to calendar, Ready to post, the weekly jobs, skills, scripts, a hand-written SQL insert). The app shows "already posted, archived or a raw take" instead.

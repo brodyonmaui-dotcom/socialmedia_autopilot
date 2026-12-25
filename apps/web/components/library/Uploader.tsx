@@ -14,10 +14,14 @@ import {
   doneNote,
   folderLabel,
   formatBytes,
+  isApplePhone,
   KEEP_OPEN_HINT,
   MAX_FILES,
   needsPolling,
   overallProgress,
+  PICK_GAVE_UP,
+  PICK_GAVE_UP_AFTER_S,
+  pickingText,
   parseSavedChoices,
   progressOf,
   PROXY_NOTICE,
@@ -26,15 +30,18 @@ import {
   runPool,
   sameFile,
   serializeChoices,
+  speedText,
   splitParts,
   startState,
   statusLabel,
   uploadClipHref,
+  UploadRate,
   withRetry,
   type PickedFile,
   type RowStatus,
   type UploadChoices,
 } from "../../lib/library/upload-queue.js";
+import { clearOldSmall, dropSmall, sentSize, shrinkFile, type Shrunk } from "../../lib/library/shrink/client.js";
 import { Button, ButtonLink, Checkbox, Chip, cx, Icon, InlineNotice, Thumb } from "../ui/index.js";
 import { ProgressBar } from "../ui/ProgressBar.js";
 import { NewVideoPanel } from "./NewVideoPanel.js";
@@ -43,7 +50,10 @@ interface Row {
   key: string;
   file: File;
   name: string;
+  /** What goes up: the file's own size, or the smaller copy's once there is one. */
   size: number;
+  /** The original's size, when a smaller copy goes up. */
+  fullSize?: number;
   relPath: string;
   folder: string | null;
   status: RowStatus;
@@ -69,6 +79,8 @@ interface Row {
 }
 
 const POLL_MS = 5000;
+/** Longest wait for the server to open an upload. */
+const START_MS = 30_000;
 let seq = 0;
 
 /** Files from a drop, folders walked (webkitGetAsEntry), each with its path under the dropped folder. */
@@ -127,6 +139,15 @@ export function Uploader({ brokenOff = [] }: { brokenOff?: ReadonlyArray<{ name:
   /** How often a paused file was tried again by itself. */
   const autoTried = useRef(new Map<string, number>());
   const resuming = useRef(false);
+  const rate = useRef(new UploadRate());
+  /** Smaller copies in the making or made, by row; the next one is made while this one goes up. */
+  const small = useRef(new Map<string, { work: Promise<Shrunk | null>; stop: AbortController }>());
+  /** One at a time: the phone has one video chip. */
+  const chip = useRef<Promise<unknown>>(Promise.resolve());
+  /** The phone's picker is open, or still getting the videos ready. */
+  const [picking, setPicking] = useState<{ since: number; now: number } | null>(null);
+  const pickingRef = useRef(picking);
+  pickingRef.current = picking;
 
   // Remember the last type and role on this device.
   useEffect(() => {
@@ -143,6 +164,31 @@ export function Uploader({ brokenOff = [] }: { brokenOff?: ReadonlyArray<{ name:
     } catch {
       /* storage blocked */
     }
+  };
+
+  useEffect(() => void clearOldSmall().catch(() => {}), []);
+
+  // The phone's picker: count along while it's open, and say so when it hands over nothing after a long wait.
+  const waitingForPhone = picking !== null;
+  useEffect(() => {
+    if (!waitingForPhone) return;
+    const t = setInterval(() => setPicking((p) => p && { ...p, now: Date.now() }), 1000);
+    return () => clearInterval(t);
+  }, [waitingForPhone]);
+  useEffect(() => {
+    const input = fileInput.current;
+    const onCancel = () => {
+      const p = pickingRef.current;
+      setPicking(null);
+      if (p && Date.now() - p.since > PICK_GAVE_UP_AFTER_S * 1000) setMessage(PICK_GAVE_UP);
+    };
+    input?.addEventListener("cancel", onCancel);
+    return () => input?.removeEventListener("cancel", onCancel);
+  }, []);
+  const chooseFiles = () => {
+    setMessage(null);
+    if (isApplePhone(navigator)) setPicking({ since: Date.now(), now: Date.now() });
+    fileInput.current?.click();
   };
 
   const patch = useCallback((key: string, p: Partial<Row>) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...p } : r))), []);
@@ -166,11 +212,11 @@ export function Uploader({ brokenOff = [] }: { brokenOff?: ReadonlyArray<{ name:
     if (fresh.length === 0) return;
     setRows((rs) => [...rs, ...fresh]);
     try {
-      const res = await checkUploadsAction(fresh.map((r) => ({ name: r.name, size: r.size })));
+      const res = await checkUploadsAction(fresh.map((r) => ({ name: r.name, size: sentSize(r) })));
       setRows((rs) =>
         rs.map((r) => {
           if (!fresh.some((f) => f.key === r.key)) return r;
-          const found = res.find((x) => x.already && sameFile(x, r));
+          const found = res.find((x) => x.already && sameFile(x, { name: r.name, size: sentSize(r) }));
           return found ? { ...r, status: "already", selected: false, mediaId: found.mediaId } : { ...r, status: "waiting" };
         }),
       );
@@ -183,6 +229,7 @@ export function Uploader({ brokenOff = [] }: { brokenOff?: ReadonlyArray<{ name:
   const onPick = (e: React.ChangeEvent<HTMLInputElement>) => {
     const list = Array.from(e.target.files ?? []);
     e.target.value = "";
+    setPicking(null);
     void add(list.map((file) => ({ file, relPath: (file as File & { webkitRelativePath?: string }).webkitRelativePath ?? "" })));
   };
 
@@ -225,18 +272,22 @@ export function Uploader({ brokenOff = [] }: { brokenOff?: ReadonlyArray<{ name:
    * Direct to R2: sends the missing parts and completes. A dropped connection or a locked screen does NOT abort:
    * the row becomes "Paused" and Resume asks R2 what it already holds. Cancel (and only Cancel) aborts.
    */
-  const finishDirect = async (row: Row, uploadId: string, partSize: number, resume: boolean): Promise<"ok" | "paused" | "refused" | "failed" | "cancelled"> => {
+  const finishDirect = async (row: Row, file: File, uploadId: string, partSize: number, resume: boolean): Promise<"ok" | "paused" | "refused" | "failed" | "cancelled"> => {
     for (let again = resume; ; again = true) {
       patch(row.key, { status: "uploading", error: undefined });
       try {
-        await sendDirect(browserDirectDeps(row.file, { shouldStop: () => stoppedRef.current || pausedRef.current, track: xhrs.current }), {
+        await sendDirect(browserDirectDeps(file, { shouldStop: () => stoppedRef.current || pausedRef.current, track: xhrs.current }), {
           uploadId,
-          size: row.size,
+          size: file.size,
           partSize,
           resume: again,
           session: directSession.current,
-          onProgress: (f) => patch(row.key, { progress: f }),
+          onProgress: (f) => {
+            rate.current.add(row.key, f * file.size, Date.now());
+            patch(row.key, { progress: f });
+          },
         });
+        forget(row);
         autoTried.current.delete(row.key);
         patch(row.key, { status: "processing", progress: 1 });
         return "ok";
@@ -270,17 +321,48 @@ export function Uploader({ brokenOff = [] }: { brokenOff?: ReadonlyArray<{ name:
     }
   };
 
+  /** The smaller copy of a row's video, made once; null = the original goes. Several can be asked for, one is made at a time. */
+  const smallerOf = (row: Row): Promise<Shrunk | null> => {
+    const known = small.current.get(row.key);
+    if (known) return known.work;
+    const stop = new AbortController();
+    const make = async () => {
+      if (stop.signal.aborted) return null;
+      return shrinkFile(row.file, {
+        role: row.exampleFor ? "raw" : (row.role ?? "final"),
+        signal: stop.signal,
+        uploadBps: () => rate.current.bps(Date.now()),
+        onProgress: (f) => setRows((rs) => rs.map((r) => (r.key === row.key && (r.status === "waiting" || r.status === "shrinking") ? { ...r, status: "shrinking", progress: f } : r))),
+      });
+    };
+    const work = chip.current.then(make, make).catch(() => null);
+    chip.current = work;
+    small.current.set(row.key, { work, stop });
+    void work.then((s) => setRows((rs) => rs.map((r) => (r.key !== row.key ? r : { ...r, ...(r.status === "shrinking" ? { status: "waiting" as const, progress: 0 } : {}), ...(s ? { size: s.file.size, fullSize: row.file.size } : {}) }))));
+    return work;
+  };
+  /** It's in storage: the phone's copy can go. */
+  const forget = (row: Row) => {
+    if (small.current.delete(row.key)) void dropSmall(row.file).catch(() => {});
+  };
+
   const uploadOne = async (row: Row): Promise<void> => {
     await waitIfPaused();
     if (stoppedRef.current) return;
+    const file = (await smallerOf(row))?.file ?? row.file;
+    await waitIfPaused();
+    if (stoppedRef.current) return;
+    // While this one goes up, the phone makes the next one smaller.
+    const next = rowsRef.current.find((r) => r.queued && r.selected && r.status === "waiting" && r.key !== row.key);
+    if (next) void smallerOf(next);
     patch(row.key, { status: "uploading", progress: 0, error: undefined, uploadId: undefined });
     let uploadId: string | undefined;
     try {
       const mode = proxyRef.current ? "proxy" : "direct";
-      const start = await startUploadAction({
+      const opening = startUploadAction({
         name: row.name,
-        size: row.size,
-        type: row.file.type || "video/mp4",
+        size: file.size,
+        type: file.type || "video/mp4",
         ...(row.relPath ? { relPath: row.relPath } : {}),
         role: row.role ?? "final",
         videoType: row.videoType ?? null,
@@ -289,6 +371,7 @@ export function Uploader({ brokenOff = [] }: { brokenOff?: ReadonlyArray<{ name:
         ...(row.exampleFor ? { exampleFor: row.exampleFor } : {}),
         mode,
       }).catch(() => null);
+      const start = await Promise.race([opening, new Promise<null>((r) => setTimeout(() => r(null), START_MS))]);
       if (!start) {
         // The connection is down: this file and the ones behind it wait for it.
         if (stoppedRef.current) return patch(row.key, { status: "cancelled" });
@@ -302,7 +385,7 @@ export function Uploader({ brokenOff = [] }: { brokenOff?: ReadonlyArray<{ name:
       uploadId = start.uploadId;
       patch(row.key, { uploadId, partSize: start.partSize });
       if (start.direct && mode === "direct") {
-        const res = await finishDirect(row, uploadId, start.partSize, start.resumed === true);
+        const res = await finishDirect(row, file, uploadId, start.partSize, start.resumed === true);
         if (res !== "refused") return;
         proxyRef.current = true;
         setProxyNotice(true);
@@ -314,18 +397,22 @@ export function Uploader({ brokenOff = [] }: { brokenOff?: ReadonlyArray<{ name:
         setProxyNotice(true);
       }
       let sent = 0;
-      for (const part of splitParts(row.size, start.partSize)) {
+      for (const part of splitParts(file.size, start.partSize)) {
         await waitIfPaused();
         if (stoppedRef.current) throw new Error("stopped");
-        const blob = row.file.slice(part.start, part.end);
-        await withRetry(() => putPart(`/app/media/upload/${uploadId}/part/${part.n}`, blob, (loaded) => patch(row.key, { progress: progressOf(row.size, sent, loaded) })), {
+        const blob = file.slice(part.start, part.end);
+        await withRetry(() => putPart(`/app/media/upload/${uploadId}/part/${part.n}`, blob, (loaded) => {
+          rate.current.add(row.key, sent + loaded, Date.now());
+          patch(row.key, { progress: progressOf(file.size, sent, loaded) });
+        }), {
           shouldStop: () => stoppedRef.current,
         });
         sent += part.end - part.start;
-        patch(row.key, { progress: progressOf(row.size, sent) });
+        patch(row.key, { progress: progressOf(file.size, sent) });
       }
       const res = await fetch(`/app/media/upload/${uploadId}/complete`, { method: "POST" });
       if (!res.ok) throw new Error(`complete ${res.status}`);
+      forget(row);
       patch(row.key, { status: "processing", progress: 1 });
     } catch (err) {
       if (uploadId) void fetch(`/app/media/upload/${uploadId}/abort`, { method: "POST" }).catch(() => {});
@@ -363,7 +450,8 @@ export function Uploader({ brokenOff = [] }: { brokenOff?: ReadonlyArray<{ name:
     pausedRef.current = false;
     haltRef.current = false;
     setPaused(false);
-    const res = await finishDirect(r, r.uploadId, r.partSize, true).finally(() => (resuming.current = false));
+    const file = (await smallerOf(r).catch(() => null))?.file ?? r.file;
+    const res = await finishDirect(r, file, r.uploadId, r.partSize, true).finally(() => (resuming.current = false));
     if (res === "refused") return patch(key, { status: "failed", error: "Upload failed" });
     if (res === "ok") void runRest();
   };
@@ -413,9 +501,11 @@ export function Uploader({ brokenOff = [] }: { brokenOff?: ReadonlyArray<{ name:
     pausedRef.current = false;
     setPaused(false);
     xhrs.current.forEach((x) => x.abort());
+    small.current.forEach((x) => x.stop.abort());
+    small.current.clear();
     // A paused direct upload isn't running any more: Cancel aborts it on the server too.
     for (const r of rowsRef.current) if (r.status === "paused" && r.uploadId) abortUpload(r.uploadId);
-    setRows((rs) => rs.map((r) => (r.status === "uploading" || r.status === "waiting" || r.status === "paused" ? { ...r, status: "cancelled" } : r)));
+    setRows((rs) => rs.map((r) => (r.status === "uploading" || r.status === "shrinking" || r.status === "waiting" || r.status === "paused" ? { ...r, status: "cancelled" } : r)));
   };
 
   // ---- processing poll ----------------------------------------------------------------------------------------
@@ -468,7 +558,7 @@ export function Uploader({ brokenOff = [] }: { brokenOff?: ReadonlyArray<{ name:
   }, [rows, router]);
 
   // ---- leave warning ------------------------------------------------------------------------------------------
-  const uploadingNow = rows.some((r) => r.status === "uploading");
+  const uploadingNow = rows.some((r) => r.status === "uploading" || r.status === "shrinking");
   const busy = running || uploadingNow || stalled || rows.some((r) => r.status === "paused");
 
   // Keep the screen awake while anything uploads (where the browser allows it); take it again when the page returns.
@@ -513,7 +603,8 @@ export function Uploader({ brokenOff = [] }: { brokenOff?: ReadonlyArray<{ name:
   const start = startState(choices, selected.length);
   const active = running || uploadingNow;
   const overall = overallProgress(rows);
-  const unfinished = brokenOffText(brokenOff.filter((b) => !rows.some((r) => sameFile(r, b))));
+  const speed = overall && rows.some((r) => r.status === "uploading") ? speedText(rate.current.bps(Date.now()), overall.left) : "";
+  const unfinished = brokenOffText(brokenOff.filter((b) => !rows.some((r) => sameFile(r, b) || (r.name === b.name && sentSize({ name: r.name, size: r.file.size }) === b.size))));
 
   return (
     <section aria-labelledby="uploader-title" className="flex flex-col gap-3 lg:gap-4">
@@ -541,7 +632,7 @@ export function Uploader({ brokenOff = [] }: { brokenOff?: ReadonlyArray<{ name:
           <p className="mt-1 text-[14px] text-ds-muted">MP4, MOV or M4V, up to {MAX_UPLOAD_LABEL} each and 200 files at a time. The folder name becomes the clip&rsquo;s folder.</p>
         </div>
         <div className="flex flex-wrap justify-center gap-2">
-          <Button variant="solid" onClick={() => fileInput.current?.click()}>
+          <Button variant="solid" onClick={chooseFiles}>
             Choose files
           </Button>
           <Button variant="outline" onClick={() => folderInput.current?.click()}>
@@ -556,6 +647,11 @@ export function Uploader({ brokenOff = [] }: { brokenOff?: ReadonlyArray<{ name:
         </p>
       </div>
 
+      {picking ? (
+        <div role="status">
+          <InlineNotice>{pickingText((picking.now - picking.since) / 1000)}</InlineNotice>
+        </div>
+      ) : null}
       {unfinished ? <InlineNotice>{unfinished}</InlineNotice> : null}
       {message ? <InlineNotice tone="warn">{message}</InlineNotice> : null}
       {stalled ? <InlineNotice tone="warn">No connection, so the next file is waiting. It goes on by itself when the connection is back.</InlineNotice> : null}
@@ -600,6 +696,7 @@ export function Uploader({ brokenOff = [] }: { brokenOff?: ReadonlyArray<{ name:
                 <span className="ds-num text-ds-muted">{Math.round(overall.fraction * 100)}%</span>
               </div>
               <ProgressBar size="lg" value={overall.fraction} label="Overall upload" />
+              {speed ? <p className="ds-num text-[13px] text-ds-muted">{speed}</p> : null}
               {uploadingNow ? (
                 <p className="flex items-center gap-1.5 text-[13px] text-ds-muted">
                   <Icon name="lock" size={14} className="shrink-0" />
@@ -613,11 +710,12 @@ export function Uploader({ brokenOff = [] }: { brokenOff?: ReadonlyArray<{ name:
               <QueueRow
                 key={r.key}
                 row={r}
-                locked={active && (r.status === "uploading" || r.status === "waiting")}
+                locked={active && (r.status === "uploading" || r.status === "shrinking" || r.status === "waiting")}
                 onToggle={(v) => patch(r.key, { selected: v })}
                 canRetry={startState(choices, 1).canStart}
                 onRetry={() => void run([r])}
                 onResume={() => void resumeRow(r.key)}
+                onAsIs={() => small.current.get(r.key)?.stop.abort()}
               />
             ))}
           </ul>
@@ -627,10 +725,10 @@ export function Uploader({ brokenOff = [] }: { brokenOff?: ReadonlyArray<{ name:
   );
 }
 
-function QueueRow({ row: r, locked, canRetry, onToggle, onRetry, onResume }: { row: Row; locked: boolean; canRetry: boolean; onToggle: (v: boolean) => void; onRetry: () => void; onResume: () => void }) {
+function QueueRow({ row: r, locked, canRetry, onToggle, onRetry, onResume, onAsIs }: { row: Row; locked: boolean; canRetry: boolean; onToggle: (v: boolean) => void; onRetry: () => void; onResume: () => void; onAsIs: () => void }) {
   const canTick = r.status === "waiting" || r.status === "already" || r.status === "failed" || r.status === "cancelled";
   const tone = r.status === "failed" ? "danger" : r.status === "duplicate" || r.status === "already" || r.status === "paused" ? "warn" : r.status === "done" ? "accent" : "neutral";
-  const showBar = r.status === "uploading" || r.status === "paused";
+  const showBar = r.status === "uploading" || r.status === "shrinking" || r.status === "paused";
   const note = doneNote(r);
   const clipHref = uploadClipHref(r);
   return (
@@ -641,14 +739,14 @@ function QueueRow({ row: r, locked, canRetry, onToggle, onRetry, onResume }: { r
         <div className="min-w-0">
           <p className="truncate text-[15px] font-semibold text-ds-text">{r.name}</p>
           <p className="truncate text-[13px] text-ds-muted">
-            <span className="ds-num">{formatBytes(r.size)}</span>
+            <span className="ds-num">{r.fullSize ? `${formatBytes(r.size)}, was ${formatBytes(r.fullSize)}` : formatBytes(r.size)}</span>
             {r.folder ? <span> · Folder {r.folder}</span> : null}
           </p>
           {note ? <p className="truncate text-[13px] text-ds-accent-fg">{note}</p> : null}
         </div>
       </div>
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2 lg:w-[360px] lg:flex-none lg:flex-nowrap lg:justify-end">
-        {showBar ? <ProgressBar value={r.progress} label={`${r.name} upload`} paused={r.status === "paused"} className="min-w-[80px] flex-1" /> : null}
+        {showBar ? <ProgressBar value={r.progress} label={`${r.name} ${r.status === "shrinking" ? "being made smaller" : "upload"}`} paused={r.status === "paused"} className="min-w-[80px] flex-1" /> : null}
         <Chip tone={tone} size="sm">
           {statusLabel(r)}
           {r.status === "failed" && r.error ? ` · ${r.error}` : ""}
@@ -657,6 +755,11 @@ function QueueRow({ row: r, locked, canRetry, onToggle, onRetry, onResume }: { r
           <ButtonLink href={clipHref} size="sm" variant="outline" aria-label={`Show ${r.name} in the library`}>
             Show it
           </ButtonLink>
+        ) : null}
+        {r.status === "shrinking" ? (
+          <Button size="sm" variant="outline" onClick={onAsIs} aria-label={`Send ${r.name} as it is`}>
+            Send as is
+          </Button>
         ) : null}
         {r.status === "paused" ? (
           <Button size="sm" variant="solid" onClick={onResume} aria-label={`Resume ${r.name}`}>

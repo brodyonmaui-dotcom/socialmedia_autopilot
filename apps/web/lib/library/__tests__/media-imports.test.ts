@@ -37,12 +37,12 @@ describe("web imports of @autopilot/media", () => {
     expect(files.some((f) => f.endsWith(join("lib", "library", "qa-issues.ts")))).toBe(true);
   });
 
-  it("only via @autopilot/media/src/qa-types, reel-plan, edl, storage, auto-edit-store, style, template-settings, split-import, cloud-*, editor-start, settings-row, edit-alerts or feedback", () => {
+  it("only via @autopilot/media/src/qa-types, reel-plan, edl, storage, auto-edit-store, style, template-settings, split-import, cloud-*, editor-start, settings-row, edit-alerts, archive-clean or feedback", () => {
     const bad: string[] = [];
     let ok = 0;
     for (const f of files) {
       for (const m of readFileSync(f, "utf8").matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)["'](@autopilot\/media(?:\/[^"']*)?)["']/g)) {
-        if (/^@autopilot\/media\/src\/(qa-types|reel-plan|edl|storage|auto-edit-store|style|template-settings|split-import|cloud-edits|cloud-memory|cloud-clips|cloud-sounds|cloud-queue|cloud-remake|cloud-moments|cloud-words|editor-start|cloud-rules|settings-row|edit-alerts|feedback)(\.js|\.ts)?$/.test(m[1]!)) ok++;
+        if (/^@autopilot\/media\/src\/(qa-types|reel-plan|edl|storage|auto-edit-store|style|template-settings|split-import|cloud-edits|cloud-memory|cloud-clips|cloud-sounds|cloud-queue|cloud-remake|cloud-moments|cloud-words|editor-start|cloud-rules|settings-row|edit-alerts|archive-clean|feedback)(\.js|\.ts)?$/.test(m[1]!)) ok++;
         else bad.push(`${relative(web, f)}: ${m[1]}`);
       }
     }
@@ -69,6 +69,7 @@ describe("web imports of @autopilot/media", () => {
     expect([...new Set(deps("cloud-moments.ts"))].sort()).toEqual(["./cloud-queue.js", "./sessions.js", "./settings-row.js"]);
     for (const f of ["settings-row.ts", "cloud-memory.ts", "cloud-clips.ts", "cloud-sounds.ts", "cloud-queue.ts", "cloud-moments.ts"]) expect(readFileSync(resolve(web, "../../packages/media/src", f), "utf8")).toContain('import type { AutoEditDb } from "./sessions.js"');
     expect(deps("settings-row.ts")).toEqual(["./sessions.js"]);
+    expect([...new Set(deps("archive-clean.ts"))].sort()).toEqual(["./cloud-queue.js", "./sessions.js", "./settings-row.js", "@autopilot/core"]);
     expect(readFileSync(resolve(web, "../../packages/media/src/edit-alerts.ts"), "utf8").match(/^import .*$/gm)).toEqual(['import { REDO_PENDING_SQL, SENT_BACK_SQL } from "@autopilot/core";', 'import type { AutoEditDb } from "./sessions.js";']);
     expect(readFileSync(resolve(web, "../../packages/media/src/cloud-edits.ts"), "utf8")).toContain('import type { AutoEditDb } from "./sessions.js"');
     expect(deps("cloud-rules.ts")).toEqual(["./edl.js"]);

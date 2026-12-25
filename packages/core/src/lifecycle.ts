@@ -103,6 +103,8 @@ export interface ClipFacts {
   pending: boolean;
   /** Any item published or rejected as already posted. */
   wentOut: boolean;
+  /** Archived, and its file has left storage (packages/media/src/archive-clean.ts). */
+  removed?: boolean;
 }
 
 export type LifecycleStep = { ok: true; lifecycle: Lifecycle; changed: boolean } | { ok: false; reason: string };
@@ -112,6 +114,7 @@ const no = (reason: string): LifecycleStep => ({ ok: false, reason });
 
 export function applyLifecycleEvent(c: ClipFacts, e: LifecycleEvent): LifecycleStep {
   const l = c.lifecycle;
+  if (c.removed) return no("Its video was removed from the app. Upload it again to use it.");
   if (l === "used") return no("This raw take was already used in a posted video.");
   if (e.kind === "approve") {
     if (c.role !== "final") return no("A raw take is edited first, then approved.");

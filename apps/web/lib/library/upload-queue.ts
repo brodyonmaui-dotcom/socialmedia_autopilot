@@ -127,11 +127,11 @@ export function formatBytes(n: number): string {
   return `${(n / 1024 ** 3).toFixed(1)} GB`;
 }
 
-export type RowStatus = "checking" | "ready" | "already" | "skipped" | "waiting" | "uploading" | "paused" | "processing" | "done" | "duplicate" | "failed" | "cancelled";
+export type RowStatus = "checking" | "ready" | "already" | "skipped" | "waiting" | "shrinking" | "uploading" | "paused" | "processing" | "done" | "duplicate" | "failed" | "cancelled";
 
 export interface RowView {
   status: RowStatus;
-  /** 0..1 while uploading. */
+  /** 0..1 while it is made smaller, then 0..1 while uploading. */
   progress: number;
   videoType?: VideoType | null;
   role?: MediaRole;
@@ -152,6 +152,8 @@ export function statusLabel(r: RowView): string {
       return "Skipped";
     case "waiting":
       return "Waiting";
+    case "shrinking":
+      return `Making it smaller ${Math.round(r.progress * 100)}%`;
     case "uploading":
       return `Uploading ${Math.round(r.progress * 100)}%`;
     case "paused":
@@ -264,11 +266,62 @@ export interface OverallRow {
 const FINISHED_UPLOAD: ReadonlySet<RowStatus> = new Set(["processing", "done", "duplicate"]);
 
 /** "2 of 5 · 340 MB of 1.2 GB": files whose bytes are all sent, over the round's files and bytes. null when no round. */
-export function overallProgress(rows: readonly OverallRow[]): { done: number; total: number; fraction: number; text: string } | null {
+export function overallProgress(rows: readonly OverallRow[]): { done: number; total: number; fraction: number; left: number; text: string } | null {
   const round = rows.filter((r) => r.queued);
   if (round.length === 0) return null;
   const total = round.reduce((n, r) => n + r.size, 0);
   const sent = round.reduce((n, r) => n + (FINISHED_UPLOAD.has(r.status) ? r.size : r.status === "uploading" || r.status === "paused" ? r.size * r.progress : 0), 0);
   const done = round.filter((r) => FINISHED_UPLOAD.has(r.status)).length;
-  return { done, total: round.length, fraction: total > 0 ? Math.min(1, sent / total) : 0, text: `${done} of ${round.length} · ${formatBytes(Math.round(sent))} of ${formatBytes(total)}` };
+  return { done, total: round.length, left: Math.max(0, total - sent), fraction: total > 0 ? Math.min(1, sent / total) : 0, text: `${done} of ${round.length} · ${formatBytes(Math.round(sent))} of ${formatBytes(total)}` };
 }
+
+// ---- speed and time left ----------------------------------------------------------------------------------------
+
+/** How far back the speed looks. */
+const RATE_WINDOW_MS = 20_000;
+
+/** Upload speed over the last 20 s, from the bytes each file has sent so far. A file that starts over doesn't count as speed. */
+export class UploadRate {
+  private samples: Array<{ at: number; bytes: number }> = [];
+  private sent = 0;
+  private last = new Map<string, number>();
+
+  add(key: string, bytes: number, now: number): void {
+    const before = this.last.get(key) ?? bytes; // what storage already held isn't speed either
+    this.last.set(key, bytes);
+    this.sent += Math.max(0, bytes - before);
+    this.samples.push({ at: now, bytes: this.sent });
+    while (this.samples.length > 2 && now - this.samples[0]!.at > RATE_WINDOW_MS) this.samples.shift();
+  }
+
+  /** Bytes a second; null = too early to say, or nothing moved lately. */
+  bps(now: number): number | null {
+    const recent = this.samples.filter((s) => now - s.at <= RATE_WINDOW_MS);
+    const first = recent[0];
+    const end = recent[recent.length - 1];
+    if (!first || !end || now - first.at < 3000 || end.bytes <= first.bytes) return null;
+    return ((end.bytes - first.bytes) * 1000) / (now - first.at);
+  }
+}
+
+/** "2.4 MB/s · about 3 min left"; "" while it can't be said. */
+export function speedText(bps: number | null, leftBytes: number): string {
+  if (!bps || leftBytes <= 0) return "";
+  const s = leftBytes / bps;
+  const left = s < 50 ? "less than a minute left" : s < 3600 ? `about ${Math.max(1, Math.round(s / 60))} min left` : `about ${(s / 3600).toFixed(1)} h left`;
+  return `${(bps / 1e6).toFixed(bps < 1e6 ? 2 : 1)} MB/s · ${left}`;
+}
+
+// ---- the phone's own picker -------------------------------------------------------------------------------------
+
+/** Safari on an iPhone or iPad converts every picked video, one after another, before the page hears of any of them. */
+export const isApplePhone = (n: { userAgent: string; maxTouchPoints?: number }): boolean => /iPhone|iPad|iPod/.test(n.userAgent) || (/Macintosh/.test(n.userAgent) && (n.maxTouchPoints ?? 0) > 1);
+
+/** Shown from the tap on Choose files until the videos (or nothing) arrive. */
+export function pickingText(waitedS: number): string {
+  if (waitedS < 20) return "After you tap Add, your iPhone gets each video ready before it shows up here. Long ones take a few minutes.";
+  return `Still getting them ready (${Math.floor(waitedS / 60)}:${String(Math.floor(waitedS % 60)).padStart(2, "0")}). Keep this page open.`;
+}
+/** Nothing came: a quick close is just a close, a long wait means the phone gave up. */
+export const PICK_GAVE_UP_AFTER_S = 25;
+export const PICK_GAVE_UP = "Your iPhone didn't hand over the videos. Try one or two at a time, or save them to Files first: in Photos tap Share, then Save to Files, then pick them here under Choose File.";

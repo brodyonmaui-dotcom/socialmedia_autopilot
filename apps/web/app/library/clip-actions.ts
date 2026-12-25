@@ -2,15 +2,18 @@
 
 import { revalidatePath } from "next/cache";
 import { applyCreatorLifecycle, type LifecycleChange } from "@autopilot/db";
+import { removeArchivedFiles, setAutoRemove } from "@autopilot/media/src/archive-clean.js";
 import { requireSession } from "../../lib/auth/require.js";
 import { getPool } from "../../lib/db.js";
+import { forgetSizes } from "../../lib/library/archive-space.js";
 import { isUuid } from "../../lib/library/data.js";
 import { keepReady, toRawTake, toReady } from "../../lib/library/ready.js";
+import { uploadStorage } from "../../lib/uploads/env.js";
 
 /**
  * What happens to a clip, from its own screen, in Select mode and while going through Ready: archive it, move it to Raw
  * takes (something to cut from, never posted as it is) or keep it in Ready, each with a way back. Every one needs a
- * session; nothing here deletes, schedules or posts.
+ * session; nothing here schedules or posts, and only removeArchivedAction deletes (after its own question).
  */
 
 export type MoveClipsResult = { ok: true; ids: string[] } | { ok: false; error: string };
@@ -60,6 +63,26 @@ export async function unarchiveClipsAction(was: WasAt[]): Promise<{ ok: boolean 
   } catch (err) {
     console.error(`library unarchive failed: ${(err as Error).name}`);
     return { ok: false };
+  }
+}
+
+/**
+ * "Remove them now" on Archived: the files of every archived video leave storage for good. Also his standing yes: from
+ * here on the worker does the same a week after he archives something.
+ */
+export async function removeArchivedAction(): Promise<{ ok: true; removed: number; failed: number } | { ok: false; error: string }> {
+  await requireSession();
+  const storage = uploadStorage();
+  if (!storage) return { ok: false, error: "Storage isn't set up on the server, so there's nothing to remove." };
+  try {
+    const r = await removeArchivedFiles(getPool(), storage);
+    await setAutoRemove(getPool(), true);
+    forgetSizes();
+    refresh();
+    return r.removed || !r.failed ? { ok: true, ...r } : { ok: false, error: "Storage didn't take that. Nothing was removed. Try again." };
+  } catch (err) {
+    console.error(`library remove archived failed: ${(err as Error).name}`);
+    return { ok: false, error: "That stopped halfway. Try again: it goes on with what's left." };
   }
 }
 

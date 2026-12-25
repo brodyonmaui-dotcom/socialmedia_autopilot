@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DirectRefused, PARTS_IN_FLIGHT, PutError, rowToGoOn, sendDirect, ServerError, SIGN_AHEAD, UploadStopped, type DirectDeps, type DirectSession } from "../direct-upload.js";
+import { DirectRefused, PARTS_IN_FLIGHT, PutError, rowToGoOn, sendDirect, ServerError, SIGN_AHEAD, UploadStopped, type DirectDeps, type DirectSession, stallWatch, STALL_AFTER_SLEEP_MS, STALL_MS } from "../direct-upload.js";
 
 /** A fake R2 + server: parts land in `held`; URLs carry the part number and an expiry checked against the fake clock. */
 function fake(o: { size: number; partSize: number; ttlS?: number } & Partial<{ failPut: (n: number, call: number) => PutError | null; held: Map<number, number>; stop: () => boolean; reachable: boolean }>) {
@@ -211,5 +211,30 @@ describe("rowToGoOn (what the queue picks up by itself)", () => {
   it("nothing he hasn't started or has unticked, and nothing next to a file that's going up", () => {
     expect(rowToGoOn([row("waiting"), row("waiting", { stalled: true, selected: false })])).toBeUndefined();
     expect(rowToGoOn([row("uploading", { uploadId: "a" }), row("waiting", { stalled: true })])).toBeUndefined();
+  });
+});
+
+describe("stallWatch", () => {
+  const tick = (w: ReturnType<typeof stallWatch>, from: number, to: number) => {
+    for (let t = from; t <= to; t += 1000) if (w.stalled(t)) return t;
+    return null;
+  };
+  it("calls a part dead when nothing moved for STALL_MS, not before", () => {
+    const w = stallWatch(0);
+    w.moved(10_000);
+    expect(tick(w, 1000, 200_000)).toBe(10_000 + STALL_MS);
+  });
+  it("lets a slow connection be slow", () => {
+    const w = stallWatch(0);
+    for (let t = 0; t < 300_000; t += 1000) {
+      if (t % 30_000 === 0) w.moved(t);
+      expect(w.stalled(t)).toBe(false);
+    }
+  });
+  it("gives a part a short while after the phone slept", () => {
+    const w = stallWatch(0);
+    expect(w.stalled(1000)).toBe(false);
+    expect(w.stalled(600_000)).toBe(false);
+    expect(tick(w, 601_000, 700_000)).toBe(600_000 + STALL_AFTER_SLEEP_MS);
   });
 });
