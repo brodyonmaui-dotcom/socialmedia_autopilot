@@ -53,7 +53,9 @@ A finished video of his or a clip that was set aside is refused as footage (a re
 ## The schedule
 Every hour at :48 from 8 to 21 o'clock, his time. The app can't read the schedule, so it's written down twice: here in the scheduled task, and as `EDITOR_RUNS` in `packages/media/src/cloud-queue.ts` (the times on his list hang on it). Change both together.
 
-One session ("EDITOR") with one scheduled task. Each run asks `pnpm -s editor todo` first and stops there when nothing waits (that costs next to nothing). Real work goes to one agent with an empty memory: everything it needs is in `state`, the skill and the style guide. (Doing the work in the session itself made it carry 268,000 tokens of old footage into every later run.)
+One scheduled task ("Video editor runs (fresh chat)") in the editor's own environment, **a new session per run**. It clones the repo, runs `pnpm install`, then `pnpm -s editor todo`, and stops there when redos, requests, long talks, new words and clips nobody looked at are all 0. The line can still say "work to do" then, because old unused clips are left; those alone don't start an edit. They're looked at again when something else is waiting, or when he taps **Start now**. Anything above 0: that same session follows the skill from start to end. What must be remembered is in `state`, the skill and the style guide.
+
+Until 2026-12-25 one long session ("EDITOR") did every check. Its memory grew with each one: an empty check re-read about 489,000 tokens, against about 63,000 in a new session. After the night it had to be loaded again in full, about $1.50 at list price; an empty check in a new session is $0.12 to $0.14. The old task is switched off, not deleted. Leave it off: two tasks would check twice.
 
 ## Start right away (optional)
 Without this, a request waits for the next full run: half an hour on average, over night until the morning. The edit itself takes a few minutes. With it, the app starts a session as soon as he asks for a video, sends one back or taps **Start now** in Review. Code: `packages/media/src/editor-start.ts`; official API: <https://platform.claude.com/docs/en/api/claude-code/routines-fire> (marked experimental there; if it stops working, the hourly runs go on as before).
@@ -80,7 +82,7 @@ Listening to a talk takes about 12 minutes an hour. The first session keeps the 
 | "isn't JSON … basic auth" | Caddy wasn't restarted after the deploy |
 | "already shows that part" | another live edit uses those seconds; cut different ones or discard that edit |
 | a video on the list says "Starts around …" | normal: that's the next session |
-| "Claude should have started at …" | the scheduled run didn't come or couldn't reach the app: look at the editing session |
+| "Claude should have started at …" | the scheduled run didn't come or couldn't reach the app: look at the task's last run |
 | "finished video of his" / "was set aside" | an earlier session noted that clip; correct it with `editor notes` if it's wrong |
 | "took this off the list" | he removed that rule on Edit styles |
 
