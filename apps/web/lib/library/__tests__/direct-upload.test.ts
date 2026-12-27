@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DirectRefused, PARTS_IN_FLIGHT, PutError, rowToGoOn, sendDirect, ServerError, SIGN_AHEAD, UploadStopped, type DirectDeps, type DirectSession, stallWatch, STALL_AFTER_SLEEP_MS, STALL_MS } from "../direct-upload.js";
+import { DirectRefused, PARTS_IN_FLIGHT, PutError, readBytes, FileGone, sendDirect, ServerError, SIGN_AHEAD, UploadStopped, type DirectDeps, type DirectSession, stallWatch, STALL_AFTER_SLEEP_MS, STALL_MS } from "../direct-upload.js";
 
 /** A fake R2 + server: parts land in `held`; URLs carry the part number and an expiry checked against the fake clock. */
 function fake(o: { size: number; partSize: number; ttlS?: number } & Partial<{ failPut: (n: number, call: number) => PutError | null; held: Map<number, number>; stop: () => boolean; reachable: boolean }>) {
@@ -47,7 +47,7 @@ function fake(o: { size: number; partSize: number; ttlS?: number } & Partial<{ f
       if (missing.length) throw new ServerError(400, `Parts missing: ${missing.join(", ")}.`);
       return "uploaded";
     },
-    slice: (start, end) => ({ start, end }),
+    read: async (start, end) => ({ start, end }),
     now: () => clock,
     sleep: async () => {},
     shouldStop: o.stop ?? (() => false),
@@ -200,17 +200,37 @@ describe("sendDirect (direct-to-R2 engine)", () => {
   });
 });
 
-describe("rowToGoOn (what the queue picks up by itself)", () => {
-  const row = (status: "waiting" | "paused" | "uploading" | "failed", o: { uploadId?: string; stalled?: boolean; selected?: boolean } = {}) => ({ status, selected: true, ...o });
-  it("a file that couldn't start for lack of a connection goes on by itself, after one that broke off halfway", () => {
-    const stalled = row("waiting", { stalled: true });
-    const paused = row("paused", { uploadId: "u" });
-    expect(rowToGoOn([row("failed"), stalled, row("waiting")])).toBe(stalled);
-    expect(rowToGoOn([stalled, paused])).toBe(paused);
+describe("reading a part before it is sent", () => {
+  const file = (reads: Array<number | Error>) => {
+    let i = 0;
+    return { slice: () => ({ arrayBuffer: async () => { const r = reads[Math.min(i++, reads.length - 1)]!; if (r instanceof Error) throw r; return new ArrayBuffer(r); } }) } as unknown as Blob;
+  };
+  const nap = (waits: number[]) => async (ms: number) => void waits.push(ms);
+
+  it("hands over exactly the bytes asked for", async () => {
+    const waits: number[] = [];
+    expect((await readBytes(new Blob(["abcdefgh"]), 2, 5, nap(waits))).byteLength).toBe(3);
+    expect(waits).toEqual([]);
   });
-  it("nothing he hasn't started or has unticked, and nothing next to a file that's going up", () => {
-    expect(rowToGoOn([row("waiting"), row("waiting", { stalled: true, selected: false })])).toBeUndefined();
-    expect(rowToGoOn([row("uploading", { uploadId: "a" }), row("waiting", { stalled: true })])).toBeUndefined();
+  it("an empty or short answer, or an error, is asked again: never sent as it is", async () => {
+    const waits: number[] = [];
+    expect((await readBytes(file([0, new Error("NotReadableError"), 4, 10]), 0, 10, nap(waits))).byteLength).toBe(10);
+    expect(waits).toEqual([200, 1000, 3000]);
+  });
+  it("still nothing: the file is gone, and he picks it again", async () => {
+    await expect(readBytes(file([0]), 0, 10, async () => {})).rejects.toBeInstanceOf(FileGone);
+    const f = fake({ size: 20, partSize: 10 });
+    f.d.read = async () => {
+      throw new FileGone();
+    };
+    await expect(sendDirect(f.d, { uploadId: "u", size: 20, partSize: 10, session: session() })).rejects.toBeInstanceOf(FileGone);
+    expect(f.calls.put).toEqual([]);
+    expect(f.calls.complete).toBe(0);
+  });
+  it("two at a time through our own server", async () => {
+    const f = fake({ size: 60, partSize: 10 });
+    await sendDirect(f.d, { uploadId: "u", size: 60, partSize: 10, session: session(), lanes: 2 });
+    expect(f.maxInFlight()).toBe(2);
   });
 });
 

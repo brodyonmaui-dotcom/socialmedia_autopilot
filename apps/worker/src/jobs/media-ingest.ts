@@ -46,6 +46,7 @@ import {
   type QaResult,
 } from "@autopilot/media";
 import { changeSettingRow, readSettingRow } from "@autopilot/media/src/settings-row.js";
+import { listUploadAsk } from "@autopilot/media/src/upload-asks.js";
 import pg from "pg";
 import { QUEUES } from "../queue.js";
 import { inTransaction, raiseMediaConfigAlert, type Queryable } from "./media-common.js";
@@ -147,6 +148,8 @@ export interface MediaIngestDeps {
   /** Tests: free bytes on the temp disk, and how often a running file says it's alive. */
   freeBytes?: (dir: string) => Promise<number | null>;
   heartbeatMs?: number;
+  /** A video came in with a note for Claude and is on its list now: an editing session may start (when that's set up). */
+  startEditor?: () => Promise<unknown>;
 }
 
 export type MediaIngestOutcome =
@@ -489,6 +492,16 @@ export async function runMediaIngestOnce(d: MediaIngestDeps): Promise<MediaInges
       mediaId,
     ]);
     await forgetRetries(d.db, job.id).catch(() => {}); // else the next retry drops it from the list
+    if (!cloud) {
+      // What he wants made of it, said while it was still going up. Without it the video is footage like any other.
+      try {
+        const asked = await listUploadAsk(d.db, job.id, mediaId, d.now?.());
+        if (asked) log(`[media-ingest] ${tag} · ${asked.ok ? "on Claude's list" : `not on Claude's list: ${asked.error}`}`);
+        if (asked?.ok) await d.startEditor?.();
+      } catch (err) {
+        log(`[media-ingest] ${tag} · its note for Claude couldn't be passed on: ${(err as Error)?.name ?? "error"}`);
+      }
+    }
     // The raw object is no longer needed; if storage refuses now, the next tick's cleanup retries.
     await cleanupIncoming({ db: d.db, storage: d.storage, log, onlyUploadIds: [job.id] });
     log(summary(status));

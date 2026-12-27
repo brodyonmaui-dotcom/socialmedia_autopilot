@@ -126,7 +126,7 @@ export interface AskInput {
 }
 export type AskResult = { ok: true; id: string; existing: boolean } | { ok: false; error: string };
 
-/** Adds a video to the list. The same request twice in a row (a double tap) is kept once. */
+/** Adds a video to the list. The same request twice in a row (a double tap) is kept once; an `id` that's on it already gets the new words. */
 export async function addAsk(db: AutoEditDb, input: AskInput, o: { now?: Date; id?: string } = {}): Promise<AskResult> {
   const style = isCloudTemplate(input.style) ? input.style : null;
   const words = [...String(input.words ?? "").trim()].slice(0, ASK_LIMITS.words).join("");
@@ -149,10 +149,11 @@ export async function addAsk(db: AutoEditDb, input: AskInput, o: { now?: Date; i
   const ask: CloudAsk = { id: o.id ?? globalThis.crypto.randomUUID(), at: now.toISOString(), style, words, clipIds, part: input.part ?? null, remake: input.remake ?? null, first: false, editIds: [], cant: null, gone: false };
   const same = (a: CloudAsk) => open.has(a.id) && a.style === style && a.words === words && a.clipIds.join() === clipIds.join() && a.part?.inS === ask.part?.inS && a.remake?.itemId === ask.remake?.itemId && now.getTime() - Date.parse(a.at) < 10 * 60_000;
   const r = await change<AskResult>(db, (q) => {
+    if (open.has(ask.id)) return { q: { ...q, asks: q.asks.map((a) => (a.id === ask.id ? { ...a, style, words } : a)) }, out: { ok: true, id: ask.id, existing: true } };
     const twice = q.asks.find(same);
     if (twice) return { q, out: { ok: true, id: twice.id, existing: true } };
     if (q.asks.filter((a) => open.has(a.id)).length >= ASK_LIMITS.waiting) return { q, out: { ok: false, error: `${ASK_LIMITS.waiting} videos are waiting already. Let Claude catch up first.` } };
-    const closed = q.asks.filter((a) => !open.has(a.id)).slice(-ASK_LIMITS.closed);
+    const closed = q.asks.filter((a) => !open.has(a.id) && a.id !== ask.id).slice(-ASK_LIMITS.closed);
     return { q: { ...q, asks: [...closed, ...q.asks.filter((a) => open.has(a.id)), ask] }, out: { ok: true, id: ask.id, existing: false } };
   });
   return r!;

@@ -30,6 +30,7 @@ import { lintText } from "@autopilot/research";
 import type { Db as SoundsDb } from "../sounds/sounds.js";
 import { handleSoundUpload } from "../sounds/upload.js";
 import { abortUpload, completeUpload, signParts, startUpload, type Queryable } from "../uploads/data.js";
+import { readDiary } from "../uploads/diary.js";
 import type { DirectStorage } from "../uploads/direct.js";
 import { isUuid } from "../uploads/validate.js";
 import { editorJson as json } from "./auth.js";
@@ -205,6 +206,26 @@ export async function editorSaveWords(d: EditorDeps, req: Request): Promise<Resp
   const id = String(body!.id ?? "");
   if (!(await cloudFileKey(d.db, "clip", id))) return json(404, { errors: ["No such clip, or it can't be used."] });
   return (await saveHeard(d.db, id, phrases)) ? json(200, { ok: true }) : json(404, { errors: ["No such clip."] });
+}
+
+/** The last uploads and what the phone did meanwhile: for finding out why one didn't work. */
+export async function editorUploads(d: EditorDeps): Promise<Response> {
+  const { rows } = await d.db.query(
+    `select u.original_name, u.size_bytes, u.status, u.error, u.created_at, u.finished_at, exists (select 1 from auto_edits a where a.upload_id = u.id) as claude
+       from uploads u order by u.created_at desc limit 20`,
+  );
+  return json(200, {
+    uploads: (rows as Array<Record<string, any>>).map((u) => ({
+      name: u.original_name,
+      bytes: Number(u.size_bytes),
+      status: u.status,
+      error: u.error,
+      startedAt: new Date(u.created_at).toISOString(),
+      minutes: u.finished_at ? Math.round((new Date(u.finished_at).getTime() - new Date(u.created_at).getTime()) / 6000) / 10 : null,
+      claude: u.claude,
+    })),
+    diary: await readDiary(d.db),
+  });
 }
 
 export async function editorSounds(d: EditorDeps): Promise<Response> {

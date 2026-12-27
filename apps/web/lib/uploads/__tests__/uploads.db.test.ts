@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { abortUpload, checkUploads, completeUpload, putPart, startUpload, uploadStatuses } from "../data.js";
-import { handleAbort, handleComplete, handlePart, handleStatus } from "../http.js";
+import { editorUploads, type EditorDeps } from "../../editor/api.js";
+import { DIARY_KEEP, DIARY_KEY, readDiary } from "../diary.js";
+import { handleAbort, handleCheck, handleComplete, handleDiary, handlePart, handleStart, handleStatus } from "../http.js";
 import { PART_SIZE } from "../validate.js";
 import { fakeStorage } from "./fake-storage.js";
 
@@ -184,5 +186,48 @@ describe.skipIf(!url)("uploads data layer + routes (db, fake storage)", () => {
     expect((await handleStatus({ db }, "http://x/status?ids=a,b")).status).toBe(400);
     expect(await (await handleStatus({ db }, "http://x/status")).json()).toEqual([]);
     expect(await uploadStatuses(db, [other])).toEqual([{ id: other, status: "uploading" }]);
+  });
+
+  const post = (body: unknown) => new Request("http://x", { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body) });
+  const said = async (r: Response) => ({ status: r.status, body: await r.json() });
+
+  it("check: answers in the order asked; anything that isn't a list is refused", async () => {
+    expect(await said(await handleCheck({ db }, post({ files: [{ name: `done-${run}.mp4`, size: 111 }, { name: `new-${run}.mp4`, size: 1 }] })))).toMatchObject({ status: 200, body: [{ size: 111, already: false }, { size: 1, already: false }] });
+    for (const bad of ["", "nope", {}, { files: "x" }, { files: Array.from({ length: 201 }, () => ({ name: "a.mp4", size: 1 })) }]) expect((await handleCheck({ db }, post(bad))).status).toBe(400);
+  });
+
+  it("start: opens one; a file that can't be uploaded is a 400 with the reason, trouble on our side a 503 the browser tries again", async () => {
+    const f = { name: `s-${run}.mov`, size: 20, type: "video/quicktime", role: "raw", videoType: "yap" };
+    const ok = await said(await handleStart(deps(), post(f)));
+    expect(ok).toEqual({ status: 200, body: { uploadId: expect.any(String), partSize: PART_SIZE, direct: false } });
+    expect(await row((ok.body as { uploadId: string }).uploadId)).toMatchObject({ role: "raw", video_type: "yap", status: "uploading" });
+    const before = (await db.query("select count(*)::int n from uploads")).rows[0].n;
+    expect(await said(await handleStart(deps(), post({ ...f, name: "notes.txt" })))).toEqual({ status: 400, body: { error: expect.stringMatching(/mp4/) } });
+    expect(await said(await handleStart(deps(), post("nope")))).toMatchObject({ status: 400 });
+    expect(await said(await handleStart({ ...deps(), storage: null }, post(f)))).toMatchObject({ status: 400, body: { error: expect.stringMatching(/uploads are off/) } });
+    const refusing = { ...storage, createMultipart: async () => Promise.reject(new Error("down")) };
+    expect((await handleStart({ ...deps(), storage: refusing }, post(f))).status).toBe(503);
+    const lines: string[] = [];
+    const gone = { query: async () => Promise.reject(Object.assign(new Error("secret host"), { name: "PgError" })) };
+    expect(await said(await handleStart({ db: gone, storage, log: (l) => lines.push(l) }, post(f)))).toEqual({ status: 503, body: { error: "Something went wrong. Try again." } });
+    expect(lines).toEqual(["upload start failed: PgError"]);
+    expect((await db.query("select count(*)::int n from uploads")).rows[0].n).toBe(before);
+  });
+
+  it("diary: keeps the newest lines, leaves out what isn't one, refuses what isn't a list", async () => {
+    await db.query("delete from settings where key = $1", [DIARY_KEY]);
+    const line = (what: string, more: object = {}) => ({ at: "2026-12-27T10:00:00.000Z", what, ...more });
+    expect((await handleDiary({ db }, post({ lines: [line("picker", { via: "files" }), { what: "no time" }, "x", null, line("big", { a: "y".repeat(4000) }), line("sent", { mbps: 2.4 })] }))).status).toBe(200);
+    expect(await readDiary(db)).toEqual([line("picker", { via: "files" }), line("sent", { mbps: 2.4 })]);
+    for (let i = 0; i < DIARY_KEEP / 100 + 1; i++) await handleDiary({ db }, post({ lines: Array.from({ length: 100 }, (_, k) => line(`l${i * 100 + k}`)) }));
+    const all = await readDiary(db);
+    expect(all).toHaveLength(DIARY_KEEP);
+    expect(all.at(-1)!.what).toBe(`l${DIARY_KEEP + 99}`);
+    const id = await start({ name: `told-${run}.mov` });
+    const told = (await (await editorUploads({ db } as unknown as EditorDeps)).json()) as { uploads: Array<{ name: string }>; diary: unknown[] };
+    expect(told.uploads.find((u) => u.name === `told-${run}.mov`)).toMatchObject({ status: "uploading", bytes: PART_SIZE + 10, error: null, minutes: null, claude: false });
+    expect(JSON.stringify(told)).not.toContain(id); // no ids, no storage keys
+    expect(told.diary).toHaveLength(DIARY_KEEP);
+    for (const bad of ["nope", {}, { lines: 1 }, { lines: Array.from({ length: 101 }, () => line("x")) }]) expect((await handleDiary({ db }, post(bad))).status).toBe(400);
   });
 });

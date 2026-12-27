@@ -15,6 +15,7 @@
 //   pnpm -s editor check|render|submit <plan.json> · status <editId>    plan, render and submit move the bar in Review
 //   pnpm -s editor moments <file.json>  { "takes": [{ clip, moments: [{ from, to, title, why, said }] }] }: parts of a long talk, for him to pick from
 //   pnpm -s editor cant <request or redo id> "why"                     it can't be made; he reads why in Review
+//   pnpm -s editor uploads [--lines 60]                                his last uploads and what the phone did, when one didn't work
 //   pnpm -s editor leave                                               done for now: Review stops saying Claude is at work
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -26,6 +27,7 @@ import { gymLook, lightOf, lightProblem, type LightWish } from "./light.js";
 import { listen, soundLine } from "./listen.js";
 import { formatState, longTakes, todoLine } from "./state.js";
 import { captionWords, formatWords, phrases, type Words } from "./speech.js";
+import { formatUploads, type UploadsAnswer } from "./uploads.js";
 import { cutPiece, DOWNLOAD_MAX_BYTES, localSource, LONG_S, lumaHistogram, measurePeak, pictureFilter, pool, remoteSize, remoteSource, sceneTimes, sh, sourceInfo, type Source, type SourceInfo } from "./source.js";
 
 const ROOT = resolve("logs/editor");
@@ -302,6 +304,7 @@ export async function main(argv: string[]): Promise<void> {
     if (!opt.quiet && (await progress({ asks: true, nothing: line.startsWith("nothing") }))?.body?.busy) return say(`nothing to do: ${BUSY}`);
     return say(line);
   }
+  if (cmd === "uploads") return say(formatUploads(await get<UploadsAnswer>("/uploads"), num(opt.lines, 60)));
   if (cmd === "leave") {
     await progress({ left: true });
     return say("ok, the app knows you're done for now");
@@ -445,7 +448,7 @@ export async function main(argv: string[]): Promise<void> {
   }
   if (cmd === "status") return say(JSON.stringify(await get(`/edits/${pos[0]}`)));
   const file = pos[0];
-  if (!file || !["check", "render", "submit"].includes(cmd)) throw new Error("editor todo|state|clips|sounds|listen|add-sounds|get|get-sound|notes|rules|look|hear|captions|moments|plan|check|render|submit|cant|leave|status");
+  if (!file || !["check", "render", "submit"].includes(cmd)) throw new Error("editor todo|state|clips|sounds|listen|add-sounds|get|get-sound|notes|rules|look|hear|captions|moments|plan|check|render|submit|cant|uploads|leave|status");
   if (cmd === "check") {
     const { edl } = await check(file);
     return say(`ok: ${outputDuration(edl)}s, ${edl.clips.length} cuts, ${edl.texts.length} texts`);

@@ -1,17 +1,22 @@
 /**
- * Direct-to-R2 upload engine (ROADMAP-auto-edit S1.3, browser side, no DOM): sends one file's parts straight to R2
- * with presigned URLs, PARTS_IN_FLIGHT at a time, signs ahead in small batches and re-signs before a URL expires,
- * resumes from what R2 already holds (ListParts via the server) after the screen locked, and completes. Network,
- * signing and timers are injected, so the rules are unit-tested (__tests__/direct-upload.test.ts).
+ * Sends one file's parts (ROADMAP-auto-edit S1.3, browser side, no DOM): straight to R2 with presigned URLs, a few at a
+ * time, signs ahead in small batches and re-signs before a URL expires, goes on from what R2 already holds (ListParts via
+ * the server) after the screen locked, and completes. The way through our own server uses the same rules with its own
+ * part addresses. Network, signing and timers are injected, so the rules are unit-tested (__tests__/direct-upload.test.ts).
+ *
+ * Every part is read into memory before it's sent. Since iOS 26.5 Safari can send a picked file, or a slice of one, as an
+ * empty body (WebKit bug 319985), and a copy in the browser's own disk space can fail to open for a moment.
  *
  * Falling back: when R2 refuses the browser (no CORS rule yet), it throws DirectRefused and the caller restarts that file
  * through the server route (8 MiB parts). The browser reports a refusal, a weak signal and an expired URL (a 403 without
  * CORS headers) all as the same network error, so it's re-signed and retried first, and only counts as refused when R2
  * can be reached and yet not one byte of any direct part got out in this page session. Otherwise it's the connection.
  */
-import { backoffMs, PART_RETRIES, splitParts, type Part, type RowStatus } from "./upload-queue.js";
+import { backoffMs, PART_RETRIES, splitParts, type Part } from "./upload-queue.js";
 
 export const PARTS_IN_FLIGHT = 4;
+/** The same, through our own server. */
+export const PARTS_THROUGH_SERVER = 2;
 /** URLs signed per request (the server allows up to 32). */
 export const SIGN_AHEAD = 8;
 /** A URL with less than this left is signed again before use. */
@@ -66,6 +71,22 @@ export class UploadStopped extends Error {
   }
 }
 
+/** The sign-in ended: nothing is lost, it goes on after signing in again. */
+export class SignedOut extends Error {
+  constructor() {
+    super("signed out");
+    this.name = "SignedOut";
+  }
+}
+
+/** The phone no longer hands over the picked video (it clears its temporary copies away). Picked again, it goes on. */
+export class FileGone extends Error {
+  constructor() {
+    super("the file can't be read any more");
+    this.name = "FileGone";
+  }
+}
+
 /** The server answered a non-2xx with this message (e.g. "Parts missing: 2."). */
 export class ServerError extends Error {
   constructor(
@@ -88,7 +109,8 @@ export interface DirectDeps<B> {
   reachable(url: string): Promise<boolean>;
   /** POST /app/media/upload/<id>/complete → the upload's status. Throws ServerError on a refusal. */
   complete(uploadId: string): Promise<string>;
-  slice(start: number, end: number): B;
+  /** These bytes of the file, in memory. Throws FileGone when they can't be had. */
+  read(start: number, end: number): Promise<B>;
   now(): number;
   sleep(ms: number): Promise<void>;
   /** True once the creator paused or cancelled, or the page is going away. */
@@ -109,6 +131,8 @@ export interface SendOptions {
   session: DirectSession;
   /** 0..1, finished bytes plus in-flight progress. */
   onProgress?: (fraction: number) => void;
+  /** Parts in flight. */
+  lanes?: number;
 }
 
 /** Sends every missing part, then completes. Resolves with the server status ("uploaded", or later). */
@@ -187,8 +211,10 @@ export async function sendDirect<B>(d: DirectDeps<B>, o: SendOptions): Promise<s
           if (d.shouldStop()) throw new UploadStopped();
           let url = "";
           try {
+            const body = await d.read(p.start, p.end);
             url = await urlFor(p.n, todo);
-            await d.put(url, d.slice(p.start, p.end), (b) => {
+            if (d.shouldStop()) throw new UploadStopped();
+            await d.put(url, body, (b) => {
               if (b > 0) o.session.succeeded = true; // the browser only sends bytes once storage has allowed it
               loaded.set(p.n, b);
               report();
@@ -210,7 +236,7 @@ export async function sendDirect<B>(d: DirectDeps<B>, o: SendOptions): Promise<s
       }
     };
     await Promise.all(
-      Array.from({ length: Math.max(1, Math.min(PARTS_IN_FLIGHT, todo.length)) }, () =>
+      Array.from({ length: Math.max(1, Math.min(o.lanes ?? PARTS_IN_FLIGHT, todo.length)) }, () =>
         lane().catch((err) => {
           failure ??= err;
         }),
@@ -233,17 +259,8 @@ export async function sendDirect<B>(d: DirectDeps<B>, o: SendOptions): Promise<s
   }
 }
 
-/**
- * The queue's row to go on with by itself: the file that broke off, else one that couldn't start because the server wasn't
- * reached (`stalled`). Nothing while a file is going up.
- */
-export function rowToGoOn<R extends { status: RowStatus; selected: boolean; uploadId?: string; stalled?: boolean }>(rows: readonly R[]): R | undefined {
-  if (rows.some((r) => r.status === "uploading" || r.status === "shrinking")) return undefined;
-  return rows.find((r) => r.status === "paused" && r.uploadId) ?? rows.find((r) => r.status === "waiting" && r.stalled && r.selected);
-}
-
 /** The browser's PUT with upload progress (XMLHttpRequest; fetch has none). No headers, so only the CORS preflight. */
-export function xhrPut(url: string, body: Blob, onProgress: (loaded: number) => void, track?: Set<XMLHttpRequest>): Promise<void> {
+export function xhrPut(url: string, body: ArrayBuffer, onProgress: (loaded: number) => void, track?: Set<XMLHttpRequest>): Promise<void> {
   return new Promise((resolve, reject) => {
     const x = new XMLHttpRequest();
     const watch = stallWatch(Date.now());
@@ -280,30 +297,52 @@ export function xhrPut(url: string, body: Blob, onProgress: (loaded: number) => 
   });
 }
 
-/** fetch → JSON, or ServerError with the server's plain-words error. */
-async function jsonOrThrow<T>(res: Response): Promise<T> {
-  const body = (await res.json().catch(() => ({}))) as { error?: string };
-  if (!res.ok) throw new ServerError(res.status, body.error ?? `HTTP ${res.status}`);
-  return body as T;
+/** Asks our own server, with a time limit. Throws SignedOut, or ServerError with the server's plain words. */
+export async function askServer<T>(path: string, o: { post?: unknown; ms?: number } = {}): Promise<T> {
+  const res = await fetch(`/app/media/upload/${path}`, {
+    cache: "no-store",
+    redirect: "manual", // no session: the server sends the browser to the login page
+    signal: AbortSignal.timeout(o.ms ?? ASK_MS),
+    ...(o.post === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(o.post) }),
+  });
+  if (res.type === "opaqueredirect" || res.status === 401) throw new SignedOut();
+  const body = (await res.json().catch(() => null)) as (T & { error?: string }) | null;
+  if (!res.ok || body === null) throw new ServerError(res.ok ? 502 : res.status, body?.error ?? "The app didn't answer properly.");
+  return body;
 }
 
-/** The real deps for one file in the browser. */
-export function browserDirectDeps(file: Blob, o: { shouldStop: () => boolean; track?: Set<XMLHttpRequest> }): DirectDeps<Blob> {
-  const base = "/app/media/upload";
+/** Tries to read a part again after this long: a phone short of memory, or a disk that was busy. */
+const READ_AGAIN_MS = [200, 1000, 3000];
+
+export async function readBytes(file: Blob, start: number, end: number, sleep: (ms: number) => Promise<void>): Promise<ArrayBuffer> {
+  for (let i = 0; ; i++) {
+    const bytes = await file.slice(start, end).arrayBuffer().catch(() => null);
+    if (bytes?.byteLength === end - start) return bytes;
+    const wait = READ_AGAIN_MS[i];
+    if (wait === undefined) throw new FileGone();
+    await sleep(wait);
+  }
+}
+
+/** The real deps for one file in the browser. `server` = its parts go through our own server instead of straight to storage. */
+export function browserDirectDeps(file: Blob, o: { shouldStop: () => boolean; track?: Set<XMLHttpRequest>; server?: boolean }): DirectDeps<ArrayBuffer> {
+  const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
   return {
     sign: async (id, parts) =>
-      jsonOrThrow(await fetch(`${base}/${id}/sign`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ parts }), cache: "no-store", signal: AbortSignal.timeout(ASK_MS) })),
-    listParts: async (id) => jsonOrThrow(await fetch(`${base}/${id}/parts`, { cache: "no-store", signal: AbortSignal.timeout(ASK_MS) })),
+      o.server ? { urls: parts.map((n) => ({ n, url: `/app/media/upload/${id}/part/${n}` })), ttlS: 24 * 3600 } : askServer(`${id}/sign`, { post: { parts } }),
+    listParts: (id) => askServer(`${id}/parts`),
     put: (url, body, onProgress) => xhrPut(url, body, onProgress, o.track),
     // no-cors: any answer counts, even a refusal the page can't read.
-    reachable: (url) => fetch(url, { mode: "no-cors", cache: "no-store" }).then(
-      () => true,
-      () => false,
-    ),
-    complete: async (id) => (await jsonOrThrow<{ status: string }>(await fetch(`${base}/${id}/complete`, { method: "POST", cache: "no-store", signal: AbortSignal.timeout(COMPLETE_MS) }))).status,
-    slice: (start, end) => file.slice(start, end),
+    reachable: async (url) =>
+      !o.server &&
+      fetch(url, { mode: "no-cors", cache: "no-store", signal: AbortSignal.timeout(ASK_MS) }).then(
+        () => true,
+        () => false,
+      ),
+    complete: async (id) => (await askServer<{ status: string }>(`${id}/complete`, { post: {}, ms: COMPLETE_MS })).status,
+    read: (start, end) => readBytes(file, start, end, sleep),
     now: () => Date.now(),
-    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+    sleep,
     shouldStop: o.shouldStop,
   };
 }

@@ -106,27 +106,27 @@ export default async function SettingsPage({ searchParams }: { searchParams: Sea
           <form action={saveCapsAction} aria-labelledby="caps" className="flex flex-1 flex-col">
             <ul className="flex flex-col divide-y divide-ds-line">
               {PLATFORMS.map((p) => (
-                <li key={p} className="flex items-center gap-3 py-3 first:pt-0">
+                <li key={p} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 py-3 first:pt-0">
                   <span aria-hidden="true" className="inline-flex size-9 shrink-0 items-center justify-center rounded-ds-sm bg-ds-raised text-ds-text">
                     <PlatformLogo platform={p} size={18} />
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block text-[15px] font-semibold text-ds-text">{PLATFORM_NAME[p]}</span>
                     <span className="block text-[13px] text-ds-muted">{capHelper(p, caps)}</span>
-                    {p === "tiktok" ? <span className="block text-[13px] text-ds-muted">{TIKTOK_CAP_NOTE}</span> : null}
                   </span>
                   <Stepper label={`${PLATFORM_NAME[p]} posts a day`} name={`cap-${p}`} min={0} max={caps.limits[p]} defaultValue={caps.effective[p]} />
+                  {p === "tiktok" ? <span className="basis-full text-[13px] text-ds-muted">{TIKTOK_CAP_NOTE}</span> : null}
                 </li>
               ))}
-              <li className="flex items-center gap-3 py-3">
+              <li className="flex flex-wrap items-center gap-x-3 gap-y-1.5 py-3">
                 <span aria-hidden="true" className="inline-flex size-9 shrink-0 items-center justify-center rounded-ds-sm bg-ds-raised text-ds-text">
                   <PlatformLogo platform="instagram" size={18} />
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block text-[15px] font-semibold text-ds-text">Instagram minimum</span>
-                  <span className="block text-[13px] text-ds-muted">Each afternoon, tomorrow is topped up with captioned drafts to this many. You approve them.</span>
                 </span>
                 <Stepper label="Instagram posts a day to aim for" name="instagram-min" min={DAILY_MIN_LIMITS.min} max={DAILY_MIN_LIMITS.max} defaultValue={igDailyMin} />
+                <span className="basis-full text-[13px] text-ds-muted">Each afternoon, tomorrow is topped up with captioned drafts to this many. You approve them.</span>
               </li>
             </ul>
             <div className="mt-auto flex flex-col gap-3 border-t border-ds-line pt-4 sm:flex-row sm:items-center sm:justify-between">

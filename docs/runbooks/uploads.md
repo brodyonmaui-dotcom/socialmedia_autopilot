@@ -1,26 +1,39 @@
 # Uploads: laptop or phone → Library (F23)
 
-Code: `apps/web/lib/uploads/` (rules `validate.ts`, data layer `data.ts`, route cores `http.ts`),
-`apps/web/app/library/upload-actions.ts` (check + start), routes under `apps/web/app/media/upload/`
-(part / complete / abort / status), `packages/media/src/storage.ts` (R2 multipart), worker
-`apps/worker/src/jobs/media-ingest.ts` (`media-ingest-tick`). Migration `0017_uploads.sql`.
+**One didn't work?** `pnpm -s editor uploads` (any cloud session with the editor's secret) shows the last 20 uploads and what
+the phone did, line by line. Start there, not with a guess.
+
+Code, in the browser (`apps/web/lib/library/`): the queue and its rules `upload-engine.ts` (tested without a browser), the
+browser's side of it `upload-world.ts`, sending `direct-upload.ts`, making smaller `shrink/`, what survives a reload
+`upload-kept.ts`, the diary `upload-diary.ts`; page `components/library/Uploader.tsx` + `UploadQueue.tsx`, the bar on the other
+pages `UploadBar.tsx`. On the server: `apps/web/lib/uploads/` (rules `validate.ts`, data layer `data.ts`, route cores
+`http.ts`, `diary.ts`), routes under `apps/web/app/media/upload/` (check / start / sign / parts / part / complete / abort /
+status / ask / diary), `packages/media/src/storage.ts` (R2 multipart), worker `apps/worker/src/jobs/media-ingest.ts`
+(`media-ingest-tick`). Migration `0017_uploads.sql`.
 
 ## What it does
 
 1. The Upload page asks which picked files are **already in** (same file name + size as an upload that
    finished as done/duplicate) and skips those.
 2. **Made smaller on the phone** (`apps/web/lib/library/shrink/`): a long 4K or high-bitrate take becomes 1080p before it is
-   sent, about a quarter of the size or less (footage 10 Mbps at 30 a second, finished videos 14 Mbps and only when they are
-   larger than 1080p). The phone's own video chip does it (WebCodecs through `mediabunny`, in a worker, written to the
-   browser's private disk space, never to memory). The next file is made smaller while the current one goes up.
-   **The original goes instead** when the file is under 60 MB, HDR, not readable by this browser, would hardly shrink, when
-   it would take longer than it saves on this connection, when anything fails, when the copy isn't the whole video (length,
-   shape, sound), or on "Send as is". Rules in `plan.ts`; what the phone can't do never costs an upload.
+   sent, a quarter of the size or less (footage 10 Mbps at 30 a second, talking 8, finished videos 14 and only when they are
+   larger than 1080p; HDR three quarters of that). The phone's own video chip does it (WebCodecs through `mediabunny`, in a
+   worker, written to the browser's private disk space; where there is none, up to 400 MB in memory). The next file is made
+   smaller while the current one goes up.
+   - **HDR** (what an iPhone films) stays HDR: the pictures go from the decoder straight to the encoder (HEVC 10 bit, then
+     8 bit, then H.264), because drawing them would flatten the colours.
+   - **Every copy is checked before it goes up:** length, shape, sound, the colour tags, and a few moments drawn next to the
+     original (`looksRight`, at most 6 of 255 apart).
+   - **The original goes instead** when the file is under 60 MB, not readable by this browser, would hardly shrink, when it
+     would take longer than it saves on this connection, when anything fails or doesn't look right, or on "Skip this". Rules
+     in `plan.ts`; what the phone can't do never costs an upload.
+   - **A phone that shuts the page down on it** (short of memory): after two times, videos go up at full size for 12 hours.
 3. Each file (mp4/mov/m4v, up to **12 GB**, `MAX_UPLOAD_BYTES` in `packages/core`; up to **200 per batch**) goes **straight to
    R2** in 16 MB parts, four at a time, over short-lived signed links, into a private multipart upload at
-   `incoming/<uploadId>.<ext>`. A failed part is sent again; one that hasn't moved for 45 s has a dead connection and is
-   sent again on a new one. The page shows the speed and the time left. Only when R2 refuses the browser (no CORS rule) do
-   the parts go through our server, 8 MB at a time.
+   `incoming/<uploadId>.<ext>`. **Each part is read into memory first, checked for its size, then sent:** newer iPhones can
+   send a picked file's own slices empty (WebKit bug 319985). A failed part is sent again; one that hasn't moved for 45 s has
+   a dead connection and is sent again on a new one. The page shows the speed and the time left. Only when R2 refuses the
+   browser (no CORS rule) do the parts go through our server, 8 MB at a time.
 4. **Complete** → status `uploaded`, and the web app sends `select pg_notify('media_ingest', <upload id>)`.
    The worker listens on that channel (its own connection, reconnecting with backoff) and **drains**: it takes
    every `uploaded` row one after another until none are left. The once-a-minute tick is the fallback (a missed
@@ -47,16 +60,36 @@ Code: `apps/web/lib/uploads/` (rules `validate.ts`, data layer `data.ts`, route 
    - Same clean bytes as a clip already in the Library → status `duplicate`, pointing at that clip.
    - Touch-up auto-fix (if on) queues the usual default fix for a newly flagged clip.
 5. The raw `incoming/` object is **deleted** right after done/duplicate, and when an upload is cancelled.
-   After a **failure** it's kept 24 h (to look into it), then the worker deletes it. An upload that broke off (page closed or
-   reloaded, phone locked) goes on where it stopped when the same file is chosen again: the Upload page names it, and only the
-   missing parts are sent. While the page is open it tries again by itself. An upload left
+   After a **failure** it's kept 24 h (to look into it), then the worker deletes it. An upload left
    untouched for 24 h (no part sent, no part link asked for) is closed (`aborted`, "The upload was never finished.") and its parts dropped.
 
+### What an upload survives
+The queue belongs to the open app, not to the Upload page.
+| What happens | What the app does |
+|---|---|
+| Another page of the app | Goes on; a bar on every page shows how far it is |
+| The screen locks, another app | iOS stops the page; it goes on by itself when he's back. While something is on its way the screen stays on (Wake Lock; not in Low Power Mode, then the page asks him to keep it on) |
+| No connection | Tries again after 10 s, 30 s, 1 min, 2 min, then every 5 min, and at once when the connection or the page is back |
+| Signed out | Says so; signing in stays in the same page and it goes on |
+| Reload, app closed | A smaller copy that was finished is still on the phone's disk and goes up by itself. Otherwise the row asks for the video again and only the missing parts are sent |
+| Storage forgot the upload (a day later) | It starts over by itself, once |
+
+### "Tell Claude what to make"
+Each raw video has a field for it on its row (type or talk, with the styles). Saved with the upload (`settings.upload_asks`,
+`packages/media/src/upload-asks.ts`), also while it's still going up; once the clip is in the Library the worker puts it on
+Claude's list as a request and starts a session when "Start right away" is set up. Say nothing, and a long talk is listened to
+for moments as before.
+
 ### Picking videos on an iPhone
-Safari converts every video picked from Photos, one after another, **before the page hears of any of them**, and drops the
-whole pick without a word when one fails (WebKit, `WKFileUploadPanel.mm`, read 2026-12-24). The page can't speed that up;
-it says so while it waits, and says what to do when nothing came. Quicker for long videos: in Photos, Share → Save to Files,
-then Choose files → Choose File: that hands over the original at once. HDR originals picked that way go up unshrunk.
+Two buttons:
+- **Choose from Files** (first, for long videos): the original arrives at once. The input accepts
+  `application/octet-stream`, which makes iOS open Files instead of asking.
+- **Choose from Photos** (short clips): iOS converts every picked video, one after another, **before the page hears of any
+  of them**, and drops the whole pick without a word when one fails (WebKit, `WKFileUploadPanel.mm`, read 2026-12-24). The page
+  can't speed that up; it counts along next to the button and says what to do when nothing came.
+
+Into Files: Photos → the video → Share → Save to Files → On My iPhone. A talk filmed in 4K at 60 a second is 1.5 to 2 GB; the
+page suggests 1080p at 30 (Settings → Camera → Record Video) when it sees one: about seven times smaller from the start.
 
 ### Long recordings (podcasts, long talking takes)
 - **Disk:** before downloading, the worker wants free temp space of **2.2x the file**. Too little → that upload
@@ -104,6 +137,9 @@ Approve & schedule as usual.
 | Failed "Location details survived the clean-up" | A tag the strip couldn't drop | Export the clip again without location (or screen-record it), re-upload |
 | Failed "Processing was interrupted" | The worker stopped mid-file three times | Check the worker's log, then upload it again |
 | Failed "Processing failed (storage error or a damaged file)" | R2 hiccup or an unreadable file | Upload it again; if it repeats, check the file plays on the laptop |
-| Choose files, tap Add, and nothing shows up for minutes | The iPhone is converting them first (see above) | Wait, or pick one or two at a time, or go through Files |
-| "Making it smaller" is slow or odd | An older phone | Tap **Send as is** on that file |
+| Picked from Photos, and nothing shows up for minutes | The iPhone is converting them first (see above) | Go through Files |
+| "Making it smaller" is slow or odd | An older phone | Tap **Skip this, send all …** on that file |
+| "Your iPhone closed the app twice while it made a video smaller" | The phone ran short of memory | Nothing: they go up at full size for 12 hours. The diary says what kind of video it was |
+| A row says the video is needed again | iOS cleared its temporary copy away | Tap the button on it and pick the same video: only the missing parts go |
+| Stuck for another reason | | `pnpm -s editor uploads`: `held` = the connection (with the reason), `refused` = the server said no, `file gone` = iOS took the file away, `smaller … to` nothing = no copy, with `why` |
 | A file shows "already in" but isn't in the Library | It was a duplicate of another clip | Look for the clip it points at |

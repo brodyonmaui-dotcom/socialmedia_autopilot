@@ -1,13 +1,13 @@
 /**
- * Pure logic behind the Library uploader (F23 U2): which picked files count, folder labels, splitting a file
- * into parts, retry with backoff and the 2-files-at-a-time pool. No DOM, no network: tested in __tests__/upload-queue.test.ts.
+ * Pure logic and words behind the Upload page: which picked files count, folder labels, splitting a file into parts,
+ * progress, speed, and what each state is called. No DOM, no network: tested in __tests__/upload-queue.test.ts. The queue
+ * itself is upload-engine.ts.
  */
 
 import { isVideoType, MAX_UPLOAD_BYTES, VIDEO_TYPE_LABELS, type MediaRole, type VideoType } from "@autopilot/core";
 
-export const VIDEO_EXT =["mp4", "mov", "m4v"] as const;
+export const VIDEO_EXT = ["mp4", "mov", "m4v"] as const;
 export const MAX_FILES = 200;
-export const FILE_CONCURRENCY = 2;
 export const TOPIC_MAX = 120;
 export const PART_RETRIES = 3;
 
@@ -77,48 +77,10 @@ export function splitParts(size: number, partSize: number): Part[] {
   return out;
 }
 
-/** 0 for nothing sent yet, else the share of bytes in finished parts plus the current part's loaded bytes, 0..1. */
-export function progressOf(size: number, doneBytes: number, inPartBytes = 0): number {
-  if (size <= 0) return 0;
-  return Math.max(0, Math.min(1, (doneBytes + inPartBytes) / size));
-}
-
 /** Wait before retry number `attempt` (1, 2, 3): 1 s, 2 s, 4 s, capped at 8 s. */
 export function backoffMs(attempt: number): number {
   return Math.min(8000, 1000 * 2 ** Math.max(0, attempt - 1));
 }
-
-/** Run `fn`; on a throw retry up to `retries` more times, waiting `backoffMs` between. `shouldStop` ends early (pause/cancel). */
-export async function withRetry<T>(
-  fn: (attempt: number) => Promise<T>,
-  o: { retries?: number; sleep?: (ms: number) => Promise<void>; shouldStop?: () => boolean } = {},
-): Promise<T> {
-  const retries = o.retries ?? PART_RETRIES;
-  const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
-  for (let attempt = 0; ; attempt++) {
-    try {
-      return await fn(attempt);
-    } catch (err) {
-      if (attempt >= retries || o.shouldStop?.()) throw err;
-      await sleep(backoffMs(attempt + 1));
-    }
-  }
-}
-
-/** Run `worker` over `items` with at most `limit` in flight, starting in order. Resolves when all finished (workers handle their own errors). */
-export async function runPool<T>(items: readonly T[], limit: number, worker: (item: T) => Promise<void>, shouldStop: () => boolean = () => false): Promise<void> {
-  let next = 0;
-  const lane = async () => {
-    while (!shouldStop()) {
-      const i = next++;
-      if (i >= items.length) return;
-      await worker(items[i]!);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, lane));
-}
-
-export const sameFile = (a: { name: string; size: number }, b: { name: string; size: number }): boolean => a.name === b.name && a.size === b.size;
 
 export function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
@@ -127,61 +89,61 @@ export function formatBytes(n: number): string {
   return `${(n / 1024 ** 3).toFixed(1)} GB`;
 }
 
-export type RowStatus = "checking" | "ready" | "already" | "skipped" | "waiting" | "shrinking" | "uploading" | "paused" | "processing" | "done" | "duplicate" | "failed" | "cancelled";
+export type RowStatus = "checking" | "already" | "waiting" | "shrinking" | "uploading" | "paused" | "processing" | "done" | "duplicate" | "failed" | "cancelled";
 
 export interface RowView {
   status: RowStatus;
   /** 0..1 while it is made smaller, then 0..1 while uploading. */
   progress: number;
+  /** Seconds until it's made smaller, once that can be told. */
+  leftS?: number;
+  /** The phone doesn't have the file for us any more. */
+  needsFile?: boolean;
   videoType?: VideoType | null;
   role?: MediaRole;
   /** F33: set when the file is a style example (never posted); the row says so when done. */
   exampleFor?: string | null;
 }
 
-/** "Waiting", "Uploading 45%", "Processing", "Done", "Duplicate", "Failed", "Already in your library"… */
+/** "Waiting", "Uploading 45%", "Uploaded, getting it ready", "Done", "Already in your library"… */
 export function statusLabel(r: RowView): string {
+  const pct = `${Math.min(99, Math.round(r.progress * 100))}%`;
   switch (r.status) {
     case "checking":
       return "Checking…";
-    case "ready":
-      return "Ready";
     case "already":
       return "Already in your library";
-    case "skipped":
-      return "Skipped";
     case "waiting":
       return "Waiting";
     case "shrinking":
-      return `Making it smaller ${Math.round(r.progress * 100)}%`;
+      return `Making it smaller ${pct}${r.leftS === undefined ? "" : ` · ${leftText(r.leftS)}`}`;
     case "uploading":
-      return `Uploading ${Math.round(r.progress * 100)}%`;
+      return r.progress > 0.99 ? "Almost done" : `Uploading ${pct}`; // the last bytes leave the phone before storage has them
     case "paused":
-      return `Paused at ${Math.round(r.progress * 100)}%`;
+      return r.needsFile ? "Needs the video again" : `Paused at ${pct}`;
     case "processing":
-      return "Processing";
+      return "Uploaded, getting it ready";
     case "done":
       return "Done";
     case "duplicate":
-      return "Duplicate";
+      return "Already in your library";
     case "failed":
-      return "Failed";
+      return "Didn't work";
     case "cancelled":
       return "Cancelled";
   }
 }
 
-/** Server status (from the status route) → row status; unknown/uploaded/processing → processing. */
 /** Uploads that broke off when the page went away; "" = none. */
-export function brokenOffText(files: ReadonlyArray<{ name: string; size: number }>): string {
-  if (files.length === 0) return "";
-  const names = files.slice(0, 3).map((f) => `${f.name} (${formatBytes(f.size)})`);
-  const all = files.length > 3 ? `${names.join(", ")} and ${files.length - 3} more` : names.join(", ");
-  return files.length === 1 ? `${all} wasn't finished. Choose it again and it goes on where it stopped.` : `Not finished: ${all}. Choose them again and they go on where they stopped.`;
+export function brokenOffText(names: readonly string[]): string {
+  if (names.length === 0) return "";
+  if (names.length === 1) return `${names[0]} didn't make it all the way. Choose it again to finish it.`;
+  return `Not finished: ${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""}. Choose them again to finish them.`;
 }
-/** Seconds until a broken-off upload is tried again by itself; after the last one it waits for a tap or the connection. */
+/** Seconds until an upload that broke off is tried again by itself; the last one goes on for as long as it takes. */
 export const RESUME_AFTER_S = [10, 30, 60, 120, 300] as const;
 
+/** Server status (from the status route) → row status; unknown/uploaded/processing → processing. */
 export function rowStatusFromServer(s: string): RowStatus {
   if (s === "done") return "done";
   if (s === "duplicate") return "duplicate";
@@ -189,9 +151,6 @@ export function rowStatusFromServer(s: string): RowStatus {
   if (s === "aborted") return "cancelled";
   return "processing";
 }
-
-/** Rows to check on the 5-second poll: the ones the worker is processing. */
-export const needsPolling = (rows: ReadonlyArray<{ status: RowStatus; uploadId?: string }>): string[] => rows.filter((r) => r.status === "processing" && r.uploadId).map((r) => r.uploadId!);
 
 // ---- "New video" choices (S1.3 UI) ----------------------------------------------------------------------------
 
@@ -203,12 +162,14 @@ export interface UploadChoices {
   exampleFor?: string | null;
 }
 
-export const DEFAULT_CHOICES: UploadChoices = { videoType: null, role: "final", topic: "", exampleFor: null };
+export const DEFAULT_CHOICES: UploadChoices = { videoType: null, role: "raw", topic: "", exampleFor: null };
 export const EXAMPLE_HELPER = "Another creator's video that shows the look you want. It is never posted or used as footage: it's archived and only used to learn.";
-export const CHOICES_KEY = "ap.upload.choices";
-export const PICK_TYPE_HINT = "Pick a type first";
-export const RAW_HELPER = "Kept as footage for your edits. It won't be scheduled as is.";
-export const KEEP_OPEN_HINT = "Keep this screen open until it says Done";
+/** "2": the first version remembered "Finished" for everyone who had never chosen. */
+export const CHOICES_KEY = "ap.upload.choices2";
+export const PICK_TYPE_HINT = "Say what it is first";
+export const RAW_HELPER = "Once you've picked it you can tell Claude what to make. Say nothing, and Claude goes through a long talk and shows you its best moments in Review.";
+export const FINAL_HELPER = "Lands in your Library, ready for a caption.";
+export const KEEP_OPEN_HINT = "You can look around the app meanwhile. Keep it open and the screen on: a locked phone pauses it.";
 export const PROXY_NOTICE = "Direct upload isn't set up yet, so this goes through the server (slower)";
 
 /** One line of at most TOPIC_MAX characters (line breaks become spaces). */
@@ -218,7 +179,7 @@ export const cleanTopic = (t: string): string => t.replace(/[\r\n]+/g, " ").slic
 export function parseSavedChoices(raw: string | null | undefined): UploadChoices {
   try {
     const v = JSON.parse(raw ?? "null") as { videoType?: unknown; role?: unknown } | null;
-    return { ...DEFAULT_CHOICES, videoType: v && isVideoType(v.videoType) ? v.videoType : null, role: v?.role === "raw" ? "raw" : "final" };
+    return { ...DEFAULT_CHOICES, videoType: v && isVideoType(v.videoType) ? v.videoType : null, role: v?.role === "final" ? "final" : "raw" };
   } catch {
     return DEFAULT_CHOICES;
   }
@@ -230,9 +191,6 @@ export function startState(c: UploadChoices, selectedCount: number): { canStart:
   if (!c.videoType && !c.exampleFor) return { canStart: false, hint: PICK_TYPE_HINT };
   return { canStart: selectedCount > 0, hint: null };
 }
-
-/** Direct = one file at a time (the engine runs 4 parts in parallel); proxy keeps the 2-file pool. */
-export const concurrencyFor = (proxy: boolean): number => (proxy ? FILE_CONCURRENCY : 1);
 
 /** "In your library as Workout" (+ " · raw take"); null until the row is Done. */
 export function doneNote(r: RowView): string | null {
@@ -304,24 +262,48 @@ export class UploadRate {
   }
 }
 
+export const leftText = (s: number): string => (s < 50 ? "less than a minute left" : s < 3600 ? `about ${Math.max(1, Math.round(s / 60))} min left` : `about ${(s / 3600).toFixed(1)} h left`);
+
 /** "2.4 MB/s · about 3 min left"; "" while it can't be said. */
-export function speedText(bps: number | null, leftBytes: number): string {
-  if (!bps || leftBytes <= 0) return "";
-  const s = leftBytes / bps;
-  const left = s < 50 ? "less than a minute left" : s < 3600 ? `about ${Math.max(1, Math.round(s / 60))} min left` : `about ${(s / 3600).toFixed(1)} h left`;
-  return `${(bps / 1e6).toFixed(bps < 1e6 ? 2 : 1)} MB/s · ${left}`;
-}
+export const speedText = (bps: number | null, leftBytes: number): string => (!bps || leftBytes <= 0 ? "" : `${(bps / 1e6).toFixed(bps < 1e6 ? 2 : 1)} MB/s · ${leftText(leftBytes / bps)}`);
 
 // ---- the phone's own picker -------------------------------------------------------------------------------------
 
-/** Safari on an iPhone or iPad converts every picked video, one after another, before the page hears of any of them. */
+/** Safari on an iPhone or iPad converts every video picked from Photos, one after another, before the page hears of any of them. */
 export const isApplePhone = (n: { userAgent: string; maxTouchPoints?: number }): boolean => /iPhone|iPad|iPod/.test(n.userAgent) || (/Macintosh/.test(n.userAgent) && (n.maxTouchPoints ?? 0) > 1);
 
-/** Shown from the tap on Choose files until the videos (or nothing) arrive. */
-export function pickingText(waitedS: number): string {
-  if (waitedS < 20) return "After you tap Add, your iPhone gets each video ready before it shows up here. Long ones take a few minutes.";
-  return `Still getting them ready (${Math.floor(waitedS / 60)}:${String(Math.floor(waitedS % 60)).padStart(2, "0")}). Keep this page open.`;
+const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+/** Shown from the tap on the button until the videos (or nothing) arrive. */
+export function pickingText(via: "files" | "photos" | "folder" | "drop", waitedS: number): string {
+  if (via !== "photos") return "Pick your videos. They show up here right away.";
+  if (waitedS < 20) return "After you tap Add, your iPhone converts each video before it shows up here. A long one takes a few minutes.";
+  return `Your iPhone is still converting (${mmss(waitedS)}). Keep this page open. Too slow? Go through Files instead: nothing to convert there.`;
 }
 /** Nothing came: a quick close is just a close, a long wait means the phone gave up. */
 export const PICK_GAVE_UP_AFTER_S = 25;
-export const PICK_GAVE_UP = "Your iPhone didn't hand over the videos. Try one or two at a time, or save them to Files first: in Photos tap Share, then Save to Files, then pick them here under Choose File.";
+export const PICK_GAVE_UP = "Your iPhone didn't hand over the videos. Save them to Files first and tap Choose from Files: that skips the converting. The steps are below.";
+
+/** Getting a video out of Photos and into Files, one tap after another. */
+export const INTO_FILES: readonly string[] = [
+  "Open the Photos app and tap the video.",
+  "Tap the share button, bottom left: a square with an arrow up.",
+  "Scroll down and tap Save to Files.",
+  "Pick On My iPhone, then tap Save.",
+  "Come back here and tap Choose from Files.",
+  "Tap your video, then Open. It's under Recents; if not, tap Browse, then On My iPhone.",
+];
+export const INTO_FILES_MANY = "Several at once: in Photos tap Select, tap each video, then the same share button.";
+
+export const CAMERA_TIP = "This one is 4K at 60 frames a second, about 7 times the size of 1080p. For talking videos set your iPhone to 1080p: Settings, Camera, Record Video, 1080p HD at 30 fps. Your edits come out in 1080p either way.";
+
+/** One line for the bar on every other page: what's going on with the uploads. null = nothing to say. */
+export function barText(s: { rows: ReadonlyArray<OverallRow & { needsFile?: boolean }>; paused: boolean; waitingFor: "connection" | "sign-in" | null }): string | null {
+  const round = s.rows.filter((r) => r.queued);
+  const left = round.filter((r) => !FINISHED_UPLOAD.has(r.status) && !r.needsFile);
+  if (left.length === 0) return round.some((r) => r.needsFile) ? "An upload needs its video again" : null;
+  if (s.paused) return "Upload paused";
+  if (s.waitingFor) return s.waitingFor === "sign-in" ? "Sign in again to finish your upload" : "Upload is waiting for the connection";
+  const what = left.length === 1 ? "1 video" : `${left.length} videos`;
+  const small = left.length === left.filter((r) => r.status === "shrinking" || r.status === "waiting").length;
+  return small ? `Getting ${what} ready to upload` : `Uploading ${what} · ${Math.min(99, Math.round((overallProgress(s.rows)?.fraction ?? 0) * 100))}%`;
+}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { cx } from "./cx.js";
 import { Icon } from "./Icon.js";
 
@@ -31,6 +31,12 @@ export function Thumb({
 }) {
   const [failed, setFailed] = useState(false);
   const showImg = Boolean(mediaId) && !failed;
+  const img = useRef<HTMLImageElement>(null);
+  // One that failed before the page's scripts ran told nobody: loaded again, it says so.
+  useEffect(() => {
+    const el = img.current;
+    if (el && mediaId && el.complete && el.naturalWidth === 0) el.src = posterSrc(mediaId);
+  }, [mediaId]);
   return (
     <span
       className={cx(
@@ -41,7 +47,7 @@ export function Thumb({
     >
       {showImg ? (
         // eslint-disable-next-line @next/next/no-img-element -- session-guarded same-origin poster, not optimisable
-        <img src={posterSrc(mediaId!)} alt={alt} loading="lazy" decoding="async" onError={() => setFailed(true)} className="absolute inset-0 h-full w-full object-cover" />
+        <img ref={img} src={posterSrc(mediaId!)} alt={alt} loading="lazy" decoding="async" onError={() => setFailed(true)} className="absolute inset-0 h-full w-full object-cover" />
       ) : (
         <span role="img" aria-label={alt} className="absolute inset-0 flex items-center justify-center text-ds-muted">
           <Icon name="film" size={20} />

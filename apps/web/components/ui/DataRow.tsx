@@ -104,9 +104,12 @@ export function InlineNotice({
   linkLabel,
   action,
   live = false,
+  icon = tone === "info" ? "check" : "alert",
   className,
 }: {
   tone?: NoticeTone;
+  /** Instead of the tone's own: "clock" for something that's still going on. */
+  icon?: IconName;
   children: ReactNode;
   href?: string;
   linkLabel?: string;
@@ -116,7 +119,6 @@ export function InlineNotice({
   live?: boolean;
   className?: string;
 }) {
-  const icon: IconName = tone === "info" ? "check" : "alert";
   const color = tone === "info" ? "text-ds-accent-fg" : tone === "warn" ? "text-ds-warn" : "text-ds-danger";
   return (
     <div

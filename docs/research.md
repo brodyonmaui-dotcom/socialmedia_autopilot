@@ -168,3 +168,11 @@ Meta's docs and help sites aren't reachable from the cloud environment; read as 
 ### Uploading long videos from an iPhone (2026-12-24)
 - **Read in WebKit's source** (`WKFileUploadPanel.mm`, main): a file input that takes video only opens the photo picker in "compatible" mode. iOS converts each picked video before the page gets its `change` event, one at a time; if one fails the whole pick is cancelled. Files picked through the Files app are handed over as they are.
 - **Read in `mediabunny` 1.66.8** (MPL-2.0, no dependencies): reads and writes MP4/MOV in the browser and drives the device's own encoder (WebCodecs). Safari has video WebCodecs since 16.4. Tried here in Chromium with 4K H.264; **not yet tried on a real iPhone**, hence the fallbacks.
+
+### iPhone uploads that never arrive, HDR, and uploading in a Claude chat (2026-12-27)
+- **WebKit bug 319985** (bugs.webkit.org, fix in WebKit pull request 75680): a file picked in a web page can be sent with an **empty body** when the page has a service worker; ours has one for notifications. Other projects report it from iOS 26.5 on; whether 27.x still has it differs by report **(third-party)**. Their cure is ours: read the bytes into memory, send those. **Likely, not proven, as the cause here:** it can't be reproduced without an iPhone; the upload diary will tell.
+- **`accept="application/octet-stream"`** opens the Files picker directly on iOS (WebKit source, and used that way by other projects).
+- **HDR:** the clips filmed on his phone are 4K at 60 a second, HEVC 10 bit, HLG, about 63 Mbit/s (measured on a clip): 3 to 4 minutes = 1.5 to 2 GB. A canvas flattens HLG; decoder → encoder keeps it. Checked with a real clip in the WebKit and Chromium engines: 1080p30 HEVC HLG, on average 1 % off the original, no location tags.
+- **Camera setting (official, support.apple.com/116944):** 4K at 60 a second, HDR and Cinematic need High Efficiency. iOS itself gives about 60 MB a minute for 1080p at 30 and 400 for 4K at 60 under Settings → Camera → Record Video (from memory, not re-read here).
+- **Claude chat (official, support.claude.com/en/articles/8241126):** 500 MB per file, 20 files per chat, and video isn't among the supported types. So the app stays the way in.
+- "Save to Files" keeping the original quality is **not confirmed** by Apple's pages; the diary shows the size that arrives.

@@ -44,9 +44,14 @@ export function InboxItemCard({ row, filter, now }: { row: InboxListRow; filter:
     <li aria-labelledby={titleId} className="flex min-w-0 flex-col gap-3 rounded-ds-lg border border-ds-line bg-ds-card p-4 lg:p-5">
       <div className="flex items-start gap-3">
         <Avatar name={row.authorName} className="mt-0.5" />
-        <div className="flex min-w-0 flex-1 flex-col">
+        <div className="relative flex min-w-0 flex-1 flex-col">
           {row.href ? (
-            <Link id={titleId} href={row.href} className={cx("-mx-1 self-start overflow-hidden text-ellipsis whitespace-nowrap rounded-ds-xs px-1 text-[15px] font-semibold text-ds-text hover:underline", FOCUS)}>
+            // Reaches over the line under it too: the name alone is too thin for a thumb.
+            <Link
+              id={titleId}
+              href={row.href}
+              className={cx("-mx-1 self-start overflow-hidden text-ellipsis whitespace-nowrap rounded-ds-xs px-1 text-[15px] font-semibold text-ds-text after:absolute after:-inset-y-1 after:inset-x-0 after:content-[''] hover:underline", FOCUS)}
+            >
               {row.authorName}
             </Link>
           ) : (

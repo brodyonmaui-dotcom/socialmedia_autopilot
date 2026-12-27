@@ -352,7 +352,8 @@ export default async function PlatformPage({ params, searchParams }: { params: P
       <Tiles d={d} sharedToday={ctx.timeZone ? d.counts.sent : 0} />
       <div className="mt-3 grid grid-cols-1 gap-3 lg:mt-4 lg:grid-cols-12 lg:gap-4">
         <SnapchatToday d={d} list={list} zone={ctx.timeZone} now={now} />
-        <div className="flex flex-col gap-3 lg:col-span-4 lg:gap-4">
+        {/* As tall as what's in them: Safari squeezes two full-height cards into one row and cuts the text off. */}
+        <div className="flex flex-col gap-3 *:h-auto lg:col-span-4 lg:gap-4">
           <StatusCard d={d} />
           <UpcomingCard d={d} />
         </div>

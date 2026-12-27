@@ -98,7 +98,7 @@ Imports:
 | Function | Returns / does |
 |---|---|
 | `markAsExample(db, mediaIds, exampleFor)` | `exampleFor`: a template or a type (`EXAMPLE_FOR`). 1–20 videos: `example_for` set, archived (one already posted stays posted), pending posts rejected with an event; renders made from them archived with their pending posts rejected; queued auto edits of them stopped. Refused while a post of one (or of a render) is publishing / unknown. `{ ok, marked, rejectedPosts, derivedArchived } \| { ok: false, error }`. Settings audit. Migration 0023's guard refuses any new post of an example (AP001). |
-| `startUploadAction({ …, exampleFor? })` (web, `app/library/upload-actions.ts`) | "Style example (never posted)": stored with the upload; ingest creates the row already marked and archived. `markUploadedExampleAction` stays as a no-op fallback. |
+| `POST /app/media/upload/start` `{ …, exampleFor? }` (web; was `startUploadAction`) | "Style example (never posted)": stored with the upload; ingest creates the row already marked and archived. `markUploadedExampleAction` stays as a no-op fallback. |
 | `unmarkExample(db, mediaIds)` | Clears `example_for` (the video stays archived). `{ ok, unmarked }`. |
 | `listExamples(db, exampleFor?)` | `ExampleItem[]`: `{ mediaId, exampleFor, name, durationS, posterUrl, lifecycle, markedAt }`, newest first. |
 
