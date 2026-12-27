@@ -3,11 +3,11 @@
 Ideas to test, not rules. `editing-style.md` wins wherever they differ.
 
 ## Checks worth adding
-- **Repeated takes:** if the same 3 or more words come again within 12 s after a
-  pause, the first attempt is probably a false start. With no pause, only flag it.
-- **Check the finished cut:** transcribe the rendered video again and compare it
-  with the words that were meant to stay. Look closer if under 90% match.
-- **Word times can be about 50 ms off.** Leave at least 0.04 s around a word.
+- **Repeated takes: built 2026-12-27** (`editor hear`). Only with a stop of half a second or more before the repeat: in
+  his talks 8 of 9 repeats without one were meant that way.
+- **Check the finished cut: tried 2026-12-27, not built.** Transcribing a finished talk again gave 96% and only
+  mishearings, for 24 s an edit. Words a cut goes through are found from the word times instead (`editor captions`,
+  0.04 s allowed, since word times can be about that far off).
 - **Mid-rep cuts:** flag a shot when motion in its first or last 0.2 s is above 60%
   of that shot's 90th-percentile motion. Look at the frames before deciding.
 - **Flash frames:** flag any shot under 3 frames. It can happen when a new cut lands

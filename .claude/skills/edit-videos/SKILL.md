@@ -67,8 +67,8 @@ A request that says A NEW TRY: he looked at the numbers of a reel and wants anot
 You see frames, not motion or sound. Say so in `note` when a choice hangs on it (music fit, a rep you couldn't count).
 
 ## Talking videos
-1. `editor hear <id>`. Cut only silences over 2 s, whole false starts and detours, with about 0.25 s of air left on each side; normal pauses stay. No cut at all is often right.
-2. `editor captions <plan>` writes each spoken word with its time into the plan: every word comes up as he says it. Read all of them against `hear` and what makes sense, correct misheard ones in the file (one word per line; leave the times). Cuts changed later? Run it again.
+1. `editor hear <id>`. Cut only silences over 2 s, whole false starts and detours, with about 0.25 s of air left on each side; normal pauses stay. No cut at all is often right. `false start?` in the answer = he stopped and began the same words again: read around it, and if the first try is dead weight, cut from its start to where he begins again. A quick stumble stays.
+2. `editor captions <plan>` writes each spoken word with its time into the plan: every word comes up as he says it. Read all of them against `hear` and what makes sense, correct misheard ones in the file (one word per line; leave the times). Cuts changed later? Run it again. `starts` or `ends inside a word`: move that cut into the pause next to it.
 3. Render, look at 3 or 4 stretches (`--every 0.3`) for the captions, submit.
 4. A second version only when two openings are both strong, or he asks: copy the plan, change the opening, add `"variantOf": "<edit id of the first>"`. They wait in Review as Version A and B; same caption and title are fine. If he redoes one, change only that one, unless his words are about both.
 
