@@ -104,7 +104,8 @@ page suggests 1080p at 30 (Settings → Camera → Record Video) when it sees on
   fails with "Not enough free space on the server for this 9 GB recording…"; others go on, nothing retries.
 - **Storage:** files over 100 MB go to `library/` in 16 MB parts (one PUT stops at 5 GiB); a failure drops the parts.
 - **Time:** the remux limit grows with the size (15 min, about 29 min for 12 GB); the tick may run 6 h. A running file
-  renews its claim every minute, so it counts as interrupted once its worker has been silent for 15 min.
+  renews its claim every 20 s, so it counts as interrupted once its worker has been silent for 3 min. A server update in
+  the middle of a file therefore costs it about 4 minutes, not the file.
 - **Tries:** cut short by a restart, storage or the network → up to two more tries by itself (after 5, then 10 min), then
   "failed". A file refused for what it is fails at once. A transfer without a byte for 60 s is given up and tried again.
 - **Order:** Claude's finished edits go before the files he uploads himself.

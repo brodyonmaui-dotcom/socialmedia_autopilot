@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Hide } from "../../../packages/media/src/index.js";
 import { cropFilter, cutPiece, localSource, parseInfo, pictureFilter, pool, remoteSource, sceneTimes, sh, sourceInfo } from "../source.js";
-import { captionWords, formatWords, phrases, type Words } from "../speech.js";
+import { captionWords, clippedWords, falseStarts, formatWords, phrases, type Words } from "../speech.js";
 
 const info = { durationS: 10, width: 1920, height: 1080, hasAudio: true, hdr: false, fullRange: false };
 
@@ -125,5 +125,36 @@ describe("transcripts", () => {
     expect(formatWords(w)).toEqual(["[1.00-2.00] Hello@1.00 there@1.50", "[65.00-66.00] Again@65.00"]);
     expect(formatWords(w, 1.45, 10)).toEqual(["[1.50-2.00] there@1.50"]);
     expect(phrases(w)).toEqual(["1 (0:01) Hello there", "(63.0 s pause)\n65 (1:05) Again"]);
+  });
+});
+
+describe("false starts", () => {
+  const talk = (...w: Array<[string, number, number]>): Words => [{ s: w[0]![1], e: w[w.length - 1]![2], w }];
+  it("he stops and begins the same words again: from the first try to the second", () => {
+    const w = talk(["So", 0, 0.2], ["today", 0.2, 0.5], ["I", 0.5, 0.6], ["was", 0.6, 0.9], ["So,", 1.8, 2], ["today", 2, 2.3], ["I", 2.3, 2.4], ["trained.", 2.4, 3]);
+    expect(falseStarts(w)).toEqual([{ s: 0, again: 1.8, text: "So today I was" }]);
+  });
+  it("said twice on purpose (no stop), too few words the same, or long ago: nothing", () => {
+    const same = ["what", "a", "privilege"];
+    const at = (t: number): Array<[string, number, number]> => same.map((x, i) => [x, t + i * 0.3, t + i * 0.3 + 0.3]);
+    expect(falseStarts(talk(...at(0), ...at(1)))).toEqual([]);
+    expect(falseStarts(talk(...at(0).slice(0, 2), ...at(2).slice(0, 2)))).toEqual([]);
+    expect(falseStarts(talk(...at(0), ...at(20)))).toEqual([]);
+  });
+  it("three tries give two, each up to the next one", () => {
+    const at = (t: number): Array<[string, number, number]> => [["I", t, t + 0.2], ["never", t + 0.2, t + 0.5], ["said", t + 0.5, t + 0.8]];
+    expect(falseStarts(talk(...at(0), ...at(2), ...at(4))).map((f) => [f.s, f.again])).toEqual([[0, 2], [2, 4]]);
+  });
+});
+
+describe("words a cut goes through", () => {
+  const words = new Map<string, Words>([["a", [{ s: 1, e: 4, w: [["timing", 1, 1.5], ["matters", 3, 3.6]] }]]]);
+  it("names the word at either end; a cut beside it, or within the error of the times, is clean", () => {
+    expect(clippedWords(words, [{ mediaId: "a", inS: 1.2, outS: 3.3 }]).map((c) => [c.clip, c.at, c.word])).toEqual([[1, "start", "timing"], [1, "end", "matters"]]);
+    expect(clippedWords(words, [{ mediaId: "a", inS: 0.75, outS: 3.57 }])).toEqual([]);
+  });
+  it("two pieces that run on, only framed differently, clip nothing; a clip without words neither", () => {
+    expect(clippedWords(words, [{ mediaId: "a", inS: 0, outS: 1.2 }, { mediaId: "a", inS: 1.2, outS: 2 }])).toEqual([]);
+    expect(clippedWords(words, [{ mediaId: "b", inS: 0, outS: 1.2 }])).toEqual([]);
   });
 });

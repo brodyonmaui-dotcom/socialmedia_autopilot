@@ -26,7 +26,7 @@ import { api, download, get, postFile, uploadEdit } from "./api.js";
 import { gymLook, lightOf, lightProblem, type LightWish } from "./light.js";
 import { listen, soundLine } from "./listen.js";
 import { formatState, longTakes, todoLine } from "./state.js";
-import { captionWords, formatWords, phrases, type Words } from "./speech.js";
+import { captionWords, clippedWords, falseStarts, formatWords, phrases, type Words } from "./speech.js";
 import { formatUploads, type UploadsAnswer } from "./uploads.js";
 import { cutPiece, DOWNLOAD_MAX_BYTES, localSource, LONG_S, lumaHistogram, measurePeak, pictureFilter, pool, remoteSize, remoteSource, sceneTimes, sh, sourceInfo, type Source, type SourceInfo } from "./source.js";
 
@@ -418,6 +418,7 @@ export async function main(argv: string[]): Promise<void> {
     // A short take, or a chosen part: every word with its time, and the pauses. A whole long take: one line per phrase.
     const close = to - from <= LONG_S || opt.from != null || opt.to != null;
     for (const l of close ? formatWords(words, from, to) : phrases(words)) say(l);
+    for (const f of falseStarts(words)) if (f.again > from && f.s < to) say(`false start? ${f.s.toFixed(2)}, begins again at ${f.again.toFixed(2)}: ${f.text}`);
     if (!close) return say(`${words.length} phrases of ${Math.round(info.durationS / 60)} min. Times of the words: hear ${id} --from <s> --to <s>`);
     return say(`silences: ${(await pauses(id, from, to)).map((x) => `${x.start.toFixed(2)}-${x.end.toFixed(2)}`).join(" ") || "none"}`);
   }
@@ -434,6 +435,7 @@ export async function main(argv: string[]): Promise<void> {
     // One word per line, so a misheard one is easy to correct in the file.
     const next = { ...plan, captionsFor: cutsOf(edl), edl: { ...raw, captions: { ...(y != null ? { y } : {}), words: "WORDS" } } };
     writeFileSync(pos[0]!, `${JSON.stringify(next, null, 1).replace('"WORDS"', () => `[\n${words.map((w) => `    ${JSON.stringify(w)}`).join(",\n")}\n   ]`)}\n`);
+    for (const c of clippedWords(heard, edl.clips)) say(`cut ${c.clip} ${c.at === "start" ? "starts" : "ends"} inside a word: "${c.word}" runs from ${c.s.toFixed(2)} to ${c.e.toFixed(2)}. Move the cut and run captions again.`);
     return say(`${words.length} words written into ${pos[0]}. Read them, correct what was misheard:\n${words.map((w) => w[0]).join(" ")}`);
   }
   if (cmd === "plan") {

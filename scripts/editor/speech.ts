@@ -42,3 +42,48 @@ export function phrases(words: Words): string[] {
     return `${gap >= 1.5 ? `(${gap.toFixed(1)} s pause)\n` : ""}${Math.floor(p.s)} (${clock(p.s)}) ${p.w.map(([t]) => t).join(" ")}`;
   });
 }
+
+const plain = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}']/gu, "");
+const said = (words: Words) => words.flatMap((p) => p.w).filter(([t]) => plain(t));
+
+/** A false start: he stops, then begins the same three words or more again. Without a stop it's nearly always meant that way (8 of 9 in his takes, 2026-12-27). */
+export const FALSE_START = { words: 3, pauseS: 0.5, withinS: 12 } as const;
+export interface FalseStart {
+  /** Where the first attempt begins and where the second one does: taking it out means cutting from `s` to `again`. */
+  s: number;
+  again: number;
+  text: string;
+}
+export function falseStarts(words: Words): FalseStart[] {
+  const w = said(words);
+  const key = w.map(([t]) => plain(t));
+  const out: FalseStart[] = [];
+  for (let j = 1; j < w.length; j++) {
+    if (w[j]![1] - w[j - 1]![2] < FALSE_START.pauseS) continue;
+    // The nearest attempt before the pause: he may have tried it more than once.
+    for (let i = j - 1; i >= 0 && w[j]![1] - w[i]![1] <= FALSE_START.withinS; i--) {
+      let same = 0;
+      while (i + same < j && j + same < w.length && key[i + same] === key[j + same]) same++;
+      if (same < FALSE_START.words) continue;
+      out.push({ s: w[i]![1], again: w[j]![1], text: w.slice(i, j).map(([t]) => t).join(" ") });
+      break;
+    }
+  }
+  return out;
+}
+
+/** Word times are off by about this much, so a cut this close to a word may still be clean. */
+const EDGE_S = 0.04;
+/** Words a cut goes through: half of it is heard, or half is missing. A place where the next piece just runs on isn't a cut. Pure. */
+export function clippedWords(words: ReadonlyMap<string, Words>, clips: ReadonlyArray<{ inS: number; outS: number; mediaId: string }>): Array<{ clip: number; at: "start" | "end"; word: string; s: number; e: number }> {
+  const out: Array<{ clip: number; at: "start" | "end"; word: string; s: number; e: number }> = [];
+  clips.forEach((c, i) => {
+    const runsOn = (a: typeof c | undefined, b: typeof c | undefined) => !!a && !!b && a.mediaId === b.mediaId && Math.abs(a.outS - b.inS) < 0.001;
+    const through = (t: number) => said(words.get(c.mediaId) ?? []).find(([, s, e]) => s < t - EDGE_S && e > t + EDGE_S);
+    for (const [at, t, skip] of [["start", c.inS, runsOn(clips[i - 1], c)], ["end", c.outS, runsOn(c, clips[i + 1])]] as const) {
+      const w = skip ? undefined : through(t);
+      if (w) out.push({ clip: i + 1, at, word: w[0], s: w[1], e: w[2] });
+    }
+  });
+  return out;
+}

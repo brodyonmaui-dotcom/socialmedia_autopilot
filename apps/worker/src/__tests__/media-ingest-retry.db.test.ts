@@ -132,6 +132,16 @@ describe.skipIf(!url)("ingest order and retries (db, fake storage + runner)", ()
     expect(await tries()).toEqual({});
   });
 
+  it("cut short by a server update: picked up again after 3 quiet minutes, a file still being worked on is left alone", async () => {
+    const [dead, busy] = [await uploaded(), await uploaded()];
+    const quietFor = (id: string, mins: number) => db.query("update uploads set status = 'processing', updated_at = now() - make_interval(mins => $2) where id = $1", [id, mins]);
+    await quietFor(dead, 4);
+    await quietFor(busy, 2);
+    expect(await runMediaIngestOnce(deps([dead, busy]))).toMatchObject({ kind: "done", uploadId: dead });
+    expect((await row(busy)).status).toBe("processing");
+    await db.query("delete from uploads where id = $1", [busy]);
+  });
+
   it("a worker that died: Claude's edit is taken up again and lands in Review; after two rescues it fails and says so", async () => {
     const ok = await uploaded();
     const okEdit = await cloudEdit(ok);
