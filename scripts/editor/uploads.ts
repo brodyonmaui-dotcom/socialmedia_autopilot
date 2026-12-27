@@ -1,4 +1,4 @@
-/** `editor uploads`: the last uploads and the phone's own diary of them (apps/web/lib/uploads/diary.ts), a line each. */
+/** `editor uploads`: the last uploads and the phone's own diary of them (packages/media/src/upload-diary.ts), a line each. */
 export interface UploadsAnswer {
   uploads: Array<{ name: string; bytes: number; status: string; error: string | null; startedAt: string; minutes: number | null; claude: boolean }>;
   diary: Array<{ at: string; what: string } & Record<string, unknown>>;

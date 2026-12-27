@@ -9,6 +9,7 @@ import {
   Conversion,
   EncodedAudioPacketSource,
   EncodedPacketSink,
+  EncodedVideoPacketSource,
   Input,
   MP4,
   Mp4OutputFormat,
@@ -19,11 +20,13 @@ import {
   VideoSample,
   VideoSampleSink,
   VideoSampleSource,
+  type EncodedPacket,
   type InputVideoTrack,
   type StreamTargetChunk,
   type VideoCodec,
 } from "mediabunny";
 import type { MediaRole, VideoType } from "@autopilot/core";
+import { SAMPLE_TRACK } from "@autopilot/core/src/upload-limits.js";
 import { apartOf, colorTagsMatch, HEVC_SHARE, LOOK_SIDE, middleOf, shrinkPlan, type ColorTags, type CopyFacts, type Look, type ShrinkPlan, type VideoFacts } from "./plan.js";
 
 export interface ShrinkAsk {
@@ -133,9 +136,14 @@ const outputTo = (paper: Paper): Output =>
 // ---- making it --------------------------------------------------------------------------------------------------
 
 type Report = (progress: number) => void;
+interface Made {
+  codec: string;
+  /** Untouched pictures of the original in it. */
+  samples: number;
+}
 
 /** Every picture drawn smaller and turned upright, then encoded. */
-async function drawn(input: Input, plan: Go, paper: Paper, report: Report): Promise<string> {
+async function drawn(input: Input, plan: Go, paper: Paper, report: Report): Promise<Made> {
   const { creationTime } = await input.getMetadataTags();
   const conversion = await Conversion.init({
     input,
@@ -158,21 +166,39 @@ async function drawn(input: Input, plan: Go, paper: Paper, report: Report): Prom
   if (!conversion.isValid) throw new Error("can't convert");
   conversion.onProgress = report;
   await conversion.execute();
-  return "avc";
+  return { codec: "avc", samples: 0 };
 }
 
-/** 10 bits as filmed, else 8. All of them carry the original's colour tags. */
+/** 10 bits as filmed, else 8. */
 const HDR_CODECS: ReadonlyArray<{ codec: VideoCodec; full: string }> = [
   { codec: "hevc", full: "hvc1.2.4.L123.B0" },
   { codec: "hevc", full: "hvc1.1.6.L123.B0" },
   { codec: "avc", full: "avc1.64002a" },
 ];
 
+/** Where in the video the copy is held against the original, here and on the server. */
+const LOOK_AT = [0.2, 0.5, 0.8];
+
+/**
+ * A few of the original's own pictures, as the camera wrote them (about half a MB each), go along in a second track. An
+ * iPhone calls whatever its encoder makes ordinary colour; with these the server sees which colours the copy really
+ * holds, and labels it right (packages/media true-colors.ts).
+ */
+async function samplesOf(video: InputVideoTrack, from: number, durationS: number): Promise<EncodedPacket[]> {
+  const sink = new EncodedPacketSink(video);
+  const found: EncodedPacket[] = [];
+  for (const share of LOOK_AT) {
+    const p = await sink.getKeyPacket(from + durationS * share);
+    if (p && p.timestamp > (found.at(-1)?.timestamp ?? -Infinity)) found.push(p); // a short video has fewer
+  }
+  return found.map((p) => p.clone({ timestamp: Math.max(0, p.timestamp - from) }));
+}
+
 /**
  * The pictures go from the decoder to the encoder untouched; the encoder was asked for a smaller size and scales them
  * itself, as calls in the browser have always done it. No canvas, so HDR colours stay what the camera wrote.
  */
-async function straight(input: Input, plan: Go, paper: Paper, report: Report, use: (typeof HDR_CODECS)[number]): Promise<string> {
+async function straight(input: Input, plan: Go, paper: Paper, report: Report, use: (typeof HDR_CODECS)[number]): Promise<Made> {
   const video = (await input.getPrimaryVideoTrack())!;
   const sound = await input.getPrimaryAudioTrack();
   const turn = await video.getRotation();
@@ -201,9 +227,15 @@ async function straight(input: Input, plan: Go, paper: Paper, report: Report, us
 
   const words = sound ? new EncodedAudioPacketSource("aac") : null;
   if (words) output.addAudioTrack(words);
+  const samples = await samplesOf(video, from, durationS).catch(() => []);
+  const alongside = samples.length ? new EncodedVideoPacketSource((await video.getCodec())!) : null;
+  if (alongside) output.addVideoTrack(alongside, { rotation: turn, languageCode: SAMPLE_TRACK, disposition: { default: false } });
   const { creationTime } = await input.getMetadataTags();
   if (creationTime) output.setMetadataTags({ creationTime });
   await output.start();
+  const asFilmed = { decoderConfig: (await video.getDecoderConfig()) ?? undefined };
+  for (const p of samples) await alongside!.add(p, asFilmed);
+  alongside?.close(); // a track that's open and empty would hold back the others
 
   const packets = sound ? new EncodedPacketSink(sound).packets() : null;
   const about = sound ? { decoderConfig: (await sound.getDecoderConfig()) ?? undefined } : undefined;
@@ -228,7 +260,7 @@ async function straight(input: Input, plan: Go, paper: Paper, report: Report, us
   await soundUpTo(Infinity);
   words?.close();
   await output.finalize();
-  return use.codec;
+  return { codec: use.full, samples: samples.length };
 }
 
 /** A trimmed video can start before its own zero: what lies before isn't shown. */
@@ -262,15 +294,19 @@ async function keyPicture(track: InputVideoTrack, at: number, told: boolean): Pr
   return frame ? { sample: new VideoSample(frame, { rotation: await track.getRotation() }), at: packet.timestamp, tags: tagsOf(frame.colorSpace) } : null;
 }
 
+/** How this browser holds a picture, for the upload diary. */
+const heldAs = (s: VideoSample): string => [s.format, s.colorSpace.primaries, s.colorSpace.transfer, s.colorSpace.matrix, s.colorSpace.fullRange ? "full" : "video"].map((x) => x ?? "?").join(" ");
+
 /** The same few moments of the original and the copy, drawn the same way. */
-async function compare(original: Input, copy: Input, facts: VideoFacts): Promise<Look> {
+async function compare(original: Input, copy: Input, facts: VideoFacts): Promise<Omit<Look, "samples">> {
   const a = (await original.getPrimaryVideoTrack())!;
   const b = (await copy.getPrimaryVideoTrack())!;
   const from = await startOf(original);
   const source = new VideoSampleSink(a);
   const apart: Array<number | null> = [];
   let tags: Look["tags"] = "none";
-  for (const share of [0.2, 0.5, 0.8]) {
+  let seen: Look["seen"];
+  for (const share of LOOK_AT) {
     let small = await keyPicture(b, facts.durationS * share, false);
     if (!small) continue;
     tags = colorTagsMatch(facts.color, small.tags);
@@ -279,11 +315,12 @@ async function compare(original: Input, copy: Input, facts: VideoFacts): Promise
       small = await keyPicture(b, facts.durationS * share, true);
     }
     const big = small && (await source.getSample(small.at + from));
+    if (small && big) seen = { original: heldAs(big), copy: heldAs(small.sample) };
     if (small && big) apart.push(apartOf(pictureOf(big), pictureOf(small.sample)));
     big?.close();
     small?.sample.close();
   }
-  return { tags, apart: middleOf(apart) };
+  return { tags, apart: middleOf(apart), ...(seen ? { seen } : {}) };
 }
 
 // ---- all of it --------------------------------------------------------------------------------------------------
@@ -306,11 +343,11 @@ async function shrink({ file, role, videoType, to }: ShrinkAsk): Promise<void> {
     said = now;
     ctx.postMessage({ kind: "progress", progress });
   };
-  const make = async (run: (paper: Paper) => Promise<string>) => {
+  const make = async (run: (paper: Paper) => Promise<Made>) => {
     const paper = await onDisk(to).catch(() => inMemory());
     try {
-      const codec = await run(paper);
-      return { codec, copy: await paper.finish(), onDisk: paper.onDisk };
+      const done = await run(paper);
+      return { ...done, copy: await paper.finish(), onDisk: paper.onDisk };
     } finally {
       paper.close();
     }
@@ -331,7 +368,7 @@ async function shrink({ file, role, videoType, to }: ShrinkAsk): Promise<void> {
   const check = open(made.copy);
   const after = await factsOf(check, made.copy.size);
   if (!after) throw new Error("unreadable copy");
-  const look = await compare(input, check, facts);
+  const look: Look = { ...(await compare(input, check, facts)), samples: made.samples };
   check.dispose();
   input.dispose();
   ctx.postMessage({ kind: "done", after, look, codec: made.codec, copy: made.onDisk ? null : made.copy });

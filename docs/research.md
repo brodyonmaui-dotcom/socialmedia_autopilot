@@ -176,3 +176,10 @@ Meta's docs and help sites aren't reachable from the cloud environment; read as 
 - **Camera setting (official, support.apple.com/116944):** 4K at 60 a second, HDR and Cinematic need High Efficiency. iOS itself gives about 60 MB a minute for 1080p at 30 and 400 for 4K at 60 under Settings → Camera → Record Video (from memory, not re-read here).
 - **Claude chat (official, support.claude.com/en/articles/8241126):** 500 MB per file, 20 files per chat, and video isn't among the supported types. So the app stays the way in.
 - "Save to Files" keeping the original quality is **not confirmed** by Apple's pages; the diary shows the size that arrives.
+
+### The first real iPhone uploads through the new way (2026-12-27)
+- **Measured on the creator's iPhone** (Safari 27.2, read from the upload diary): a talk of 8.4 minutes, 6.65 GB (4K at 60 a second, HLG) became **244 MB in 3 minutes**; one of 4.4 minutes, 3.51 GB, **128 MB in 1.6 minutes**. 1080p at 30, HEVC.
+- **Its encoder labels the copy as ordinary colour** (`iec61966-2-1` / `bt709`) although the original says HLG / BT.2020, and drawn on the same phone the two are only 0.3 of 255 apart. Our check took the label at its word and sent the originals. Since then the copy carries three of the original's own pictures and the server decides by the numbers (runbook uploads.md). Whether the pixels really are untouched on his phone shows in the first `colors` line of the diary.
+- **What the numbers say in the lab** (a real clip of his, ffmpeg 6.1 and 9.1): untouched pixels under the wrong label 0.3 to 0.7 apart, written with the other matrix 0.3 to 1.8, really converted 4 to 13.
+- **The empty-upload bug of WebKit wasn't his cause here:** his page had no service worker in control and no part failed. Size was: 6.65 GB takes 30 minutes at 30 Mbit/s.
+- **Newer ffmpeg converts between video and full range on its own** inside a filter chain (seen with 9.1, not with 6.1): `in_range=tv` on a full-range file gives other numbers there. Ask for the output range only.

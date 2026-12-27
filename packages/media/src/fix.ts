@@ -5,6 +5,7 @@ import { parseLoudnormMeasurement, type LoudnormMeasurement } from "./parse.js";
 import { probe, probeLocationTagKeys } from "./probe.js";
 import type { QaResult, Segment } from "./qa.js";
 import { FIX_OP_ORDER, OP_FOR_CODE, type FixOp, type QaIssueCode } from "./qa-types.js";
+import type { ColorLabel } from "./true-colors.js";
 
 export { FIX_OP_ORDER, OP_FOR_CODE, OPT_IN_OPS, type FixOp } from "./qa-types.js";
 
@@ -60,6 +61,8 @@ export interface FixPlan {
   steps: Array<"measure-loudness" | "encode">;
   /** Set when the plan must not run (plain words); runFix refuses it. */
   refusal: string | null;
+  /** A copied video whose own colour label is wrong gets this one (true-colors.ts). */
+  label?: ColorLabel & { codec: string };
 }
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -180,6 +183,15 @@ export function padFilters(v: string, pre = ""): string[] {
   ];
 }
 
+const COLOR_NUMBERS: Record<string, number> = { bt709: 1, bt2020: 9, bt2020nc: 9, smpte2084: 16, "arib-std-b67": 18 };
+/** The same pictures under another colour label, on the file and inside the video itself. */
+function labelArgs(l: NonNullable<FixPlan["label"]>): string[] {
+  const n = [l.primaries, l.transfer, l.matrix].map((x) => COLOR_NUMBERS[x]);
+  if (n.some((x) => x === undefined) || !/^(hevc|h264)$/.test(l.codec)) return [];
+  const inside = `${l.codec}_metadata=colour_primaries=${n[0]}:transfer_characteristics=${n[1]}:matrix_coefficients=${n[2]}`;
+  return ["-color_primaries", l.primaries, "-color_trc", l.transfer, "-colorspace", l.matrix, "-bsf:v", inside];
+}
+
 /**
  * The encode (pure). Always: all metadata + chapters dropped, `+faststart`, one video + at most one audio
  * stream. Re-encode path: H.264 high, yuv420p, even size, AAC 48 kHz; ffmpeg's autorotate bakes any
@@ -192,8 +204,9 @@ export function encodeArgs(input: string, out: string, p: FixPlan, measured?: Lo
   const audioFilter = p.loudness ? `${loudnormApply(measured!)},aresample=48000` : "aresample=48000";
 
   if (!p.reencodeVideo) {
+    const label = p.label ? labelArgs(p.label) : [];
     const audio = !p.hasAudio ? [] : p.loudness ? ["-map", "0:a:0", "-af", audioFilter, ...AAC] : ["-map", "0:a:0", "-c:a", "copy"];
-    return ["-hide_banner", "-nostats", "-i", input, "-map", "0:v:0", "-c:v", "copy", ...audio, "-sn", "-dn", ...tail];
+    return ["-hide_banner", "-nostats", "-i", input, "-map", "0:v:0", "-c:v", "copy", ...label, ...audio, "-sn", "-dn", ...tail];
   }
 
   const graph: string[] = [];

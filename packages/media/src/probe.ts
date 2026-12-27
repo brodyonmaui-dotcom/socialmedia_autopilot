@@ -93,6 +93,21 @@ export async function probeWithTags(filePath: string): Promise<{ probe: ProbeRes
   return { probe: probeFromJson(data, filePath), locationKeys: findLocationTagKeys(data), deviceKeys: findDeviceTagKeys(data) };
 }
 
+/** A video track as ffprobe lists it (all values are text). */
+export interface VideoTrack {
+  index: number;
+  nb_frames?: string;
+  avg_frame_rate?: string;
+  color_transfer?: string;
+  color_primaries?: string;
+  tags?: { language?: string };
+}
+/** ONE ffprobe of a raw upload: the facts, plus its video tracks (a copy made on the phone has a second one, true-colors.ts). */
+export async function probeWithTracks(filePath: string): Promise<{ probe: ProbeResult; videoTracks: VideoTrack[] }> {
+  const data = await ffprobeJson(filePath);
+  return { probe: probeFromJson(data, filePath), videoTracks: data.streams.filter((s: { codec_type?: string }) => s.codec_type === "video") };
+}
+
 function probeFromJson(data: any, filePath: string): ProbeResult {
   const video = (data.streams as Array<Record<string, unknown>>).find((s) => s.codec_type === "video");
   const audio = (data.streams as Array<Record<string, unknown>>).find((s) => s.codec_type === "audio");

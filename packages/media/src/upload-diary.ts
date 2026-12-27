@@ -1,8 +1,10 @@
-// The upload diary (server only): what the creator's phone did while uploading, a line at a time, for finding out why
-// something didn't work without asking him for screenshots. File names, sizes, times and error names; nothing else. One
-// settings row, the newest lines only.
-import { changeSettingRow, readSettingRow } from "@autopilot/media/src/settings-row.js";
-import type { Queryable } from "./data.js";
+/**
+ * The upload diary: what the creator's phone did while uploading, a line at a time, for finding out why something didn't
+ * work without asking for screenshots; the worker adds what it found in a file. File names, sizes, times, colour labels
+ * and error names; nothing else. One settings row, the newest lines only.
+ */
+import type { AutoEditDb } from "./sessions.js";
+import { changeSettingRow, readSettingRow } from "./settings-row.js";
 
 export const DIARY_KEY = "upload_diary";
 export const DIARY_KEEP = 400;
@@ -16,13 +18,13 @@ const isLine = (l: unknown): l is DiaryLine => {
 };
 
 /** false = not a list of lines. Lines that are too long are left out. */
-export async function addDiary(db: Queryable, lines: unknown): Promise<boolean> {
+export async function addDiary(db: AutoEditDb, lines: unknown): Promise<boolean> {
   if (!Array.isArray(lines) || lines.length > LINES_MAX) return false;
   const good = lines.filter(isLine);
   if (good.length) await changeSettingRow(db, DIARY_KEY, (v) => ({ value: [...(Array.isArray(v) ? v : []), ...good].slice(-DIARY_KEEP), out: null }));
   return true;
 }
-export async function readDiary(db: Queryable): Promise<DiaryLine[]> {
+export async function readDiary(db: AutoEditDb): Promise<DiaryLine[]> {
   const v = await readSettingRow(db, DIARY_KEY);
   return Array.isArray(v) ? v.filter(isLine) : [];
 }

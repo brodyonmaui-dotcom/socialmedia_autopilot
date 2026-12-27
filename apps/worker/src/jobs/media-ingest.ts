@@ -44,9 +44,11 @@ import {
   type MultipartStorage,
   type ProbeResult,
   type QaResult,
+  type TrueColors,
 } from "@autopilot/media";
 import { changeSettingRow, readSettingRow } from "@autopilot/media/src/settings-row.js";
 import { listUploadAsk } from "@autopilot/media/src/upload-asks.js";
+import { addDiary } from "@autopilot/media/src/upload-diary.js";
 import pg from "pg";
 import { QUEUES } from "../queue.js";
 import { inTransaction, raiseMediaConfigAlert, type Queryable } from "./media-common.js";
@@ -102,8 +104,8 @@ export type IngestStorage = MediaStorage & Pick<MultipartStorage, "abortMultipar
 
 /** The ffmpeg side, injectable so the job's DB behaviour is testable without ffmpeg. */
 export interface IngestRunner {
-  /** ONE pass: writes `out` with all metadata stripped (never over `input`). Returns the camera's capture time from the raw file, if any (a date, not a place), and its duration. */
-  strip(input: string, out: string, opts: { timeoutMs?: number }): Promise<{ capturedAt: string | null; durationS?: number }>;
+  /** ONE pass: writes `out` with all metadata stripped (never over `input`). Returns the camera's capture time from the raw file, if any (a date, not a place), its duration, and what was found out about a phone copy's colours. */
+  strip(input: string, out: string, opts: { timeoutMs?: number }): Promise<{ capturedAt: string | null; durationS?: number; colors?: TrueColors | null }>;
   /** ONE ffprobe of the clean file: the facts plus the location-capable and device tag keys still in it (keys only). */
   probeClean(path: string): Promise<{ probe: ProbeResult; locationKeys: string[]; deviceKeys: string[] }>;
   /** ONE ffmpeg process: the poster JPEG (written to `jpg`) and the fingerprint. Never throws. */
@@ -117,7 +119,7 @@ export interface IngestRunner {
 }
 
 /** Strip = the touch-up engine's strip-only plan (stream copy) in ONE ffmpeg pass; if the codecs can't be copied into mp4, re-encode once. */
-export async function stripUpload(input: string, out: string, opts: { timeoutMs?: number } = {}): Promise<{ capturedAt: string | null; durationS: number }> {
+export async function stripUpload(input: string, out: string, opts: { timeoutMs?: number } = {}): ReturnType<typeof stripRemux> {
   return stripRemux(input, out, opts);
 }
 
@@ -364,8 +366,14 @@ export async function runMediaIngestOnce(d: MediaIngestDeps): Promise<MediaInges
     const input = join(tmp, "raw");
     const out = join(tmp, "clean.mp4");
     await d.storage.download(job.r2_key, input);
-    const { capturedAt, durationS: rawDurationS } = await timed("remux", () => withFfmpeg("ingest", () => runner.strip(input, out, { timeoutMs: d.timeoutMs ?? remuxTimeoutMs(rawBytes) })));
+    const { capturedAt, durationS: rawDurationS, colors } = await timed("remux", () => withFfmpeg("ingest", () => runner.strip(input, out, { timeoutMs: d.timeoutMs ?? remuxTimeoutMs(rawBytes) })));
     rmSync(input, { force: true }); // the raw copy (may carry location) leaves disk as soon as the clean one exists
+    if (colors) {
+      const { label, ...found } = colors;
+      const says = { ...found, label: label ? `${label.primaries}/${label.transfer}/${label.matrix}` : "as it says" };
+      log(`[media-ingest] ${tag} · colours: ${says.label} (it said ${says.said}) · ${says.same ?? "?"} apart as filmed, ${says.converted ?? "?"} as ordinary, ${says.pictures} pictures`);
+      await addDiary(d.db, [{ at: new Date().toISOString(), what: "colors", name: job.original_name.slice(0, 200), ...says }]).catch(() => {});
+    }
     // The single post-strip check: one ffprobe gives the facts AND the location/device tag keys.
     const clean = await timed("probe", () => runner.probeClean(out));
     if (clean.locationKeys.length || clean.deviceKeys.length) {
