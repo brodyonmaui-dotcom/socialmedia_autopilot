@@ -112,7 +112,7 @@ describe("PastDraftsDialog (F30 confirm)", () => {
     expect(html).toContain("Move 2 past drafts");
     expect(html).toContain("Move 2</button>");
     expect(html).toContain(">Day 10</span>"); // the series label, since the title doesn't say it
-    expect(html).toContain("no open slot in the next 7 days");
+    expect(html).toContain("no open slot in the next 30 days");
     expect(html).not.toContain('value="33333333-3333-4333-8333-333333333333"');
     expect(html).toContain("nothing is approved or posted");
   });

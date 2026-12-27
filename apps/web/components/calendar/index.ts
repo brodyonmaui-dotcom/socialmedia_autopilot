@@ -6,4 +6,5 @@ export * from "./WeekView.js";
 export * from "./Dialogs.js";
 export * from "./ResetDialog.js";
 export * from "./PastDraftsDialog.js";
+export * from "./MoveUpDialog.js";
 export * from "./PlayThumb.js";

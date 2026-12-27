@@ -3,7 +3,7 @@
 // queues or publishes, and only status 'draft' rows are ever written.
 //
 // Same rules as every other placement:
-//  - Slots: createSlotPicker's rule (slotPicker: assignSlots, sameDay = earliest free time, 7-day horizon),
+//  - Slots: createSlotPicker's rule (slotPicker: assignSlots, sameDay = earliest free time, 30-day horizon),
 //    against every non-rejected timed post minus the movers, so caps, gaps and taken times hold.
 //  - Order per platform: oldest first; a series keeps its day order (Day 10 never lands after Day 11).
 //  - Duplicate guard v2: the same video on the platform within 90 days of the NEW time → skipped ("duplicate").
@@ -22,6 +22,7 @@ import {
   localHHMM,
   PLATFORMS,
   seriesOf,
+  SLOT_HORIZON_DAYS,
   videoFamily,
   type CadenceSettings,
   type ClipSibling,
@@ -37,7 +38,7 @@ export const PAST_DRAFT_LEAD_MS = 30 * 60_000;
 /** The auto-roll only moves drafts MORE than this far past their time (the calendar's fix works at once). */
 export const ROLL_GRACE_MS = 15 * 60_000;
 
-/** no-slot: nothing free in the next 7 days · duplicate: the duplicate guard · locked: 0019/0021 · not-past: not a past draft (any more). */
+/** no-slot: nothing free in the next 30 days · duplicate: the duplicate guard · locked: 0019/0021 · not-past: not a past draft (any more). */
 export type PastDraftSkip = "no-slot" | "duplicate" | "locked" | "not-past";
 
 /** What the planner needs about one item (always read from the DB). */
@@ -125,7 +126,7 @@ export function orderPastDrafts<T extends { id: string; platform: Platform; sche
 /**
  * Pure. Plans the move of every past draft among `candidates`:
  *  1. not a past draft → "not-past"; locked clip → "locked" (neither takes a slot);
- *  2. the rest in orderPastDrafts order, each the earliest open slot for its platform in [now + 30 min, + 7 days)
+ *  2. the rest in orderPastDrafts order, each the earliest open slot for its platform in [now + 30 min, + 30 days)
  *     (`picker`, default slotPicker over ctx.existing) → none: "no-slot";
  *  3. per platform the picked times are sorted and handed out in that order (the set of times is what caps and gaps
  *     allow; the hand-out keeps oldest first and series day order even when a later pick found an earlier flex time);
@@ -205,7 +206,7 @@ export function instantText(iso: string, timeZone: string): string {
 const NAME: Record<Platform, string> = { instagram: "Instagram", youtube: "YouTube", tiktok: "TikTok", snapchat: "Snapchat" };
 
 export const SKIP_TEXT: Record<PastDraftSkip, string> = {
-  "no-slot": "no open slot in the next 7 days",
+  "no-slot": `no open slot in the next ${SLOT_HORIZON_DAYS} days`,
   duplicate: "this video is already on that platform within 90 days",
   locked: "that clip is already posted, archived or a raw take",
   "not-past": "not a past draft any more",
@@ -262,6 +263,11 @@ async function planContext(q: Q, candidates: PastDraftCandidate[], now: Date, ti
   // Sequential: `q` may be one transaction client (no concurrent queries on a client).
   const cadence = await loadCadence(q as Pool);
   const existing = await loadSlotExisting(q, after, candidates.map((c) => c.id));
+  return { now, timeZone, cadence, existing, ...(await loadDuplicateInputs(q, candidates)) };
+}
+
+/** The duplicate guard's inputs for these videos (also for "Move up"). */
+export async function loadDuplicateInputs(q: Q, candidates: ReadonlyArray<{ mediaId: string; platform: Platform }>): Promise<Pick<PastDraftPlanContext, "uses" | "families">> {
   const index = await loadVideoIndex(q);
   const families = new Map<string, VideoFamily>();
   const related = new Set<string>();
@@ -271,7 +277,7 @@ async function planContext(q: Q, candidates: PastDraftCandidate[], now: Date, ti
     for (const k of f.keys()) related.add(k);
   }
   const uses = await loadVideoUses(q, { mediaIds: [...related], platforms: [...new Set(candidates.map((c) => c.platform))] });
-  return { now, timeZone, cadence, existing, uses, families };
+  return { uses, families };
 }
 
 /** Read-only: what the fix would do now (the confirm). Advisory only: movePastDrafts re-plans inside its locks. */

@@ -102,7 +102,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Sea
       ) : null}
 
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-12 lg:gap-4">
-        <Card title="Daily posts" titleId="caps" subtitle="The most posts a day for each platform. Posts already scheduled don't move." className="scroll-mt-20 lg:col-span-6">
+        <Card title="Daily posts" titleId="caps" subtitle="The most posts a day for each platform. Posts already scheduled stay until you move them up in the Calendar." className="scroll-mt-20 lg:col-span-6">
           <form action={saveCapsAction} aria-labelledby="caps" className="flex flex-1 flex-col">
             <ul className="flex flex-col divide-y divide-ds-line">
               {PLATFORMS.map((p) => (

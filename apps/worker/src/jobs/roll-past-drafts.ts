@@ -5,6 +5,8 @@ import {
   localDate,
   PLATFORMS,
   seriesOf,
+  SLOT_HORIZON_DAYS,
+  SLOT_HORIZON_MS,
   videoFamily,
   weekdayIndex,
   type CadenceSettings,
@@ -24,7 +26,7 @@ import type { ConnectPool, CronBoss, Queryable } from "./weekly-draft.js";
  * read for writing (those keep the missed-slot flow). Paused by settings.roll_past_drafts = false (default on).
  *
  * A copy of the calendar's "Fix past drafts" (apps/web/lib/calendar/past-drafts.ts; the worker image has no web code),
- * kept in step by a parity test: slots by assignSlots (sameDay, 7 days from now + 30 min, caps and gaps against every
+ * kept in step by a parity test: slots by assignSlots (sameDay, 30 days from now + 30 min, caps and gaps against every
  * non-rejected timed post minus the movers), the duplicate guard at the new time, 0019 / 0021 locked clips skipped (and
  * SQLSTATE AP001 from the database guards skips that one item), ONE transaction with the 'batch-week:<monday>' advisory
  * locks (sorted) over every week a move can land in plus the movers' own weeks, optimistic writes, one 'move' event per
@@ -39,7 +41,7 @@ export const ROLL_PAUSED_LINE = "[roll-past-drafts] paused (settings.roll_past_d
 export const ROLL_GRACE_MS = 15 * 60_000;
 /** New times start this far from now (time to approve before it is due). Same as the calendar's fix. */
 export const PAST_DRAFT_LEAD_MS = 30 * 60_000;
-export const NEXT_SLOT_HORIZON_MS = 7 * 86_400_000;
+export const NEXT_SLOT_HORIZON_MS = SLOT_HORIZON_MS;
 /** At most this many drafts per run (the rest next hour). */
 export const ROLL_MAX_PER_RUN = 200;
 
@@ -104,7 +106,7 @@ export function slotPicker(cadence: CadenceSettings, existing: readonly Existing
     pick(platform) {
       const res = assignSlots({
         weekStart: localDate(after, timeZone),
-        days: 8,
+        days: SLOT_HORIZON_DAYS + 1,
         items: [{ key, platforms: [platform], window: { notBefore: after.toISOString(), notAfter: notAfter.toISOString() }, sameDay: true }],
         cadence,
         timeZone,
@@ -283,7 +285,7 @@ export interface RollPastDraftsResult {
 }
 
 const SKIP_TEXT: Record<PastDraftSkip, string> = {
-  "no-slot": "no open slot in the next 7 days",
+  "no-slot": `no open slot in the next ${SLOT_HORIZON_DAYS} days`,
   duplicate: "the same video is already on that platform within 90 days",
   locked: "the clip is already posted, archived or a raw take",
   "not-past": "changed meanwhile",

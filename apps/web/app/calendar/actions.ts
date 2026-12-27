@@ -14,6 +14,7 @@ import { loadBatchFresh } from "../../lib/calendar/load.js";
 import { safeBack, withResult } from "../../lib/calendar/model.js";
 import { approveNote, planApproveSome, planMove } from "../../lib/calendar/plan.js";
 import { rescheduleMissed, safeReturnTo } from "../../lib/calendar/reschedule.js";
+import { moveUp } from "../../lib/calendar/move-up.js";
 import { cleanIds, movedNote, movePastDrafts } from "../../lib/calendar/past-drafts.js";
 import { planEdits } from "../../lib/editor/move.js";
 import { slotTomorrow } from "../../lib/editor/slotting.js";
@@ -349,6 +350,18 @@ export async function rescheduleMissedAction(formData: FormData): Promise<void> 
   revalidatePath("/calendar");
   revalidatePath("/", "layout");
   redirect(`${path}?${q.toString()}`);
+}
+
+/** "Move up" after its confirm. Fields: move (repeated, moveUpKey), back. Writes exactly the times shown, or nothing. */
+export async function moveUpAction(fd: FormData): Promise<void> {
+  const session = await requireSession();
+  await run(fd, ["moveup"], async () => {
+    const tz = handoffContext().timeZone;
+    if (!tz) throw new UserError("Set your time zone first: moving needs it.");
+    const n = await moveUp(getPool(), fd.getAll("move").map(String), new Date(), tz, session.id);
+    if (n === null) throw new UserError("The calendar changed since you looked. Nothing moved: open the new times again.");
+    return `Moved up ${n === 1 ? "1 post" : `${n} posts`}.`;
+  });
 }
 
 /**

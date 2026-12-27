@@ -58,7 +58,7 @@ export async function saveCapsAction(fd: FormData): Promise<void> {
     const { message: capsMessage } = await updateCaps(getPool(), parsed.caps);
     const { message: minMessage } = min ? await setInstagramDailyMin(getPool(), min.value) : { message: "" };
     const message = capsMessage || minMessage;
-    return message ? "Daily limits saved. Posts already scheduled don't move." : "Nothing changed";
+    return message ? "Daily limits saved. If waiting posts can go out earlier now, the Calendar offers to move them up." : "Nothing changed";
   });
 }
 
