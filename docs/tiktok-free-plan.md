@@ -18,6 +18,12 @@ Facts from Zernio's docs (verification log in `docs/research.md`, 2026-11-11). T
 
 **Plan: 1–2 TikToks a day, never more than 3.** That's far under every cap, avoids TikTok's unpublished API limit, and builds a steady habit for the algorithm. Spacing ≥ 3 h between posts keeps us clear of the hourly cap and of "duplicate content" flags.
 
+## The backlog (2026-12-27)
+- The daily number is **ours**, not Zernio's: Settings → Daily posts → TikTok (default 2, up to 15). Go up a step at a time; TikTok's own number is unknown and a refused post is not sent again.
+- Approving a video gives it the next open time up to **30 days** ahead (`SLOT_HORIZON_DAYS`), so at 2 a day 60 TikToks can wait in line. It was 7 days: after 14 the video was scheduled without its TikTok.
+- When earlier days open (a higher number, a removed post), the Calendar says "N TikTok posts can go out earlier" and lists the new times; one tap moves them (`apps/web/lib/calendar/move-up.ts`). They stay approved and in order. A time he picked himself never moves.
+- Waiting posts stay in our own calendar until 24 h before their time; only then does Zernio get them.
+
 ## Direct post vs. draft
 | Post type | Route | What you do |
 |---|---|---|

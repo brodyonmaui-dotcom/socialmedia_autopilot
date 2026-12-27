@@ -108,7 +108,7 @@ export function ReviewCardView({ card, first = false, trial }: { card: ReviewCar
           <ul aria-label="Next open times" className="flex flex-col gap-0.5 text-[13px] text-ds-muted">
             {slotLines.map((p) => (
               <li key={p.id} className="ds-num">
-                {p.label}: {card.slots[p.id] ?? "no open time in the next 7 days"}
+                {p.label}: {card.slots[p.id] ?? "no open time in the next 30 days"}
               </li>
             ))}
           </ul>

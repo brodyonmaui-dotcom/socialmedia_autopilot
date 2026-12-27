@@ -86,6 +86,13 @@ export const PLATFORMS: readonly Platform[] = ["instagram", "youtube", "tiktok",
  */
 export const CAP_LIMITS: Record<Platform, number> = { instagram: 25, youtube: 10, tiktok: 15, snapchat: 1 };
 
+/**
+ * How far ahead "the next open time" looks. With a low daily limit the days fill up one after another, so this is the
+ * backlog a platform can hold: at 2 a day, 60 posts. (It was 7 days: 14 TikToks, then "no open time".)
+ */
+export const SLOT_HORIZON_DAYS = 30;
+export const SLOT_HORIZON_MS = SLOT_HORIZON_DAYS * 86_400_000;
+
 function isHHMM(s: unknown): s is string {
   return typeof s === "string" && /^\d{2}:\d{2}$/.test(s) && minutesOfDay(s) < 1440;
 }

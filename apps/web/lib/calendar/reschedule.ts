@@ -11,7 +11,7 @@
 //    → that item is skipped, never forced.
 //  - Same transaction: one batch_item_events 'move' row and the item's open missed-slot alert acknowledged.
 import type { Pool, PoolClient } from "pg";
-import { assignSlots, localDate, PLATFORMS, seriesOf, type CadenceSettings, type ExistingPost, type Platform } from "@autopilot/core";
+import { assignSlots, localDate, PLATFORMS, seriesOf, SLOT_HORIZON_DAYS, SLOT_HORIZON_MS, type CadenceSettings, type ExistingPost, type Platform } from "@autopilot/core";
 import { loadCadence } from "@autopilot/db";
 import { isMissedSlot, MISSED_GRACE_MS } from "../status/posting.js";
 
@@ -41,7 +41,7 @@ export interface RescheduleCandidate {
 /** New times start this far from now (time to see the confirm and for the worker to pick it up)… */
 export const RESCHEDULE_LEAD_MS = 10 * 60_000;
 /** …and must land within this horizon, else "no-slot". */
-export const RESCHEDULE_HORIZON_MS = 7 * 86_400_000;
+export const RESCHEDULE_HORIZON_MS = SLOT_HORIZON_MS;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LOCK_SQL = `select pg_advisory_xact_lock(hashtext('reschedule-missed'))`;
@@ -61,7 +61,7 @@ const ms = (iso: string | null): number => (iso ? Date.parse(iso) : NaN);
 /**
  * Pure. Series rows first (by series key, then day ascending: Day 10 gets the earliest slot and Day 11 can't
  * land before it on the same platform), then evergreen rows by original time. Each row is placed alone with
- * assignSlots (one platform, sameDay = earliest free time, window [now + 10 min, now + 7 days)) against `existing` plus every assignment
+ * assignSlots (one platform, sameDay = earliest free time, window [now + 10 min, now + 30 days)) against `existing` plus every assignment
  * already made here. Rows that aren't missed come back with `to: null, reason: "not-missed"`, after the rest.
  */
 export function planReschedule(
@@ -87,7 +87,7 @@ export function planReschedule(
   for (const { c, series } of missed) {
     const res = assignSlots({
       weekStart,
-      days: 8, // the 7-day window can touch 8 local dates
+      days: SLOT_HORIZON_DAYS + 1, // the window can touch one more local date
       // sameDay = earliest free time first (grid, then the flex grid), not the weekly least-loaded-day spread:
       // that is what keeps Day 11 at or after Day 10. Still capped, gapped and inside the window.
       items: [{ key: c.id, platforms: [c.platform], window, sameDay: true }],

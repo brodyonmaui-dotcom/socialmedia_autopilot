@@ -559,6 +559,8 @@ export interface CalendarState {
   reschedule: string | null;
   /** F30 past-draft confirm (`?fixpast=`): one item id, or "all" = every past draft in view (the Day Dialog's day, else the range). */
   fixPast: string | null;
+  /** The "Move up" confirm (`?moveup=1`). */
+  moveUp: boolean;
 }
 
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
@@ -586,12 +588,13 @@ export function parseCalendarState(sp: Record<string, string | string[] | undefi
     approveAll: one(sp.approve) === "all",
     reschedule: one(sp.reschedule) === "all" ? "all" : uuid(one(sp.reschedule)),
     fixPast: one(sp.fixpast) === "all" ? "all" : uuid(one(sp.fixpast)),
+    moveUp: one(sp.moveup) === "1",
   };
 }
 
 /** A /calendar URL for `state` with `over` applied. Dialog params are dropped unless given in `over`. */
 export function calendarHref(state: CalendarState, over: Partial<CalendarState> = {}): string {
-  const s: CalendarState = { ...state, day: null, edit: null, move: null, reject: null, reset: null, approveAll: false, reschedule: null, fixPast: null, ...over };
+  const s: CalendarState = { ...state, day: null, edit: null, move: null, reject: null, reset: null, approveAll: false, reschedule: null, fixPast: null, moveUp: false, ...over };
   const q = new URLSearchParams();
   if (s.view === "week") q.set("view", "week");
   q.set("d", s.d);
@@ -605,6 +608,7 @@ export function calendarHref(state: CalendarState, over: Partial<CalendarState> 
   if (s.approveAll) q.set("approve", "all");
   if (s.reschedule) q.set("reschedule", s.reschedule);
   if (s.fixPast) q.set("fixpast", s.fixPast);
+  if (s.moveUp) q.set("moveup", "1");
   return `/calendar?${q.toString()}`;
 }
 
@@ -656,7 +660,7 @@ export interface CardLinks {
 /** Links for cards outside the calendar (Home): each opens its dialog on the calendar week of the post. */
 export function linksFromHome(today: string): CardLinks {
   const state = (day: string | null | undefined): CalendarState => ({
-    view: "week", d: day ?? today, day: null, drafts: false, showRejected: false, edit: null, move: null, reject: null, reset: null, approveAll: false, reschedule: null, fixPast: null,
+    view: "week", d: day ?? today, day: null, drafts: false, showRejected: false, edit: null, move: null, reject: null, reset: null, approveAll: false, reschedule: null, fixPast: null, moveUp: false,
   });
   const dayOfKey = (key: string) => {
     const d = key.slice(key.lastIndexOf("|") + 1);

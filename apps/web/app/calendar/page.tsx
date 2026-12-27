@@ -6,6 +6,8 @@ import {
   EditTextDialog,
   MonthGrid,
   MoveDialog,
+  MoveUpDialog,
+  MoveUpNotice,
   PastDraftsDialog,
   PastDraftsNotice,
   PostCard,
@@ -37,6 +39,7 @@ import {
   weekTitle,
 } from "../../lib/calendar/model.js";
 import { previewRescheduleMissed } from "../../lib/calendar/reschedule.js";
+import { previewMoveUp } from "../../lib/calendar/move-up.js";
 import { previewPastDrafts } from "../../lib/calendar/past-drafts.js";
 import { tomorrowOf } from "../../lib/calendar/plan.js";
 import { loadPostingStatus, postingBanner } from "../../lib/status/posting.js";
@@ -62,10 +65,12 @@ export default async function CalendarPage({ searchParams }: { searchParams: Sea
   const state = parseCalendarState(sp, today);
   const range = viewRange(state.view, state.d);
   const pool = getPool();
-  const [data, posting] = await Promise.all([
+  const [data, posting, up] = await Promise.all([
     loadCalendar(pool, { from: range.from, to: range.to, now, showRejected: state.showRejected }),
     // F18: dry run / silent worker / missed posts, above the grid.
     loadPostingStatus(pool, now),
+    // Without his time zone the days are guesses: no offer.
+    zone.source === "fallback" ? [] : previewMoveUp(pool, now, zone.timeZone).catch((err: Error) => (console.error(`move-up preview failed: ${err.name}`), [])),
   ]);
   const entries = data.entries.filter((e) => e.day! >= range.from && e.day! <= range.to);
   const postingView = postingBanner(posting, {
@@ -156,6 +161,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Sea
         ) : null}
         {state.day ? null : result}
         <PostingBanner view={postingView} />
+        <MoveUpNotice rows={up} href={calendarHref(state, { moveUp: true })} />
         {state.view === "week" ? <PastDraftsNotice count={viewPast.length} href={calendarHref(state, { fixPast: "all" })} /> : null}
 
         {/* Toolbar: period title, prev / today / next, month | week, filters */}
@@ -275,6 +281,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Sea
       ) : null}
       {state.approveAll ? <ApproveAllDialog closeHref={here} back={here} view={approve} /> : null}
       {reschedule ? <RescheduleDialog closeHref={here} back={here} rows={reschedule} timeZone={zone.timeZone} single={state.reschedule !== "all"} /> : null}
+      {state.moveUp ? <MoveUpDialog closeHref={here} back={here} rows={up} timeZone={zone.timeZone} /> : null}
       {fixPast ? <PastDraftsDialog closeHref={closeToDay} back={closeToDay} rows={fixPast} timeZone={zone.timeZone} single={state.fixPast !== "all"} /> : null}
     </AppFrame>
   );

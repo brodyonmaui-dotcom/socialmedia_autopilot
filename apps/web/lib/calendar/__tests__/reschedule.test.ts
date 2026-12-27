@@ -64,7 +64,7 @@ describe("planReschedule", () => {
     expect(rows.map((r) => r.to)).toEqual(["2097-08-12T13:00:00.000Z", "2097-08-12T13:00:00.000Z"]);
   });
 
-  it("no free slot inside 7 days → no-slot, nothing assigned", () => {
+  it("no free slot inside 30 days → no-slot, nothing assigned", () => {
     const c: CadenceSettings = { ...cadence, dailyCaps: { ...cadence.dailyCaps, youtube: 0 } };
     expect(plan([item({ platform: "youtube" })], [], c)[0]).toMatchObject({ to: null, reason: "no-slot" });
   });

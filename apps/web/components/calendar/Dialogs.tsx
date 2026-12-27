@@ -2,11 +2,12 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import type { Platform } from "@autopilot/core";
 import { approveAllAction, editTextAction, moveAction, moveTomorrowAction, rejectItemsAction, rescheduleMissedAction } from "../../app/calendar/actions.js";
+import { instantText } from "../../lib/calendar/past-drafts.js";
 import type { ReschedulePlanRow } from "../../lib/calendar/reschedule.js";
 import { NO_SLOT_TEXT, nextSlotView, type NextSlotLine } from "../../lib/calendar/next-slot-view.js";
 import { PlayThumb } from "./PlayThumb.js";
 import { judgeChip, type JudgeResult } from "./judge-chip.js";
-import { dayTitle, pastFixLabel, slotText, type ApproveAllView, type Entry } from "../../lib/calendar/model.js";
+import { dayTitle, pastFixLabel, type ApproveAllView, type Entry } from "../../lib/calendar/model.js";
 import { Button, ButtonLink, Chip, cx, Dialog, EmptyState, FIELD, FOCUS, Icon, InlineNotice, Input, PLATFORM_NAME, PlatformLogo } from "../ui/index.js";
 import { DialogForm, FormDialog } from "./FormDialog.js";
 import { itemField, PostCard, type PostCardLinks } from "./PostCard.js";
@@ -360,7 +361,7 @@ export function RescheduleDialog({ closeHref, back, rows, timeZone, single }: { 
       <div className="flex flex-col gap-4">
         {one && one.to ? (
           <p className="text-[15px] text-ds-text">
-            Post at <strong className="font-semibold">{slotText(one.to, timeZone)}</strong>? It stays approved.
+            Post at <strong className="font-semibold">{instantText(one.to, timeZone)}</strong>? It stays approved.
           </p>
         ) : null}
         <ul className="flex flex-col divide-y divide-ds-line border-y border-ds-line" aria-label="Missed posts">
@@ -372,8 +373,8 @@ export function RescheduleDialog({ closeHref, back, rows, timeZone, single }: { 
                 <span className="min-w-0 truncate">{r.title}</span>
               </span>
               <span className="ds-num text-ds-muted">
-                {slotText(r.from, timeZone)} {"→ "}
-                {r.to ? <span className="text-ds-text">{slotText(r.to, timeZone)}</span> : <span>{r.reason === "no-slot" ? "no free slot this week" : "not missed any more"}</span>}
+                {instantText(r.from, timeZone)} {"→ "}
+                {r.to ? <span className="text-ds-text">{instantText(r.to, timeZone)}</span> : <span>{r.reason === "no-slot" ? "no free slot" : "not missed any more"}</span>}
               </span>
             </li>
           ))}

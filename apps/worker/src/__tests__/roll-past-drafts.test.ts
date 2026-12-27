@@ -34,7 +34,7 @@ describe("roll-past-drafts: the worker copy plans exactly like the calendar's fi
     expect(PAST_DRAFT_LEAD_MS).toBe(web.PAST_DRAFT_LEAD_MS);
     expect(ROLL_GRACE_MS).toBe(web.ROLL_GRACE_MS);
     expect(reachWeeks(NOW, TZ)).toEqual(web.reachWeeks(NOW, TZ));
-    expect(NEXT_SLOT_HORIZON_MS).toBe(7 * 86_400_000);
+    expect(NEXT_SLOT_HORIZON_MS).toBe(30 * 86_400_000);
   });
 
   it("same picks for the same posts", () => {

@@ -4,7 +4,7 @@
  * so a block warning (empty caption, duplicate, lint) leaves that item a draft. Only ids addToCalendar created are ever
  * approved: nothing else in the calendar is touched. No new publish path.
  */
-import type { Platform } from "@autopilot/core";
+import { SLOT_HORIZON_DAYS, type Platform } from "@autopilot/core";
 import type { Pool } from "pg";
 import { PgBatchStore } from "../batches/pg-store.js";
 import { loadBatchFresh } from "../calendar/load.js";
@@ -59,7 +59,7 @@ export async function approveAndSchedule(
 }
 
 function skipText(s: PlanSkip): string {
-  if (s.reason === "no-slot") return `${s.platform ? NAME[s.platform] : "it"} has no open time in the next 7 days`;
+  if (s.reason === "no-slot") return `${s.platform ? NAME[s.platform] : "it"} has no open time in the next ${SLOT_HORIZON_DAYS} days`;
   return s.reason === "duplicate" ? "already scheduled" : "the video can't be scheduled";
 }
 

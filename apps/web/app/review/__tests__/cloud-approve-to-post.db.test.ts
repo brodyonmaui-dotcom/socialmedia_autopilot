@@ -296,17 +296,30 @@ describe.skipIf(!url)("a cloud edit from Approve to posted (db, fake adapters)",
     expect(await lifecycle(id)).toBe("review");
   });
 
-  it("no open time on a platform: says so (not 'already scheduled'); none anywhere: the video stays in Review", async () => {
-    // Drafts he never approved hold every TikTok slot of the coming week (the default cap is 2 a day).
+  it("TikTok is full for a week: the video still gets the next open time after that, so it waits in line instead of losing its TikTok", async () => {
     const batch = (await db.query(`insert into batches (week_start, status) values ('2094-03-01', 'draft') returning id`)).rows[0].id;
-    const filler = String((await db.query(`insert into media (content_hash, source_path, r2_key, status, role, lifecycle) values ($1, $1, $1, 'ready', 'final', 'ready') returning id`, [`c2p-${run}-filler`])).rows[0].id);
+    const filler = String((await db.query(`insert into media (content_hash, source_path, r2_key, status, role, lifecycle) values ($1, $1, $1, 'ready', 'final', 'ready') returning id`, [`c2p-${run}-week`])).rows[0].id);
     for (let day = 0; day < 9; day++) for (let k = 0; k < 15; k++) await db.query(`insert into batch_items (batch_id, media_id, platform, caption, scheduled_for, status) values ($1, $2, 'tiktok', '', $3, 'draft')`, [batch, filler, new Date(NOW.getTime() + day * 24 * HOUR + (6 + k * 0.75) * HOUR)]);
     const plan = gym(await clip());
     const id = await file(plan);
+    expect(await approve(id, plan)).toEqual({ ok: true, note: "Scheduled 3 posts" });
+    const at = (await db.query(`select scheduled_for, status from batch_items where media_id = $1 and platform = 'tiktok'`, [id])).rows[0];
+    await db.query(`update batch_items set status = 'rejected' where media_id = $1`, [filler]);
+    expect(at.status).toBe("approved");
+    expect(at.scheduled_for.getTime()).toBeGreaterThan(NOW.getTime() + 7 * 24 * HOUR);
+  });
+
+  it("no open time on a platform: says so (not 'already scheduled'); none anywhere: the video stays in Review", async () => {
+    // Drafts he never approved hold every TikTok slot of the coming 30 days (the default cap is 2 a day).
+    const batch = (await db.query(`insert into batches (week_start, status) values ('2094-03-01', 'draft') returning id`)).rows[0].id;
+    const filler = String((await db.query(`insert into media (content_hash, source_path, r2_key, status, role, lifecycle) values ($1, $1, $1, 'ready', 'final', 'ready') returning id`, [`c2p-${run}-filler`])).rows[0].id);
+    for (let day = 0; day < 32; day++) for (let k = 0; k < 15; k++) await db.query(`insert into batch_items (batch_id, media_id, platform, caption, scheduled_for, status) values ($1, $2, 'tiktok', '', $3, 'draft')`, [batch, filler, new Date(NOW.getTime() + day * 24 * HOUR + (6 + k * 0.75) * HOUR)]);
+    const plan = gym(await clip());
+    const id = await file(plan);
     const only = await approve(id, plan, ["tiktok"]);
-    expect(only).toEqual({ ok: false, error: "Nothing scheduled · 1 skipped (TikTok has no open time in the next 7 days). It's still in Review." });
+    expect(only).toEqual({ ok: false, error: "Nothing scheduled · 1 skipped (TikTok has no open time in the next 30 days). It's still in Review." });
     expect(await lifecycle(id)).toBe("review");
-    expect(await approve(id, plan)).toEqual({ ok: true, note: "Scheduled 2 posts · 1 skipped (TikTok has no open time in the next 7 days)" });
+    expect(await approve(id, plan)).toEqual({ ok: true, note: "Scheduled 2 posts · 1 skipped (TikTok has no open time in the next 30 days)" });
   });
 
   it("a stale tap that rejects the week's only approved post can't un-approve the week under a post approved meanwhile", async () => {

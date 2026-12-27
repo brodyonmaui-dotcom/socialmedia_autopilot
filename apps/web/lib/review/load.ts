@@ -21,7 +21,7 @@ export interface ReviewCard {
   suggestion: string;
   /** YouTube title to start from (the hook, ≤ 100 chars) or "". */
   title: string;
-  /** Next open slot per platform ("Mon, 6:30 PM"), the same on every card: the one it gets if he approves it next. null = none in the next 7 days. */
+  /** Next open slot per platform ("Mon, 6:30 PM"), the same on every card: the one it gets if he approves it next. null = none in the next 30 days. */
   slots: Record<ReviewPlatform, string | null>;
   judge: { label: string; tone: "ok" | "warn" };
   /** "Version A" when another version of the same video waits here too. */

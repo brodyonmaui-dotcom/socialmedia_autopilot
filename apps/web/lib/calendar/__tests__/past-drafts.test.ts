@@ -42,7 +42,7 @@ const ctx = (o: Partial<PastDraftPlanContext> = {}): PastDraftPlanContext => ({ 
 const usesOf = (cs: PastDraftCandidate[]): ClipSibling[] => cs.map((c) => ({ id: c.id, mediaId: c.mediaId, platform: c.platform, status: c.status, scheduledFor: c.scheduledFor }));
 
 describe("planPastDraftMoves (F30)", () => {
-  it("oldest first per platform: the times come back in the drafts' own order, after now + 30 min, within 7 days", () => {
+  it("oldest first per platform: the times come back in the drafts' own order, after now + 30 min, within 30 days", () => {
     const a = draft({ platform: "youtube", scheduledFor: "2097-08-11T09:00:00.000Z" });
     const b = draft({ platform: "youtube", scheduledFor: "2097-08-10T09:00:00.000Z" });
     const c = draft({ platform: "youtube", scheduledFor: "2097-08-12T08:00:00.000Z" });
@@ -123,7 +123,7 @@ describe("planPastDraftMoves (F30)", () => {
     expect(planPastDraftMoves([yt], ctx({ uses: [...usesOf([yt]), posted] }))[0]!.to).not.toBeNull();
   });
 
-  it("no open slot in 7 days → no-slot", () => {
+  it("no open slot in 30 days → no-slot", () => {
     const none: CadenceSettings = { ...cadence, dailyCaps: { ...cadence.dailyCaps, tiktok: 0 } };
     expect(planPastDraftMoves([draft()], ctx({ cadence: none }))[0]).toMatchObject({ to: null, reason: "no-slot" });
   });
@@ -157,7 +157,7 @@ describe("view text", () => {
     const row = { id: "x", platform: "tiktok" as Platform, mediaId: "m", batchId: "b", weekStart: "2097-08-10", from: "2097-08-10T08:00:00.000Z", series: null, title: "t" };
     expect(movedNote([{ ...row, to: "2097-08-12T13:00:00.000Z" }], TZ)).toBe("Moved TikTok to Mon, Aug 12 · 1:00 PM. It's still a draft: approve it when you're happy.");
     expect(movedNote([{ ...row, to: "2097-08-12T13:00:00.000Z" }, { ...row, id: "y", to: "2097-08-12T16:30:00.000Z" }, { ...row, id: "z", to: null, reason: "no-slot" }], TZ)).toBe(
-      "Moved 2 drafts to the next open slots. They're still drafts: approve them when you're happy. 1 stayed: no open slot in the next 7 days.",
+      "Moved 2 drafts to the next open slots. They're still drafts: approve them when you're happy. 1 stayed: no open slot in the next 30 days.",
     );
     expect(movedNote([{ ...row, to: null, reason: "duplicate" }], TZ)).toMatch(/^Nothing moved\. 1 stayed: this video/);
   });
@@ -166,7 +166,7 @@ describe("view text", () => {
     const weeks = reachWeeks(NOW, TZ);
     expect(weeks[0]).toBe("2097-08-05"); // Sun Aug 11 (a day before Mon Aug 12) is in the week of Mon Aug 5
     expect(weeks).toContain("2097-08-12");
-    expect(weeks.at(-1)).toBe("2097-08-19");
+    expect(weeks.at(-1)).toBe("2097-09-09");
     expect(weeks.every((w) => new Date(`${w}T00:00:00Z`).getUTCDay() === 1)).toBe(true);
   });
 });
