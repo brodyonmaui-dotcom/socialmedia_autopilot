@@ -64,8 +64,8 @@ export const UPLOAD_NEVER_FINISHED = "The upload was never finished.";
 /** The pg channel the web app notifies (`select pg_notify('media_ingest', <upload id>)`) once an upload completes. */
 export const MEDIA_INGEST_CHANNEL = "media_ingest";
 /** A 'processing' row not touched for this long lost its worker. A working one touches it every HEARTBEAT_MS, however long the file. */
-const STALE_PROCESSING = "15 minutes";
-const HEARTBEAT_MS = 60_000;
+const STALE_PROCESSING = "3 minutes"; // was 15: an edit cut short by a server update sat still that long (2026-12-27)
+const HEARTBEAT_MS = 20_000;
 /** A file whose processing was cut short is tried again this often, then it fails. */
 export const MAX_RETRIES = 2;
 /** After a storage or network error a file rests this long times its try, so a short outage doesn't use up both. */
