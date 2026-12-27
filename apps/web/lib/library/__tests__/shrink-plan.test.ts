@@ -99,14 +99,17 @@ describe("does the copy look like the original", () => {
     expect(colorTagsMatch(HLG, SDR)).toBe("other");
   });
   it.each([
-    ["the same light and tags", { tags: "same", apart: 2.5 }, "straight", true],
-    ["no tags of its own, the same light", { tags: "none", apart: 2.5 }, "straight", true],
-    ["plain colours where there was HDR", { tags: "other", apart: 2 }, "straight", false],
-    ["flatter light", { tags: "same", apart: 11 }, "straight", false],
-    ["HDR this browser draws black: the tags decide", { tags: "same", apart: null }, "straight", true],
-    ["HDR this browser draws black, and no tags", { tags: "none", apart: null }, "straight", false],
-    ["a drawn copy that looks the same", { tags: "other", apart: 3 }, "drawn", true],
-    ["a drawn copy that came out black", { tags: "same", apart: null }, "drawn", false],
+    ["the same light and tags", { tags: "same", apart: 2.5, samples: 3 }, "straight", true],
+    ["no tags of its own, the same light", { tags: "none", apart: 2.5, samples: 3 }, "straight", true],
+    ["the creator's iPhone: the same light, labelled ordinary colour, the original's pictures along", { tags: "other", apart: 0.362, samples: 3 }, "straight", true],
+    ["labelled ordinary colour and nothing along to tell", { tags: "other", apart: 0.362, samples: 0 }, "straight", false],
+    ["flatter light", { tags: "same", apart: 11, samples: 3 }, "straight", false],
+    ["flatter light under another label", { tags: "other", apart: 11, samples: 3 }, "straight", false],
+    ["HDR this browser draws black: the tags decide", { tags: "same", apart: null, samples: 3 }, "straight", true],
+    ["HDR this browser draws black, and no tags", { tags: "none", apart: null, samples: 3 }, "straight", false],
+    ["HDR this browser draws black under another label", { tags: "other", apart: null, samples: 3 }, "straight", false],
+    ["a drawn copy that looks the same", { tags: "other", apart: 3, samples: 0 }, "drawn", true],
+    ["a drawn copy that came out black", { tags: "same", apart: null, samples: 0 }, "drawn", false],
   ] as const)("%s", (_n, look, way, ok) => expect(looksRight(look, way)).toBe(ok));
 });
 

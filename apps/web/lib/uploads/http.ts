@@ -5,7 +5,7 @@ import type { MultipartStorage } from "@autopilot/media/src/storage.js";
 import { askForUpload } from "@autopilot/media/src/upload-asks.js";
 import type { DirectStorage } from "./direct.js";
 import { abortUpload, checkUploads, completeUpload, putPart, signParts, startUpload, STORAGE_FAILED, uploadedParts, uploadStatuses, type Queryable, type Refusal } from "./data.js";
-import { addDiary } from "./diary.js";
+import { addDiary } from "@autopilot/media/src/upload-diary.js";
 import { isUuid, MAX_BATCH_FILES, PART_SIZE, parsePartNumber } from "./validate.js";
 
 export interface UploadDeps {

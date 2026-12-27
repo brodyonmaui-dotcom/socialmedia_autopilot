@@ -3,7 +3,7 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { abortUpload, checkUploads, completeUpload, putPart, startUpload, uploadStatuses } from "../data.js";
 import { editorUploads, type EditorDeps } from "../../editor/api.js";
-import { DIARY_KEEP, DIARY_KEY, readDiary } from "../diary.js";
+import { DIARY_KEEP, DIARY_KEY, readDiary } from "@autopilot/media/src/upload-diary.js";
 import { handleAbort, handleCheck, handleComplete, handleDiary, handlePart, handleStart, handleStatus } from "../http.js";
 import { PART_SIZE } from "../validate.js";
 import { fakeStorage } from "./fake-storage.js";

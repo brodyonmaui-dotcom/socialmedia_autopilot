@@ -7,6 +7,7 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { probeLocationTagKeys, type QaResult } from "@autopilot/media";
 import { findDeviceTagKeys } from "@autopilot/media";
+import { readDiary } from "@autopilot/media/src/upload-diary.js";
 import { HAS_FFMPEG } from "../../../../packages/media/src/__tests__/ffmpeg-available.js";
 import { makeClip } from "../../../../packages/media/src/__tests__/synthetic-clips.js";
 import { completeUpload, putPart, startUpload } from "../../../web/lib/uploads/data.js";
@@ -219,6 +220,24 @@ describe.skipIf(!url)("media-ingest job (db, fake storage + runner)", () => {
     expect(await cleanupIncoming({ db, storage, onlyUploadIds: [open] })).toEqual({ closed: 1, cleaned: 1 });
     expect(await row(open)).toMatchObject({ status: "aborted", error: UPLOAD_NEVER_FINISHED, s3_upload_id: null });
     expect(storage.open.has(mpu)).toBe(false);
+  });
+
+  it("a video made smaller on the phone: what was found out about its colours stands in the log and the upload diary", async () => {
+    const colors = { label: { primaries: "bt2020", transfer: "arib-std-b67", matrix: "bt2020nc" }, said: "bt709/iec61966-2-1", same: 0.44, converted: 11.4, pictures: 3 };
+    const strip = (c: typeof colors | (Omit<typeof colors, "label"> & { label: null })) => async (input: string, out: string) => {
+      copyFileSync(input, out);
+      return { capturedAt: null, colors: c };
+    };
+    const seen: string[] = [];
+    const relabelled = await uploaded(`bytes-hdr-${run}`, { name: `talk-${run}.mov` });
+    expect(await ingest([relabelled], fakeRunner({ strip: strip(colors) }), { log: (l: string) => seen.push(l) })).toMatchObject({ kind: "done" });
+    expect(seen.find((l) => l.includes("colours"))).toContain("bt2020/arib-std-b67/bt2020nc (it said bt709/iec61966-2-1) · 0.44 apart as filmed, 11.4 as ordinary, 3 pictures");
+    const asSaid = await uploaded(`bytes-sdr-${run}`, { name: `plain-${run}.mov` });
+    expect(await ingest([asSaid], fakeRunner({ strip: strip({ ...colors, label: null, same: 10.2, converted: 2.7 }) }))).toMatchObject({ kind: "done" });
+    expect((await readDiary(db)).filter((l) => l.what === "colors").map(({ at: _at, ...l }) => l)).toEqual([
+      { what: "colors", name: `talk-${run}.mov`, said: colors.said, same: 0.44, converted: 11.4, pictures: 3, label: "bt2020/arib-std-b67/bt2020nc" },
+      { what: "colors", name: `plain-${run}.mov`, said: colors.said, same: 10.2, converted: 2.7, pictures: 3, label: "as it says" },
+    ]);
   });
 });
 

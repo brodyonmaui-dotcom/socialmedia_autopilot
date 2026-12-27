@@ -30,7 +30,7 @@ import { lintText } from "@autopilot/research";
 import type { Db as SoundsDb } from "../sounds/sounds.js";
 import { handleSoundUpload } from "../sounds/upload.js";
 import { abortUpload, completeUpload, signParts, startUpload, type Queryable } from "../uploads/data.js";
-import { readDiary } from "../uploads/diary.js";
+import { readDiary } from "@autopilot/media/src/upload-diary.js";
 import type { DirectStorage } from "../uploads/direct.js";
 import { isUuid } from "../uploads/validate.js";
 import { editorJson as json } from "./auth.js";

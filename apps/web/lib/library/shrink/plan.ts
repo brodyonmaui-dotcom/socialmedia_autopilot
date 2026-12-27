@@ -132,17 +132,24 @@ export interface Look {
   tags: "same" | "none" | "other";
   /** The middle one of a few moments; null = this browser drew nothing to compare. */
   apart: number | null;
+  /** Untouched pictures of the original that go along, so the server can put the label right. */
+  samples: number;
+  /** How the browser holds a picture of each, for the upload diary. */
+  seen?: { original: string; copy: string };
 }
 export const middleOf = (all: ReadonlyArray<number | null>): number | null => {
   const v = all.filter((x): x is number => x !== null).sort((a, b) => a - b);
   return v.length ? v[Math.floor(v.length / 2)]! : null;
 };
 
-/** Wrong colours, a black picture or one that's turned the wrong way never goes up: the original does. */
+/**
+ * Wrong colours, a black picture or one that's turned the wrong way never goes up: the original does. What counts is how
+ * it looks. An iPhone labels every copy as ordinary colour, HDR or not: with the original's pictures along that's fine.
+ */
 export function looksRight(l: Look, way: "drawn" | "straight"): boolean {
   if (way === "drawn") return l.apart !== null && l.apart <= MAX_APART; // black when drawn = black in the copy too
-  if (l.tags === "other") return false;
-  return l.apart === null ? l.tags === "same" : l.apart <= MAX_APART;
+  if (l.apart === null) return l.tags === "same";
+  return l.apart <= MAX_APART && (l.tags !== "other" || l.samples > 0);
 }
 
 export const colorTagsMatch = (original: ColorTags, copy: ColorTags): Look["tags"] =>

@@ -7,9 +7,10 @@ Code, in the browser (`apps/web/lib/library/`): the queue and its rules `upload-
 browser's side of it `upload-world.ts`, sending `direct-upload.ts`, making smaller `shrink/`, what survives a reload
 `upload-kept.ts`, the diary `upload-diary.ts`; page `components/library/Uploader.tsx` + `UploadQueue.tsx`, the bar on the other
 pages `UploadBar.tsx`. On the server: `apps/web/lib/uploads/` (rules `validate.ts`, data layer `data.ts`, route cores
-`http.ts`, `diary.ts`), routes under `apps/web/app/media/upload/` (check / start / sign / parts / part / complete / abort /
-status / ask / diary), `packages/media/src/storage.ts` (R2 multipart), worker `apps/worker/src/jobs/media-ingest.ts`
-(`media-ingest-tick`). Migration `0017_uploads.sql`.
+`http.ts`), routes under `apps/web/app/media/upload/` (check / start / sign / parts / part / complete / abort / status / ask /
+diary), in `packages/media/src/` the storage (`storage.ts`, R2 multipart), where the diary is kept (`upload-diary.ts`) and the
+colour check (`true-colors.ts`), worker `apps/worker/src/jobs/media-ingest.ts` (`media-ingest-tick`). Migration
+`0017_uploads.sql`.
 
 ## What it does
 
@@ -22,8 +23,11 @@ status / ask / diary), `packages/media/src/storage.ts` (R2 multipart), worker `a
    smaller while the current one goes up.
    - **HDR** (what an iPhone films) stays HDR: the pictures go from the decoder straight to the encoder (HEVC 10 bit, then
      8 bit, then H.264), because drawing them would flatten the colours.
-   - **Every copy is checked before it goes up:** length, shape, sound, the colour tags, and a few moments drawn next to the
-     original (`looksRight`, at most 6 of 255 apart).
+   - **An iPhone labels every copy as ordinary colour**, HDR or not. Taken at its word, such a copy comes out grey and flat in
+     an edit. So three untouched pictures of the original go along in a second video track (about half a MB each, language
+     code `qhd`), and the server puts the label right (step 4).
+   - **Every copy is checked before it goes up:** length, shape, sound, and a few moments drawn next to the original
+     (`looksRight`, at most 6 of 255 apart). Another colour label is fine as long as the original's pictures go along.
    - **The original goes instead** when the file is under 60 MB, not readable by this browser, would hardly shrink, when it
      would take longer than it saves on this connection, when anything fails or doesn't look right, or on "Skip this". Rules
      in `plan.ts`; what the phone can't do never costs an upload.
@@ -42,6 +46,10 @@ status / ask / diary), `packages/media/src/storage.ts` (R2 multipart), worker `a
    included) → **one ffprobe** of the clean file = duration/size **and** the location/device-tag check (any
    survivor → **refuse**) → sha256 → upload `library/<sha256>.mp4` while **one ffmpeg** makes the poster + the
    fingerprint → a Library clip (status **done**; role / video type / topic from the upload are copied onto it).
+   - **The colours of a phone's HDR copy** (`packages/media/src/true-colors.ts`, before the remux): the original's pictures
+     that came along are laid next to the copy's. The same numbers (within 2.5 of 255) = the copy holds the original's colours
+     and gets its label back during the remux; other numbers = it was really converted and its own label stands. The extra
+     track is dropped with everything else. One log line, and a `colors` line in the diary.
    - **QA runs afterwards, in the background** (360p / 2 fps copy of the video inside ffmpeg's filter graph; the
      file is untouched). Until it lands the clip's QA is a placeholder (`qa.pending`, `qa_checked_at` null); a
      failed QA never fails the upload (the clip is left for the slower full-size re-check job). The touch-up
@@ -141,5 +149,6 @@ Approve & schedule as usual.
 | "Making it smaller" is slow or odd | An older phone | Tap **Skip this, send all …** on that file |
 | "Your iPhone closed the app twice while it made a video smaller" | The phone ran short of memory | Nothing: they go up at full size for 12 hours. The diary says what kind of video it was |
 | A row says the video is needed again | iOS cleared its temporary copy away | Tap the button on it and pick the same video: only the missing parts go |
-| Stuck for another reason | | `pnpm -s editor uploads`: `held` = the connection (with the reason), `refused` = the server said no, `file gone` = iOS took the file away, `smaller … to` nothing = no copy, with `why` |
+| Stuck for another reason | | `pnpm -s editor uploads`: `held` = the connection (with the reason), `refused` = the server said no, `file gone` = iOS took the file away, `smaller … to` nothing = no copy, with `why` ("looks different": `look` says how) |
+| An edit of a phone upload looks grey and flat, or too bright | The copy carries the wrong colour label | `pnpm -s editor uploads`, line `colors`: `label` = what the server set, `same` = how far the numbers are from the original's (untouched is under 2), `converted` = how far from an ordinary-colour version, `pictures 0` = nothing could be compared. `smaller … look` has what the phone itself saw |
 | A file shows "already in" but isn't in the Library | It was a duplicate of another clip | Look for the clip it points at |

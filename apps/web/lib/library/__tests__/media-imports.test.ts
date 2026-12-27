@@ -14,7 +14,8 @@ import { describe, expect, it } from "vitest";
  * editor, what it remembers, what it saw in each clip and heard in each sound), and `cloud-queue`, `cloud-moments`,
  * `cloud-rules`, `cloud-words`, `editor-start`, `settings-row` (2026-12-23: the same; Claude's list, moments from long
  * talks, the rules, transcripts, starting a session, one settings row), and `cloud-remake` (a new try of a posted reel), and
- * `upload-asks` (2026-12-27: the same; what he wants made of a video that's still uploading).
+ * `upload-asks` and `upload-diary` (2026-12-27: the same; what he wants made of a video that's still uploading, and what
+ * the phone and the worker wrote down about it).
  */
 const web = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const SKIP = new Set(["node_modules", "__tests__", "public"]);
@@ -38,12 +39,12 @@ describe("web imports of @autopilot/media", () => {
     expect(files.some((f) => f.endsWith(join("lib", "library", "qa-issues.ts")))).toBe(true);
   });
 
-  it("only via @autopilot/media/src/qa-types, reel-plan, edl, storage, auto-edit-store, style, template-settings, split-import, cloud-*, editor-start, settings-row, edit-alerts, archive-clean, feedback or upload-asks", () => {
+  it("only via @autopilot/media/src/qa-types, reel-plan, edl, storage, auto-edit-store, style, template-settings, split-import, cloud-*, editor-start, settings-row, edit-alerts, archive-clean, feedback, upload-asks or upload-diary", () => {
     const bad: string[] = [];
     let ok = 0;
     for (const f of files) {
       for (const m of readFileSync(f, "utf8").matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)["'](@autopilot\/media(?:\/[^"']*)?)["']/g)) {
-        if (/^@autopilot\/media\/src\/(qa-types|reel-plan|edl|storage|auto-edit-store|style|template-settings|split-import|cloud-edits|cloud-memory|cloud-clips|cloud-sounds|cloud-queue|cloud-remake|cloud-moments|cloud-words|editor-start|cloud-rules|settings-row|edit-alerts|archive-clean|feedback|upload-asks)(\.js|\.ts)?$/.test(m[1]!)) ok++;
+        if (/^@autopilot\/media\/src\/(qa-types|reel-plan|edl|storage|auto-edit-store|style|template-settings|split-import|cloud-edits|cloud-memory|cloud-clips|cloud-sounds|cloud-queue|cloud-remake|cloud-moments|cloud-words|editor-start|cloud-rules|settings-row|edit-alerts|archive-clean|feedback|upload-asks|upload-diary)(\.js|\.ts)?$/.test(m[1]!)) ok++;
         else bad.push(`${relative(web, f)}: ${m[1]}`);
       }
     }

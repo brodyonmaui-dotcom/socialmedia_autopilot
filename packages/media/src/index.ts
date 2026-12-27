@@ -15,6 +15,7 @@ export * from "./edl-run.js";
 export * from "./fingerprint.js";
 export * from "./ffmpeg-gate.js";
 export * from "./remux.js";
+export { trueColors, type ColorLabel, type TrueColors } from "./true-colors.js";
 export * from "./style.js";
 export * from "./motion.js";
 export * from "./beats.js";
