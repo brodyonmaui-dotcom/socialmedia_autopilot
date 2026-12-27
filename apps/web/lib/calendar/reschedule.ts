@@ -88,8 +88,8 @@ export function planReschedule(
     const res = assignSlots({
       weekStart,
       days: SLOT_HORIZON_DAYS + 1, // the window can touch one more local date
-      // sameDay = earliest free time first (grid, then the flex grid), not the weekly least-loaded-day spread:
-      // that is what keeps Day 11 at or after Day 10. Still capped, gapped and inside the window.
+      // sameDay = the earliest day with room (its grid, then its flex grid), not the weekly least-loaded-day spread.
+      // Still capped, gapped and inside the window.
       items: [{ key: c.id, platforms: [c.platform], window, sameDay: true }],
       cadence: ctx.cadence,
       timeZone: ctx.timeZone,
@@ -99,6 +99,13 @@ export function planReschedule(
     const to = res.assignments.find((a) => a.key === c.id && a.platform === c.platform)?.scheduledFor ?? null;
     if (to) existing.push({ platform: c.platform, scheduledFor: to });
     out.push({ id: c.id, platform: c.platform, from: c.scheduledFor!, to, series, title: label(c), ...(to ? {} : { reason: "no-slot" as const }) });
+  }
+  // A later pick can land earlier on the same day (a free time between two taken ones). The times are what caps and gaps
+  // allow; per platform they are handed out in the planned order, so Day 11 still never lands before Day 10.
+  for (const p of PLATFORMS) {
+    const mine = out.filter((r) => r.platform === p && r.to);
+    const times = mine.map((r) => r.to!).sort((a, b) => ms(a) - ms(b));
+    mine.forEach((r, i) => (r.to = times[i]!));
   }
   for (const { c, series } of notMissed) {
     out.push({ id: c.id, platform: c.platform, from: c.scheduledFor ?? "", to: null, series, title: label(c), reason: "not-missed" });

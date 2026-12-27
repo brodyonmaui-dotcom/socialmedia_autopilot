@@ -202,8 +202,8 @@ export function assignSlots(input: ScheduleInput): ScheduleResult {
   const FLEX_TIMES = flexTimes();
 
   /**
-   * Places one (item, platform) inside the window: grid slots first (earliest), then, for sameDay
-   * items, the flex grid. Returns the unplaced reason when nothing fits: "cap" when every usable
+   * Places one (item, platform) inside the window, on the earliest day with room: that day's grid slots, then, for sameDay
+   * items, its flex grid. Returns the unplaced reason when nothing fits: "cap" when every usable
    * time in the window sat on a day already at the cap, otherwise "no-slot".
    */
   function placeInWindow(key: string, platform: Platform, w: { start: number; end: number }, minDay: number, useFlex: boolean): Unplaced | null {
@@ -211,7 +211,8 @@ export function assignSlots(input: ScheduleInput): ScheduleResult {
     let sawCandidate = false;
     let sawUnderCap = false;
     const dates = windowDates(w).filter((d) => diffCalendarDays(input.weekStart, d) >= minDay);
-    // Grid slots, earliest first.
+    // Day by day: a day's grid slots (earliest first), then its flex grid, before the next day is looked at. Grid slots
+    // of every day first would hold a daily limit above slotsPerDay down to slotsPerDay for the whole window.
     for (const date of dates) {
       const dayIndex = diffCalendarDays(input.weekStart, date);
       for (let slot = 0; slot < slotTimes.length; slot++) {
@@ -226,23 +227,18 @@ export function assignSlots(input: ScheduleInput): ScheduleResult {
         place(key, platform, dayIndex, slot, at);
         return null;
       }
-    }
-    // Flex grid: first candidate >= notBefore that keeps the gap to every post and the day under the cap.
-    if (useFlex) {
-      for (const date of dates) {
-        const dayIndex = diffCalendarDays(input.weekStart, date);
-        for (const hhmm of FLEX_TIMES) {
-          const at = localToUtc(date, hhmm, timeZone);
-          if (!usable(at)) continue;
-          sawCandidate = true;
-          if (!underCap(platform, date)) break;
-          sawUnderCap = true;
-          if (!gapOk(platform, at.getTime())) continue;
-          if (gapMs === 0 && instants.get(platform)!.includes(at.getTime())) continue; // never two posts at one instant
-          bump(platform, date, at.getTime());
-          assignments.push({ key, platform, scheduledFor: at.toISOString(), localDate: date, localTime: hhmm, dayIndex, slotIndex: -1, pinned: false, flex: true });
-          return null;
-        }
+      // Flex grid: first candidate >= notBefore that keeps the gap to every post and the day under the cap.
+      for (const hhmm of useFlex ? FLEX_TIMES : []) {
+        const at = localToUtc(date, hhmm, timeZone);
+        if (!usable(at)) continue;
+        sawCandidate = true;
+        if (!underCap(platform, date)) break;
+        sawUnderCap = true;
+        if (!gapOk(platform, at.getTime())) continue;
+        if (gapMs === 0 && instants.get(platform)!.includes(at.getTime())) continue; // never two posts at one instant
+        bump(platform, date, at.getTime());
+        assignments.push({ key, platform, scheduledFor: at.toISOString(), localDate: date, localTime: hhmm, dayIndex, slotIndex: -1, pinned: false, flex: true });
+        return null;
       }
     }
     const capBlocked = sawCandidate && !sawUnderCap;

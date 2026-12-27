@@ -23,6 +23,7 @@ Facts from Zernio's docs (verification log in `docs/research.md`, 2026-11-11). T
 - Approving a video gives it the next open time up to **30 days** ahead (`SLOT_HORIZON_DAYS`), so at 2 a day 60 TikToks can wait in line. It was 7 days: after 14 the video was scheduled without its TikTok.
 - When earlier days open (a higher number, a removed post), the Calendar says "N TikTok posts can go out earlier" and lists the new times; one tap moves them (`apps/web/lib/calendar/move-up.ts`). They stay approved and in order. A time he picked himself never moves.
 - Waiting posts stay in our own calendar until 24 h before their time; only then does Zernio get them.
+- Instagram and YouTube work the same way: 30 days ahead, and the same "can go out earlier" offer.
 
 ## Direct post vs. draft
 | Post type | Route | What you do |

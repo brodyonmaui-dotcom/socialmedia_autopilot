@@ -28,6 +28,24 @@ describe("a TikTok backlog", () => {
   });
 });
 
+describe.each(["instagram", "youtube", "tiktok"] as Platform[])("a backlog on %s", (platform) => {
+  const at = (n: number): CadenceSettings => ({ ...DEFAULT_CADENCE, dailyCaps: { ...DEFAULT_CADENCE.dailyCaps, [platform]: n } });
+  const queue = (perDay: number, n: number): MoveUpCandidate[] => {
+    const pick = slotPicker(at(perDay), [], NOW, TZ);
+    return Array.from({ length: n }, (_, i) => ({ id: `q-${String(i).padStart(3, "0")}`, mediaId: `q${i}`, platform, scheduledFor: pick.pick(platform)!, title: "" }));
+  };
+
+  it("waits in line well past a week, and closes up when the daily number goes up", () => {
+    const b = queue(3, 45); // 15 days at 3 a day
+    expect(b.every((c) => c.scheduledFor)).toBe(true);
+    expect(Date.parse(b.at(-1)!.scheduledFor)).toBeGreaterThan(NOW.getTime() + 13 * 86_400_000);
+    const rows = planMoveUp(b, ctx({ cadence: at(5) }));
+    const to = b.map((c) => rows.find((r) => r.id === c.id)?.to ?? c.scheduledFor);
+    expect([...to].sort()).toEqual(to);
+    expect([...perDay(to).values()]).toEqual(Array(9).fill(5));
+  });
+});
+
 describe("planMoveUp", () => {
   it("nothing open earlier: nothing to offer", () => {
     expect(planMoveUp(backlog(20), ctx())).toEqual([]);
@@ -59,7 +77,7 @@ describe("planMoveUp", () => {
   });
 
   it("another platform's room is not TikTok's", () => {
-    const b = [...backlog(6), ...backlog(6, 2, "instagram").map((c) => ({ ...c, id: `ig-${c.id}` }))];
+    const b = [...backlog(6), ...backlog(6).map((c) => ({ ...c, id: `ig-${c.id}`, platform: "instagram" as Platform }))];
     const rows = planMoveUp(b, ctx());
     expect(new Set(rows.map((r) => r.platform))).toEqual(new Set(["instagram"])); // Instagram allows 6 a day
   });
