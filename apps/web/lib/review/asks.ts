@@ -19,6 +19,7 @@ export const ASK_STYLES: readonly AskStyle[] = [
 ];
 export const askStyle = (v: string | null | undefined): AskStyle => ASK_STYLES.find((s) => s.value === (v ?? "")) ?? ASK_STYLES[0]!;
 export const ASK_PLACEHOLDER = "For example: 30 seconds, cut to the slow song, a little darker.";
+export const ASK_TALK_PLACEHOLDER = "For example: the two best moments as their own videos, under a minute each.";
 
 const STAGE_TEXT: Record<WorkStage, string> = { looking: "Looking at the footage", cutting: "Cutting it", checking: "Checking it", sending: "Sending it to Review" };
 

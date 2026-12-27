@@ -11,6 +11,7 @@ import { relativeTime } from "../lib/engagement/queries.js";
 import { serverPushKey } from "../lib/push/status.js";
 import { activeState, badgeOf, inboxBadge, sidebarNav, type FrameCounts } from "./app-nav.js";
 import { loadFrameCounts } from "./frame-counts.js";
+import { UploadBar } from "./library/UploadBar.js";
 import { PushKeeper } from "./notifications/PushKeeper.js";
 import { AppShell, type NotificationItem } from "./ui/index.js";
 import { getTheme } from "./ui/theme-server.js";
@@ -93,6 +94,7 @@ export async function AppFrame({
       ackAction={acknowledgeAction}
       ackAll={{ count: c.openAlerts ?? 0, before: now.toISOString(), action: acknowledgeAllAction }}
       logoutAction={logoutAction}
+      banner={<UploadBar />}
     >
       {pushKey ? <PushKeeper vapidPublicKey={pushKey} /> : null}
       {children}

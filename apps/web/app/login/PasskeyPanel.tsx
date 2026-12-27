@@ -1,8 +1,10 @@
 "use client";
 
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Button, Icon, InlineNotice, Input } from "../../components/ui/index.js";
+import { readKept } from "../../lib/library/upload-kept.js";
 import { beginLoginAction, beginRegistrationAction, finishLoginAction, finishRegistrationAction } from "./actions.js";
 
 /** Short, non-identifying device label for the passkey list. */
@@ -26,6 +28,7 @@ function browserError(err: unknown): string {
 }
 
 export function PasskeyPanel({ hasCredentials }: { hasCredentials: boolean }) {
+  const router = useRouter();
   const [canLogin, setCanLogin] = useState(hasCredentials);
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState("");
@@ -47,7 +50,10 @@ export function PasskeyPanel({ hasCredentials }: { hasCredentials: boolean }) {
       }
       const done = await finishLoginAction(begin.challengeId, response);
       if (!done.ok) return setError(done.error);
-      window.location.assign("/app/");
+      if (readKept().length === 0) return window.location.assign("/app/");
+      // An upload waits for this sign-in, and this open page holds its video: a full load would lose it.
+      router.replace("/library/upload");
+      router.refresh();
     } finally {
       setBusy(false);
     }

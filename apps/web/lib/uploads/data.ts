@@ -41,13 +41,15 @@ export interface StoredPart {
 export type Refusal = { ok: false; status: 400 | 404 | 409 | 410 | 413 | 502 | 503; error: string };
 
 export const STORAGE_OFF = "Storage (R2) isn't set up on the server, so uploads are off.";
-const STORAGE_FAILED = "Storage didn't accept that. Try again.";
+export const STORAGE_FAILED = "Storage didn't accept that. Try again.";
 const NOT_FOUND: Refusal = { ok: false, status: 404, error: "No such upload." };
 /** Refuse a new upload while this many are still open (a runaway client, not the 200-file batch). */
 export const MAX_OPEN_UPLOADS = 400;
 
 const refuse = (status: Refusal["status"], error: string): Refusal => ({ ok: false, status, error });
 const label = (err: unknown) => (err as Error)?.name ?? "error";
+/** Storage doesn't know this multipart upload (any more). */
+const isGone = (err: unknown) => (err as Error)?.name === "NoSuchUpload" || (err as { $metadata?: { httpStatusCode?: number } })?.$metadata?.httpStatusCode === 404;
 
 /** "Already in?" before uploading: same basename + size in a done/duplicate upload. Input order kept. */
 export async function checkUploads(db: Queryable, files: Array<{ name: string; size: number }>): Promise<Array<{ name: string; size: number; already: boolean; mediaId?: string }>> {
@@ -104,10 +106,15 @@ const BROKEN_OFF = `u.status = 'uploading' and u.s3_upload_id is not null and u.
 /**
  * Their names, for the hint on the upload page: picking the file again is all it takes. A running upload only shows a sign
  * of life each time it asks for the next 8 parts (128 MB), so on a weak signal ten quiet minutes can still be a running one.
+ * Left out: a video that made it in on a later try.
  */
-export async function brokenOffUploads(db: Queryable): Promise<Array<{ name: string; size: number }>> {
-  const { rows } = await db.query(`select u.original_name, u.size_bytes from uploads u where ${BROKEN_OFF} and u.updated_at < now() - interval '10 minutes' order by u.updated_at desc limit 20`);
-  return (rows as Array<{ original_name: string; size_bytes: string | number }>).map((r) => ({ name: r.original_name, size: Number(r.size_bytes) }));
+export async function brokenOffUploads(db: Queryable): Promise<string[]> {
+  const { rows } = await db.query(
+    `select u.original_name from uploads u where ${BROKEN_OFF} and u.updated_at < now() - interval '10 minutes'
+        and not exists (select 1 from uploads l where l.original_name = u.original_name and l.created_at > u.created_at and l.status in ('uploaded','processing','done','duplicate'))
+      group by u.original_name order by max(u.updated_at) desc limit 20`,
+  );
+  return (rows as Array<{ original_name: string }>).map((r) => r.original_name);
 }
 
 /**
@@ -325,7 +332,7 @@ export async function uploadedParts(
     const listed = await direct!.listParts(open.row.r2_key, open.row.s3_upload_id);
     return { ok: true, partSize: partSizeOf(open.row), parts: listed.map((p) => ({ n: p.n, size: p.size })) };
   } catch (err) {
-    if ((err as { name?: string })?.name === "NoSuchUpload") {
+    if (isGone(err)) {
       // Storage doesn't know it any more, so it can never be finished: closed, and the next try starts a new one.
       await db.query(`update uploads set status = 'aborted', updated_at = now(), finished_at = now() where id = $1 and status = 'uploading'`, [id]);
       return refuse(410, "This upload can't go on. Start it again.");

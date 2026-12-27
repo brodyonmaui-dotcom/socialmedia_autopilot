@@ -115,8 +115,9 @@ describe.skipIf(!url)("direct-to-R2 uploads (db, fake R2)", () => {
     expect(await row(mine.uploadId)).toMatchObject({ role: "raw", video_type: "yap", topic: "Patience", status: "uploading" });
     for (const over of [{ size: size + 1 }, { mode: "proxy" }, { exampleFor: "gym-edit" }]) expect((await start({ name: own, resume: true, ...over })).resumed).toBeUndefined();
     // The hint: only what has been quiet for a moment; never one that was cancelled, is old, or belongs to an edit of Claude's.
-    const hinted = async () => (await brokenOffUploads(db)).filter((b) => b.name === own).length;
+    const hinted = async () => (await brokenOffUploads(db)).filter((b) => b === own).length;
     const before = await hinted();
+    expect(before).toBe(0);
     await db.query("update uploads set updated_at = now() - interval '5 minutes' where id = $1", [mine.uploadId]);
     expect(await hinted()).toBe(before); // still running on a weak signal
     await db.query("update uploads set updated_at = now() - interval '11 minutes' where id = $1", [mine.uploadId]);
@@ -124,6 +125,12 @@ describe.skipIf(!url)("direct-to-R2 uploads (db, fake R2)", () => {
     await db.query("update uploads set updated_at = now() - interval '23 hours 30 minutes' where id = $1", [mine.uploadId]);
     expect(await hinted()).toBe(before);
     await db.query("update uploads set updated_at = now() - interval '11 minutes' where id = $1", [mine.uploadId]);
+    const later = await start({ name: own });
+    await db.query("update uploads set created_at = now() + interval '1 minute' where id = $1", [later.uploadId]);
+    expect(await hinted()).toBe(1); // not twice, and a second try that's on its way changes nothing
+    await db.query("update uploads set status = 'done' where id = $1", [later.uploadId]);
+    expect(await hinted()).toBe(0);
+    await db.query("update uploads set status = 'aborted' where id = $1", [later.uploadId]);
     await abortUpload(db, storage, mine.uploadId, quiet);
     expect(await hinted()).toBe(before);
   });
@@ -131,9 +138,13 @@ describe.skipIf(!url)("direct-to-R2 uploads (db, fake R2)", () => {
   it("storage doesn't know the upload any more: it's closed, and choosing the file again starts a new one", async () => {
     const name = `gone-${run}.mov`;
     const { uploadId } = await start({ name });
-    const gone = { ...direct, listParts: async () => Promise.reject(Object.assign(new Error("gone"), { name: "NoSuchUpload" })) };
-    expect(await uploadedParts(db, gone, uploadId, quiet)).toMatchObject({ ok: false, status: 410 });
+    const fails = (why: object) => ({ ...direct, listParts: async () => Promise.reject(Object.assign(new Error("x"), why)) });
+    expect(await uploadedParts(db, fails({ name: "SlowDown", $metadata: { httpStatusCode: 503 } }), uploadId, quiet)).toMatchObject({ ok: false, status: 502 }); // not now: it stays open
+    expect((await row(uploadId)).status).toBe("uploading");
+    expect(await uploadedParts(db, fails({ name: "NoSuchUpload" }), uploadId, quiet)).toMatchObject({ ok: false, status: 410 });
     expect((await row(uploadId)).status).toBe("aborted");
+    const other = await start({ name: `gone2-${run}.mov` });
+    expect(await uploadedParts(db, fails({ name: "NotFound", $metadata: { httpStatusCode: 404 } }), other.uploadId, quiet)).toMatchObject({ ok: false, status: 410 });
     const again = await start({ name, resume: true });
     expect(again.uploadId).not.toBe(uploadId);
     expect(again.resumed).toBeUndefined();

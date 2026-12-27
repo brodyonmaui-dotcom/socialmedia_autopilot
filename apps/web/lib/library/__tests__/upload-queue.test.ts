@@ -2,28 +2,29 @@ import { MAX_UPLOAD_BYTES } from "@autopilot/core";
 import { describe, expect, it } from "vitest";
 import { scheduleNote } from "../approve-and-schedule.js";
 import {
-  brokenOffText,
-  uploadClipHref,
   backoffMs,
+  barText,
+  brokenOffText,
   classifyFiles,
   cleanTopic,
-  concurrencyFor,
   DEFAULT_CHOICES,
   doneNote,
-  overallProgress,
-  parseSavedChoices,
-  serializeChoices,
-  startState,
   folderLabel,
   formatBytes,
+  isApplePhone,
   isHidden,
-  needsPolling,
-  progressOf,
+  overallProgress,
+  parseSavedChoices,
+  pickingText,
   rowStatusFromServer,
-  runPool,
+  serializeChoices,
+  speedText,
   splitParts,
+  startState,
   statusLabel,
-  withRetry, isApplePhone, pickingText, speedText, UploadRate } from "../upload-queue.js";
+  uploadClipHref,
+  UploadRate,
+} from "../upload-queue.js";
 
 const MiB = 1024 * 1024;
 
@@ -42,66 +43,11 @@ describe("splitParts", () => {
     expect(splitParts(0, 8 * MiB)).toEqual([]);
     expect(() => splitParts(10, 0)).toThrow();
   });
-  it("progress is the share of bytes sent, clamped", () => {
-    expect(progressOf(100, 25, 25)).toBe(0.5);
-    expect(progressOf(100, 90, 50)).toBe(1);
-    expect(progressOf(0, 0)).toBe(0);
-  });
 });
 
-describe("withRetry", () => {
-  it("retries a part up to 3 times with growing backoff, then succeeds", async () => {
-    const waits: number[] = [];
-    let calls = 0;
-    const out = await withRetry(
-      async () => {
-        if (++calls < 4) throw new Error("net");
-        return "ok";
-      },
-      { sleep: async (ms) => void waits.push(ms) },
-    );
-    expect(out).toBe("ok");
-    expect(calls).toBe(4);
-    expect(waits).toEqual([1000, 2000, 4000]);
-  });
-  it("gives up after 3 retries", async () => {
-    let calls = 0;
-    await expect(withRetry(async () => { calls++; throw new Error("net"); }, { sleep: async () => {} })).rejects.toThrow("net");
-    expect(calls).toBe(4);
-  });
-  it("stops at once when asked (cancel)", async () => {
-    let calls = 0;
-    await expect(withRetry(async () => { calls++; throw new Error("x"); }, { sleep: async () => {}, shouldStop: () => true })).rejects.toThrow("x");
-    expect(calls).toBe(1);
-  });
-  it("backoff is capped", () => {
+describe("waiting before a part is sent again", () => {
+  it("doubles, capped", () => {
     expect([1, 2, 3, 4, 5, 9].map(backoffMs)).toEqual([1000, 2000, 4000, 8000, 8000, 8000]);
-  });
-});
-
-describe("runPool", () => {
-  it("never runs more than the limit at once and runs everything, in order of start", async () => {
-    let live = 0;
-    let peak = 0;
-    const started: number[] = [];
-    await runPool([1, 2, 3, 4, 5, 6], 2, async (n) => {
-      started.push(n);
-      live++;
-      peak = Math.max(peak, live);
-      await new Promise((r) => setTimeout(r, 5));
-      live--;
-    });
-    expect(peak).toBe(2);
-    expect(started).toEqual([1, 2, 3, 4, 5, 6]);
-  });
-  it("stops starting new work once stopped", async () => {
-    const ran: number[] = [];
-    let stop = false;
-    await runPool([1, 2, 3, 4], 1, async (n) => {
-      ran.push(n);
-      if (n === 2) stop = true;
-    }, () => stop);
-    expect(ran).toEqual([1, 2]);
   });
 });
 
@@ -146,22 +92,25 @@ describe("folders and ignore rules", () => {
 
 describe("labels", () => {
   it("uploads that broke off: what to do about them", () => {
-    const f = (n: number) => ({ name: `IMG_${n}.MOV`, size: 3 * 1024 ** 3 });
+    const f = (n: number) => `IMG_${n}.MOV`;
     expect(brokenOffText([])).toBe("");
-    expect(brokenOffText([f(1)])).toBe(`IMG_1.MOV (${formatBytes(f(1).size)}) wasn't finished. Choose it again and it goes on where it stopped.`);
-    expect(brokenOffText([1, 2, 3, 4, 5].map(f))).toMatch(/^Not finished: IMG_1\.MOV .*IMG_3\.MOV .* and 2 more\. Choose them again/);
+    expect(brokenOffText([f(1)])).toBe("IMG_1.MOV didn't make it all the way. Choose it again to finish it.");
+    expect(brokenOffText([1, 2, 3, 4, 5].map(f))).toBe("Not finished: IMG_1.MOV, IMG_2.MOV, IMG_3.MOV and 2 more. Choose them again to finish them.");
   });
   it("status labels", () => {
     expect(statusLabel({ status: "waiting", progress: 0 })).toBe("Waiting");
     expect(statusLabel({ status: "uploading", progress: 0.449 })).toBe("Uploading 45%");
-    expect(statusLabel({ status: "processing", progress: 1 })).toBe("Processing");
+    expect(statusLabel({ status: "processing", progress: 1 })).toBe("Uploaded, getting it ready");
     expect(statusLabel({ status: "already", progress: 0 })).toBe("Already in your library");
-    expect(statusLabel({ status: "duplicate", progress: 1 })).toBe("Duplicate");
-    expect(statusLabel({ status: "failed", progress: 0.2 })).toBe("Failed");
+    expect(statusLabel({ status: "uploading", progress: 0.97 })).toBe("Uploading 97%");
+    expect(statusLabel({ status: "uploading", progress: 1 })).toBe("Almost done");
+    expect(statusLabel({ status: "shrinking", progress: 0.12 })).toBe("Making it smaller 12%");
+    expect(statusLabel({ status: "shrinking", progress: 0.12, leftS: 200 })).toBe("Making it smaller 12% · about 3 min left");
+    expect(statusLabel({ status: "duplicate", progress: 1 })).toBe("Already in your library");
+    expect(statusLabel({ status: "failed", progress: 0.2 })).toBe("Didn't work");
   });
-  it("server statuses map to rows; only processing rows are polled", () => {
+  it("server statuses map to rows", () => {
     expect(["done", "duplicate", "failed", "aborted", "uploaded", "processing"].map(rowStatusFromServer)).toEqual(["done", "duplicate", "failed", "cancelled", "processing", "processing"]);
-    expect(needsPolling([{ status: "processing", uploadId: "a" }, { status: "done", uploadId: "b" }, { status: "processing" }])).toEqual(["a"]);
   });
   it("sizes", () => {
     expect(formatBytes(512)).toBe("512 B");
@@ -177,19 +126,17 @@ describe("choices", () => {
     expect(parseSavedChoices("nope")).toEqual(DEFAULT_CHOICES);
     expect(parseSavedChoices(null)).toEqual(DEFAULT_CHOICES);
     expect(parseSavedChoices('{"videoType":"cooking","role":"x"}')).toEqual(DEFAULT_CHOICES);
+    expect(DEFAULT_CHOICES.role).toBe("raw"); // Claude edits it, unless he says it's finished
+    expect(parseSavedChoices('{"videoType":"yap","role":"final"}')).toMatchObject({ videoType: "yap", role: "final" });
   });
   it("blocks the start until a type is chosen", () => {
-    expect(startState(DEFAULT_CHOICES, 3)).toEqual({ canStart: false, hint: "Pick a type first" });
+    expect(startState(DEFAULT_CHOICES, 3)).toEqual({ canStart: false, hint: "Say what it is first" });
     expect(startState({ ...DEFAULT_CHOICES, videoType: "yap" }, 0)).toEqual({ canStart: false, hint: null });
     expect(startState({ ...DEFAULT_CHOICES, videoType: "yap" }, 2)).toEqual({ canStart: true, hint: null });
   });
   it("topic is one line, at most 120 chars", () => {
     expect(cleanTopic("a\nb")).toBe("a b");
     expect(cleanTopic("x".repeat(200))).toHaveLength(120);
-  });
-  it("one file at a time when direct, two for the server route", () => {
-    expect(concurrencyFor(false)).toBe(1);
-    expect(concurrencyFor(true)).toBe(2);
   });
   it("done note names the type and a raw take", () => {
     expect(doneNote({ status: "done", progress: 1, videoType: "trading", role: "final" })).toBe("In your library as Trading");
@@ -198,6 +145,7 @@ describe("choices", () => {
   });
   it("paused label keeps the percent", () => {
     expect(statusLabel({ status: "paused", progress: 0.456 })).toBe("Paused at 46%");
+    expect(statusLabel({ status: "paused", progress: 0.456, needsFile: true })).toBe("Needs the video again");
   });
 });
 
@@ -229,7 +177,7 @@ describe("scheduleNote", () => {
 
 describe("style example uploads (F33)", () => {
   it("a style example needs no type; a normal upload still does", () => {
-    expect(startState({ ...DEFAULT_CHOICES }, 1)).toEqual({ canStart: false, hint: "Pick a type first" });
+    expect(startState({ ...DEFAULT_CHOICES }, 1)).toEqual({ canStart: false, hint: "Say what it is first" });
     expect(startState({ ...DEFAULT_CHOICES, exampleFor: "day-breakdown" }, 1)).toEqual({ canStart: true, hint: null });
     expect(startState({ ...DEFAULT_CHOICES, exampleFor: "day-breakdown" }, 0).canStart).toBe(false);
   });
@@ -285,7 +233,27 @@ describe("the phone's own picker", () => {
     expect(isApplePhone({ userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" })).toBe(false);
   });
   it("counts along", () => {
-    expect(pickingText(3)).toContain("After you tap Add");
-    expect(pickingText(83)).toContain("(1:23)");
+    expect(pickingText("photos", 3)).toContain("After you tap Add");
+    expect(pickingText("photos", 83)).toContain("(1:23)");
+    expect(pickingText("files", 83)).not.toContain("convert");
+  });
+});
+
+describe("the bar on every other page", () => {
+  const row = (status: "waiting" | "shrinking" | "uploading" | "paused" | "processing" | "done", more: object = {}) => ({ status, size: 100, progress: 0.5, queued: true, ...more });
+  const say = (rows: ReturnType<typeof row>[], more: Partial<{ paused: boolean; waitingFor: "connection" | "sign-in" }> = {}) => barText({ rows, paused: false, waitingFor: null, ...more });
+  it("says how far it is, or what it waits for", () => {
+    expect(say([row("uploading"), row("waiting")])).toBe("Uploading 2 videos · 25%");
+    expect(say([row("processing"), row("uploading")])).toBe("Uploading 1 video · 75%");
+    expect(say([row("shrinking")])).toBe("Getting 1 video ready to upload");
+    expect(say([row("paused")], { waitingFor: "connection" })).toBe("Upload is waiting for the connection");
+    expect(say([row("paused")], { waitingFor: "sign-in" })).toBe("Sign in again to finish your upload");
+    expect(say([row("paused")], { paused: true })).toBe("Upload paused");
+    expect(say([row("paused", { needsFile: true })])).toBe("An upload needs its video again");
+  });
+  it("nothing to say: nothing on its way", () => {
+    expect(say([])).toBeNull();
+    expect(say([row("processing"), row("done")])).toBeNull();
+    expect(say([row("waiting", { queued: false })])).toBeNull();
   });
 });

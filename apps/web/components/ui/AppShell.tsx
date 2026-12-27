@@ -58,6 +58,7 @@ export function AppShell({
   ackAction,
   ackAll,
   logoutAction,
+  banner,
   children,
 }: {
   theme?: Theme;
@@ -70,6 +71,8 @@ export function AppShell({
   ackAction: Action;
   ackAll?: { count: number; before: string; action: AckAllAction };
   logoutAction: Action;
+  /** A line under the top bar (an upload that's going on). */
+  banner?: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -87,6 +90,7 @@ export function AppShell({
         <TopBar inboxCount={inboxCount} notifications={notifications} openAlerts={openAlerts} ackAction={ackAction} ackAll={ackAll} />
         <Sidebar nav={nav} currentHref={currentHref} openGroups={openGroups} logoutAction={logoutAction} />
       </SidebarProvider>
+      {banner}
       <main id="main" tabIndex={-1} className="outline-none">
         <div className="mx-auto w-full max-w-[var(--ds-max)] px-[var(--ds-gutter)] pb-16">{children}</div>
       </main>

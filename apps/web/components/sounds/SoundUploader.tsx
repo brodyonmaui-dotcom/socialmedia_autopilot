@@ -19,7 +19,8 @@ async function send(file: File, use: Use, title: string): Promise<{ text: string
   if (file.size > SOUND_MAX_BYTES) return { text: TOO_BIG, bad: true };
   try {
     const q = new URLSearchParams({ name: file.name, use, ...(title ? { title } : {}) });
-    const res = await fetch(`/app/media/sound?${q}`, { method: "POST", body: file, headers: { "Content-Type": "application/octet-stream" } });
+    // Read first: an iPhone can send a picked file itself as an empty body (lib/library/direct-upload.ts).
+    const res = await fetch(`/app/media/sound?${q}`, { method: "POST", body: await file.arrayBuffer(), headers: { "Content-Type": "application/octet-stream" } });
     const out = (await res.json().catch(() => null)) as { id?: string; already?: boolean; error?: string } | null;
     if (res.ok && out?.id) return { text: out.already ? "Already in your sounds" : "Added" };
     return { text: out?.error ?? "Your sign-in may have ended. Reload the page and try again.", bad: true };

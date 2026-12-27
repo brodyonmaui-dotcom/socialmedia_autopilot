@@ -19,6 +19,7 @@ import { r2StorageFromEnv, setFfmpegCrossProcessLock } from "@autopilot/media";
 import { registerArchiveCleanJob } from "./jobs/archive-clean.js";
 import { registerMediaFingerprintJob } from "./jobs/media-fingerprint.js";
 import { retireOldJobs } from "./jobs/retired.js";
+import { startEditor } from "@autopilot/media/src/editor-start.js";
 import { clearLeftoverTempDirs, registerMediaIngestJob } from "./jobs/media-ingest.js";
 import { registerAutoEditJobs } from "./jobs/auto-edit.js";
 import { blocklistFromEnv, engagementStartupLine, registerEngagementJobs, triageClientFromEnv } from "./jobs/register-engagement.js";
@@ -124,7 +125,12 @@ console.log(`[media] storage=${mediaStorage ? "r2" : "not set (media jobs fail w
 
 // Browser upload (F23): an 'uploaded' file → metadata stripped, location re-checked → a Library clip; the raw
 // incoming/ object is deleted afterwards. Own tables only, nothing is published, so it runs in dry-run too.
-await registerMediaIngestJob(boss, { db: pool, storage: mediaStorage, connectionString: databaseUrl });
+await registerMediaIngestJob(boss, {
+  db: pool,
+  storage: mediaStorage,
+  connectionString: databaseUrl,
+  ...(timeZone ? { startEditor: () => startEditor(pool, { env: process.env, timeZone, later: (f) => void f() }) } : {}),
+});
 
 // F27 auto-edit: queued auto edits → finished videos in REVIEW (never scheduled or approved), one at a time under the
 // ffmpeg gate; 03:30 creator-local top-up while Review + Ready is short (settings.auto_edit_min_queue, 0 = off).
