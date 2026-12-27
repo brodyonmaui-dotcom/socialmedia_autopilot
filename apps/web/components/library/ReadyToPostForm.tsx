@@ -144,8 +144,8 @@ function ClipsForm({ clips, note, setNote }: { clips: ReadyClip[]; note: string 
                   <ClipVideo mediaId={c.mediaId} hasPoster={c.hasPoster} label={c.label} duration={len} />
                 </div>
                 <div className="flex min-w-0 flex-1 flex-col gap-3">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
+                  <div className="flex flex-wrap items-start justify-between gap-x-3 sm:flex-nowrap">
+                    <div className="min-w-0 basis-full sm:basis-auto">
                       <p className="truncate text-[15px] font-semibold text-ds-text">{c.label}</p>
                       <p className="text-[13px] text-ds-muted">
                         {c.folder ? `Folder ${c.folder}` : "No folder"}

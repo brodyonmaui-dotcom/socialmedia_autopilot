@@ -61,7 +61,7 @@ export async function InboxScreen({ kind, sp }: { kind: InboxKind; sp: InboxSear
         subtitle={
           <>
             {replyStatusSentence(status.lines)}.{" "}
-            <Link href="/settings" className={cx("rounded-ds-xs font-semibold text-ds-accent-fg hover:underline", FOCUS)}>
+            <Link href="/settings" className={cx("-m-3 rounded-ds-xs p-3 font-semibold text-ds-accent-fg hover:underline", FOCUS)}>
               Settings
             </Link>
           </>
