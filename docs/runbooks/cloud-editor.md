@@ -8,6 +8,7 @@ He films and uploads from the phone. A Claude cloud session looks at the clips, 
 | Can | Can't |
 |---|---|
 | list his clips, sounds, examples and own finished videos; get one-hour download links to them | see messages, platform tokens, settings |
+| see his last 20 uploads and what the phone did during them (`GET /uploads`, `pnpm -s editor uploads`; [uploads.md](uploads.md)) | upload, retry or cancel one |
 | read the queue, recent captions, his rules and words, waiting redos and requests, how his posts did | approve, schedule, post, delete |
 | hand in one finished video per edit (Review only, at most 25 waiting; what he asked for always gets in) | touch a video once it's filed, except to replace one he sent back |
 | keep one line per video it looked at and sound it listened to (`POST /notes`), sort his words into short rules (`POST /rules`), say how far a video is or why it can't be made (`POST /progress`), suggest moments from a long talk (`POST /moments`), keep what was said in a clip (`POST /words/save`, read back with `GET /words`) | bring back a rule he took off; change any other setting |
