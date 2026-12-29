@@ -87,7 +87,7 @@ The first character of the first clip's id decides, so nobody picks: `0` to `7` 
 - **New, talking:** what came before that sentence stays out. Nothing moves up: his order stays ✔. It has to make sense to someone who heard nothing else.
 - Nothing else changes: same length, cuts, song and light as always. No honest line, or no start that makes sense? Make it the usual way and call it **out**. Never hand in a weaker video for the test.
 - Last sentence of `note`: "Opening test: new.", "Opening test: usual." or "Opening test: out."
-- **The count:** once about 9 of each kind are posted, talking and gym apart, compare how many were gone in the first 3 seconds. Under 15 points apart = no difference seen. Until then, learn nothing from single videos. After it, the better opening becomes the rule and this section goes.
+- **The count:** once about 9 of each kind are posted, talking and gym apart, compare how many were gone in the first 3 seconds, and check that people don't watch less of the video. Under 15 points apart = no difference seen. Until then, learn nothing from single videos. After it, the better opening becomes the rule and this section goes.
 
 ## Words on screen
 - **Gym: everything sits in the upper half** and ends above 0.5 of the height ✔, best at y ≈ 0.15 to 0.2, clear of his head in **every** frame it's up (he moves) and of the bar. Never at waist height: words pull the eye.
