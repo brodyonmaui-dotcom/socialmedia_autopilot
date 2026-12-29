@@ -42,7 +42,7 @@ A request that says A NEW TRY: he looked at the numbers of a reel and wants anot
 ## Each edit
 1. **Find.** `pnpm -s editor clips --new` first: what nobody has looked at. Then `editor clips` for the rest (it goes back a year; footage doesn't go bad). It ends in THERE ARE MORE? Go on with `--skip` before you decide there's nothing good. A line that ends in `| words` was looked at before: trust it and spend your time on the clips without one. Same day + close times = one session. `untyped` and `ready` clips count: look and decide what they are. `shown` = parts already used. A `-fixed` name is a copy of the same clip: use one of the two.
 2. **Look.** `editor get <ids>`, then `editor look <id>` for the overview and `editor look <id> --from a --to b --every 0.2` around every cut. Open the pictures. Check every frame for places (style guide, "Never"). Talking: `editor hear <id>` gives words with times, and `--from`/`--to` a part of it.
-3. **Pick the format** the footage deserves, not the one you want. What could only he post here? Nothing? Skip it. Then look at one or two style sources of that format, HIS first.
+3. **Pick the format** the footage deserves, not the one you want. What could only he post here? Nothing? Skip it. Then look at one or two style sources of that format, HIS first. A new talking video or gym edit: the style guide's opening test says how it opens.
 4. **Write the plan**, `logs/editor/<name>.json`:
    ```json
    { "template": "gym-edit", "videoType": "workout",

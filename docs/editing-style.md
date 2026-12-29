@@ -35,7 +35,7 @@ Formats that work are a skeleton: how long, what comes first, how often it chang
 3. **Real speed.** No speed ramps, no slow motion. ✔ (gym edits and talking; a warning elsewhere)
 4. **Hard cuts only.** No transitions, zooms, shakes, flashes, or cutting on every beat.
 5. **One plain look for words.** Gym: font `clean`, Instagram's own plain letters. Talking: `classic`, the font of the captions he liked. White, soft shadow. A black-on-white pill only for the muscle tag of a split. No outlines, emojis, caps or exclamation marks. ✔
-6. **Gym edits have no words on screen, unless he asks or the line makes the video better.** Then it's one dry line, lower case, 3 to 8 words, that admits something ("looked lighter in my head"). It stands there from the first frame ✔, in the center ✔, clear of his head, and stays long enough to be the hook. Never something that pops up halfway.
+6. **Gym edits have no words on screen, unless he asks, the line makes the video better, or the opening test (below) gives it one.** Then it's one dry line, lower case, 3 to 8 words, that admits something ("looked lighter in my head"). It stands there from the first frame ✔, in the center ✔, clear of his head, and stays long enough to be the hook. Never something that pops up halfway.
 7. **Gym light: dark around him, clear on him.** The background goes down, his skin and the lamp light stay up, a little less colour. Never darken the whole picture: that hides the muscles and looks cheap. `render` does this by itself for every gym video and says so when it didn't work out. Black sleeves in a dark corner can't be saved: take another set.
 8. **Reps, never the weight.** Not on screen, not in the title, not in the caption: "bench to failure", "last two reps". ✔
 9. **Let the last rep land.** End half a second to a second after the last rep or the last word. Never cut mid-rep or mid-word.
@@ -73,6 +73,21 @@ Formats that work are a skeleton: how long, what comes first, how often it chang
   - Few and strong: at most 3 from one recording in a session, each about something different. Weak hour = no shorts.
   - Two people: show who's talking; change sides only when the speaker changes, and stay at least 2 s. His podcast friend is fine with being in his shorts (he said so, 2026-12-22); never put the friend's name on screen or in a caption unless he asks. Anyone else: ask first.
   - Leave out: other people's private business, names of people who aren't there, where they are or live, plans with a time and place, anything he'd regret in a year. In doubt, leave it out and say so in `note`.
+
+## Opening test (since 2026-12-29, until the count)
+Many people are gone within 3 seconds, and his videos all open alike, so nobody knows what would hold them. Two ways to open, side by side, and the numbers decide. Only for a new talking video or gym edit: not for a redo, a fix, a new try, a second version, or when he said how it should open. His words and his rules win.
+
+The first character of the first clip's id decides, so nobody picks: `0` to `7` = **new**, `8` to `f` = **usual**. Another short from the same recording: the other kind than the one before.
+
+| | New | Usual |
+|---|---|---|
+| Talking (also trading when he explains, and shorts) | Starts on his sentence with a number or a mistake in it. None there? His strongest claim | Starts where you'd have started without this test |
+| Gym edit | One dry line from the first frame, as in signature rule 6 | No words |
+
+- **New, talking:** what came before that sentence stays out. Nothing moves up: his order stays ✔. It has to make sense to someone who heard nothing else.
+- Nothing else changes: same length, cuts, song and light as always. No honest line, or no start that makes sense? Make it the usual way and call it **out**. Never hand in a weaker video for the test.
+- Last sentence of `note`: "Opening test: new.", "Opening test: usual." or "Opening test: out."
+- **The count:** once about 9 of each kind are posted, talking and gym apart, compare how many were gone in the first 3 seconds. Under 15 points apart = no difference seen. Until then, learn nothing from single videos. After it, the better opening becomes the rule and this section goes.
 
 ## Words on screen
 - **Gym: everything sits in the upper half** and ends above 0.5 of the height ✔, best at y ≈ 0.15 to 0.2, clear of his head in **every** frame it's up (he moves) and of the bar. Never at waist height: words pull the eye.
