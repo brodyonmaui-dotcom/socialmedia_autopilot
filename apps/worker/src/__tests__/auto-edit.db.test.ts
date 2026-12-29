@@ -53,7 +53,7 @@ describe.skipIf(!url)("auto-edit job (db, fake storage, real ffmpeg when present
   // Fast fake runner (used without ffmpeg, and for Redo): fixed profiles, a copied "render".
   const fakeRunner: AutoEditRunner = {
     motion: async () => ({ v: 1, fps: 10, motion: Array.from({ length: 80 }, (_, i) => (i > 20 && i < 60 ? 8 : 1)), luma: Array(80).fill(100), durationS: 8 }),
-    beats: async () => ({ v: 1, bpm: 120, beats: Array.from({ length: 60 }, (_, i) => 0.25 + i * 0.5), confidence: 0.9 }),
+    beats: async () => ({ v: 2, bpm: 120, beats: Array.from({ length: 60 }, (_, i) => 0.25 + i * 0.5), confidence: 0.9 }),
     async render(_edl, inputs) {
       copyFileSync(inputs.clipPaths[0]!, inputs.outPath);
       writeFileSync(inputs.outPath, `render-${run}-${randomUUID()}`, { flag: "a" });

@@ -34,9 +34,9 @@ describe("resolveSound (Any sound rotation)", () => {
     expect(q.params).toEqual([SOUND_ROTATION_LOOKBACK]);
   });
 
-  // (A measured sound with no clear drop is stored as { v: 1, t: null, stepDb: 0 }: that is "no drop", not "has one".)
+  // (A measured sound with no clear drop is stored as { v: 2, t: null, stepDb: 0 }: that is "no drop", not "has one".)
   it("a gym edit leans to a sound with a measured drop, and skips one too short to cover the edit", async () => {
-    const sounds = [sound("flat", { beat_drop: { v: 1, t: null, stepDb: 0 } }), sound("drop", { beat_drop: { v: 1, t: 14.2, stepDb: 6 } }), sound("tiny", { duration_s: "6", beat_drop: { v: 1, t: 2, stepDb: 8 } })];
+    const sounds = [sound("flat", { beat_drop: { v: 2, t: null, stepDb: 0 } }), sound("drop", { beat_drop: { v: 2, t: 14.2, stepDb: 6 } }), sound("tiny", { duration_s: "6", beat_drop: { v: 2, t: 2, stepDb: 8 } })];
     for (let seed = 1; seed <= 20; seed++) {
       const r = await resolveSound(stub(sounds, []).db, { mode: "library", soundId: null, volume: 0.8 }, seed, { needS: 12, want: "drop" });
       expect(r!.id).toBe("drop");

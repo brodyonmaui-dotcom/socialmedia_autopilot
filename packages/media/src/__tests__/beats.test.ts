@@ -45,6 +45,27 @@ describe("beats (pure, synthetic click tracks)", () => {
     });
   }
 
+  it("a dotted rhythm over a bar that repeats: the bar's beat, not the dots", () => {
+    // Loud hits on every third eighth (84.4 a minute), a soft drum on each beat (126.6), another tone on the first of a bar.
+    const eighth = 60 / 126.6 / 2;
+    const out = new Float32Array(28 * BEAT_SR);
+    const hit = (at: number, hz: number, amp: number) => {
+      const from = Math.round(at * BEAT_SR);
+      for (let i = 0; i < 0.03 * BEAT_SR && from + i < out.length; i++) out[from + i]! += amp * Math.exp(-i / 200) * Math.sin((2 * Math.PI * hz * i) / BEAT_SR);
+    };
+    for (let e = 0; e * eighth < 28; e++) {
+      const inTwoBars = e % 16;
+      if ([0, 3, 6, 9, 12].includes(inTwoBars)) hit(e * eighth, 1500, 0.5); // 3+3+3+3+4: starts over every two bars
+      if (e % 2 === 0) hit(e * eighth, 5000, 0.12);
+      if (e % 8 === 0) hit(e * eighth, 200, 0.4);
+    }
+    expect(Math.abs(detectBeats(out).bpm - 126.6)).toBeLessThanOrEqual(1);
+  });
+
+  it("a grid kept by the older finder is measured again", () => {
+    expect(asBeatGrid({ v: 1, bpm: 84.4, beats: [0.1, 0.8], confidence: 0.8 })).toBeNull();
+  });
+
   it("silence and noise give no beats; a short sound gives none", () => {
     expect(detectBeats(new Float32Array(BEAT_SR * 10))).toMatchObject({ bpm: 0, beats: [], confidence: 0 });
     expect(detectBeats(clickTrack(120, 0, 2)).beats).toEqual([]);

@@ -66,7 +66,7 @@ describe.skipIf(!url)("F33 templates through the auto-edit job (db, fake storage
     motion: async () => {
       throw new Error("every test clip's motion is cached");
     },
-    beats: async () => ({ v: 1, bpm: 120, beats: [], confidence: 0 }),
+    beats: async () => ({ v: 2, bpm: 120, beats: [], confidence: 0 }),
     async render(edl, inputs) {
       copyFileSync(inputs.clipPaths[0]!, inputs.outPath);
       writeFileSync(inputs.outPath, `render-${run}-${randomUUID()}`, { flag: "a" });
@@ -80,7 +80,7 @@ describe.skipIf(!url)("F33 templates through the auto-edit job (db, fake storage
     },
     drop: async (p) => {
       dropCalls.push(p);
-      return { v: 1, t: 9, stepDb: 8 };
+      return { v: 2, t: 9, stepDb: 8 };
     },
   };
   const deps = (ids: string[], runner: AutoEditRunner = fakeRunner) => ({ db, storage, runner, hasFfmpeg: async () => true, log: () => {}, onlyIds: ids, fingerprint: async () => null, timeZone: "UTC" });
@@ -164,7 +164,7 @@ describe.skipIf(!url)("F33 templates through the auto-edit job (db, fake storage
     expect(a.source_ids).toEqual([squat]); // the leg press clip went back to the pool
     expect(a.template_info).toEqual({ template: "gym-edit", title: null, exercise: "Squat", reps: 5, durationS: 10 });
     // The drop is cached on the sound: a second gym edit doesn't measure again.
-    expect((await db.query(`select beat_drop from sounds where id = $1`, [soundId])).rows[0].beat_drop).toEqual({ v: 1, t: 9, stepDb: 8 });
+    expect((await db.query(`select beat_drop from sounds where id = $1`, [soundId])).rows[0].beat_drop).toEqual({ v: 2, t: 9, stepDb: 8 });
     const q2 = await queueAutoEdit(db, { videoType: "workout", template: "gym-edit", sourceIds: [press, await insert(setClip(3, "hack-squat", "2032-05-01T15:02:00Z", 12))], seed: 2 });
     if (!q2.ok) throw new Error(q2.error);
     expect((await runAutoEditOnce(deps([q2.id]))).kind).toBe("done");

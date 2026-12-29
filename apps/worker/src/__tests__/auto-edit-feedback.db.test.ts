@@ -48,7 +48,7 @@ describe.skipIf(!url)("auto-edit Redo with feedback (db, fake storage and runner
   /** 12 s clips: a burst of motion with no rhythm (walking into frame), the rest still. */
   const runner: AutoEditRunner = {
     motion: async () => ({ v: 1, fps: 10, motion: Array.from({ length: 120 }, (_, i) => (i > 20 && i < 100 ? 8 + (i % 7) * 0.3 : 1)), luma: Array(120).fill(100), durationS: 12 }),
-    beats: async () => ({ v: 1, bpm: 120, beats: [], confidence: 0 }),
+    beats: async () => ({ v: 2, bpm: 120, beats: [], confidence: 0 }),
     async render(_edl, inputs) {
       writeFileSync(inputs.outPath, `render-${run}-${randomUUID()}`);
       return { outPath: inputs.outPath, durationS: 6, after: { durationS: 6, loudnessLufs: -14, videoCodec: "h264", width: 1080, height: 1920, sizeBytes: 10 } };

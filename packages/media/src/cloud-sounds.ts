@@ -6,6 +6,9 @@
 import type { AutoEditDb } from "./sessions.js";
 import { changeSettingRow, readSettingRow } from "./settings-row.js";
 
+/** Goes up when drop.ts changes what it finds: drops kept by an older one are then measured again. Here, because the web reads this file and must not load drop.ts (ffmpeg). */
+export const DROP_V = 2;
+
 export const CLOUD_SOUNDS_KEY = "cloud_editor_sounds";
 /** Gym videos, talking videos (trading and yaps), or both. Nothing said = both. */
 export const SOUND_USES = ["gym", "talk", "any"] as const;
@@ -118,7 +121,7 @@ export async function saveHeardSounds(db: AutoEditDb, raw: unknown, lint: (t: st
   for (const id of ids) if (!have.has(id)) errors.push(`${id.slice(0, 8)}: no such sound.`);
   if (errors.length) return { ok: false, errors: [...new Set(errors)] };
   // The app's own editor keeps its measurements in the same columns (beats.ts, drop.ts).
-  for (const [id, m] of measured) await db.query(`update sounds set duration_s = $2, bpm = $3, beat_drop = $4::jsonb where id = $1`, [id, m.durationS, m.bpm, JSON.stringify({ v: 1, t: m.dropS, stepDb: m.stepDb })]);
+  for (const [id, m] of measured) await db.query(`update sounds set duration_s = $2, bpm = $3, beat_drop = $4::jsonb where id = $1`, [id, m.durationS, m.bpm, JSON.stringify({ v: DROP_V, t: m.dropS, stepDb: m.stepDb })]);
   await change(db, notes);
   return { ok: true, saved: ids.length };
 }
