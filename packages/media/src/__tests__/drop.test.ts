@@ -34,15 +34,30 @@ describe("drop detection (F33, pure)", () => {
   });
 
   it("no drop in an even track (or one too short to compare)", () => {
-    expect(detectDrop(track(20, null))).toEqual({ v: 1, t: null, stepDb: 0 });
-    expect(detectDrop(track(2, 1))).toEqual({ v: 1, t: null, stepDb: 0 });
+    expect(detectDrop(track(20, null))).toEqual({ v: 2, t: null, stepDb: 0 });
+    expect(detectDrop(track(2, 1))).toEqual({ v: 2, t: null, stepDb: 0 });
+  });
+
+  it("takes the bass coming in over a bigger step in loudness (a voice that starts)", () => {
+    const r = seededRandom(3);
+    const out = new Float32Array(24 * BEAT_SR);
+    for (let i = 0; i < out.length; i++) {
+      const t = i / BEAT_SR;
+      const voice = t >= 3 ? 0.3 * Math.sin(2 * Math.PI * 600 * t) : 0; // +20 dB, no bass
+      const bass = t >= 15 ? 0.5 * Math.sin(2 * Math.PI * 55 * t) : 0; // about +6 dB on top of it
+      out[i] = 0.03 * (r() * 2 - 1) + voice + bass;
+    }
+    const d = detectDrop(out);
+    expect(Math.abs(d.t! - 15)).toBeLessThanOrEqual(0.1);
+    // Without the bass, the step in loudness is still a drop.
+    expect(Math.abs(detectDrop(out.subarray(0, 14 * BEAT_SR)).t! - 3)).toBeLessThanOrEqual(0.1);
   });
 
   it("the cache shape: only a valid drop reads back", () => {
-    expect(asSoundDrop({ v: 1, t: 8.25, stepDb: 9.1 })).toEqual({ v: 1, t: 8.25, stepDb: 9.1 });
-    expect(asSoundDrop({ v: 1, t: null, stepDb: 0 })).toEqual({ v: 1, t: null, stepDb: 0 });
-    expect(asSoundDrop({ v: 2, t: 1, stepDb: 1 })).toBeNull();
-    expect(asSoundDrop({ v: 1, t: -1, stepDb: 1 })).toBeNull();
+    expect(asSoundDrop({ v: 2, t: 8.25, stepDb: 9.1 })).toEqual({ v: 2, t: 8.25, stepDb: 9.1 });
+    expect(asSoundDrop({ v: 2, t: null, stepDb: 0 })).toEqual({ v: 2, t: null, stepDb: 0 });
+    expect(asSoundDrop({ v: 1, t: 1, stepDb: 1 })).toBeNull();
+    expect(asSoundDrop({ v: 2, t: -1, stepDb: 1 })).toBeNull();
     expect(asSoundDrop(null)).toBeNull();
   });
 

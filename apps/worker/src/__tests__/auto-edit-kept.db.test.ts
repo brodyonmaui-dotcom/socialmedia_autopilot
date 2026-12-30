@@ -68,7 +68,7 @@ describe.skipIf(!url)("F33 additions (db)", () => {
     motion: async () => {
       throw new Error("motion is cached in these tests");
     },
-    beats: async () => ({ v: 1, bpm: 120, beats: [], confidence: 0 }),
+    beats: async () => ({ v: 2, bpm: 120, beats: [], confidence: 0 }),
     async render(edl, inputs) {
       writeFileSync(inputs.outPath, `render-${run}-${randomUUID()}`);
       const d = outputDuration(edl);
