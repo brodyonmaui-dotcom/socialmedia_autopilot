@@ -49,9 +49,18 @@ export function localParts(date: Date, timeZone: string): LocalParts {
 
 /** "YYYY-MM-DD" of an instant in `timeZone`. */
 export function localDate(date: Date, timeZone: string): string {
+  // Every zone's clock changes on a quarter hour, so all instants in one quarter hour share a local date.
+  const key = `${timeZone}|${Math.floor(date.getTime() / 900_000)}`;
+  const hit = dateCache.get(key);
+  if (hit) return hit;
   const p = localParts(date, timeZone);
-  return `${p.year}-${String(p.month).padStart(2, "0")}-${String(p.day).padStart(2, "0")}`;
+  const day = `${p.year}-${String(p.month).padStart(2, "0")}-${String(p.day).padStart(2, "0")}`;
+  if (dateCache.size >= DATES_KEPT) dateCache.clear();
+  dateCache.set(key, day);
+  return day;
 }
+const DATES_KEPT = 20_000;
+const dateCache = new Map<string, string>();
 
 /** "HH:MM" of an instant in `timeZone`. */
 export function localHHMM(date: Date, timeZone: string): string {

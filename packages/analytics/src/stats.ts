@@ -23,10 +23,14 @@ export function lengthBucket(durationS: number | null): LengthBucket {
   return ">60s";
 }
 
+/** Making one of these is slow, using it is fast. */
+const hourFormats = new Map<string, Intl.DateTimeFormat>();
 export type TimeBucket = "morning" | "midday" | "afternoon" | "evening" | "late";
 /** Local hour in the creator's zone. The zone comes from TZ_CREATOR at runtime and is never printed. */
 export function localHour(iso: string, timeZone: string): number {
-  const h = new Intl.DateTimeFormat("en-US", { timeZone, hour: "2-digit", hour12: false }).format(new Date(iso));
+  let f = hourFormats.get(timeZone);
+  if (!f) hourFormats.set(timeZone, (f = new Intl.DateTimeFormat("en-US", { timeZone, hour: "2-digit", hour12: false })));
+  const h = f.format(new Date(iso));
   return Number(h) % 24;
 }
 export function timeBucket(hour: number): TimeBucket {
