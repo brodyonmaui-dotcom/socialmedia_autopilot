@@ -37,10 +37,22 @@ function grams(words: string[]): Set<string> {
   return out;
 }
 
+/** A caption's trigrams, worked out once per text: one page compares the same few hundred captions thousands of times. */
+const GRAMS_KEPT = 4000;
+const gramsCache = new Map<string, ReadonlySet<string>>();
+function gramsOf(text: string): ReadonlySet<string> {
+  const hit = gramsCache.get(text);
+  if (hit) return hit;
+  const made = grams(captionWords(text));
+  if (gramsCache.size >= GRAMS_KEPT) gramsCache.delete(gramsCache.keys().next().value!);
+  gramsCache.set(text, made);
+  return made;
+}
+
 /** Word-trigram Jaccard similarity of two captions, hashtags ignored. 0 = nothing shared, 1 = same words. */
 export function captionSimilarity(a: string, b: string): number {
-  const A = grams(captionWords(a));
-  const B = grams(captionWords(b));
+  const A = gramsOf(a);
+  const B = gramsOf(b);
   if (A.size === 0 || B.size === 0) return 0;
   let inter = 0;
   for (const g of A) if (B.has(g)) inter++;
